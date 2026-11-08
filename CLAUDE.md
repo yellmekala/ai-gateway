@@ -1,0 +1,118 @@
+# CLAUDE.md — `ai-gateway` standing rules for AI coding assistants
+
+This repository is built with multiple AI tools. These are hard invariants from `TDD.md` and
+`SYSTEM_DESIGN.md`. **Do not violate them, and do not "improve" them away.** When a rule seems to
+block something reasonable, stop and ask rather than working around it — several of these rules look
+arbitrary and are not.
+
+Written in Phase 0, before any production code, deliberately.
+
+---
+
+## Module boundaries
+
+- **Four modules.** `gateway-core` · `gateway-adapters` · `gateway-api` · `gateway-eval`. Plus `gateway-console` (React) and, from Phase 8 only, `usage-aggregator`.
+- **`gateway-core` compiles with NO Spring, NO JPA, NO Redis client, NO provider SDK, NO web classes.** If a governance decision cannot be expressed without one of those, it is not a governance decision. ArchUnit enforces this; the test failing means a policy has become plumbing.
+- `gateway-adapters` implements core's ports. It never imports `gateway-api`.
+- `gateway-eval` depends on core contracts only. It is a **test/CI module, not a deployable**.
+- Do not create `usage-aggregator` before Phase 8. Do not add modules.
+
+## Identity and isolation — highest priority
+
+- **Identity comes only from the validated JWT via `TenantContext`.** Never from a request param, header, body field, path variable, event payload, or LLM output. A tenant header is untrusted even from an internal caller.
+- **Every repository read is tenant-scoped in the method signature.** Repositories extend Spring Data's marker `Repository`, **never `JpaRepository`/`CrudRepository`** — those inherit tenant-blind `findById`/`findAll`.
+- **Cross-tenant access returns 404, never 403.** A 403 is an existence oracle.
+- Tenant filtering in vector queries goes **inside** the SQL, before `ORDER BY`. Never post-filter results.
+- Cache keys are tenant-namespaced. Budget keys are tenant-namespaced.
+- **The cross-tenant negative tests are release-blocking. Never delete or weaken them.**
+
+## Money and budget correctness
+
+- **Never `double` or `float` for money.** `BigDecimal` and `NUMERIC(18,8)` everywhere.
+- **There is no atomic transaction across Postgres and Redis.** Do not write code, comments, or documentation that implies one. The sequence is: Postgres `FOR UPDATE` → commit → synchronous Redis projection → **only then** call the provider. See ADR-16.
+- Availability = `limit − settled − active_reservations`. Reservations protect capacity; they are not billed usage. Keep the columns separate.
+- Budget **eligibility** is checked before the cache. The **reservation** is taken only after a cache miss, immediately before the provider call. Do not move either.
+- Never hold a database row lock across a provider call.
+
+## Failure handling — the rule most likely to be "helpfully" broken
+
+- **A post-send timeout is NEVER retried and NEVER failed over.** Record `UNKNOWN_OUTCOME`, hold the reservation, return a typed error. Automatic retry there charges the tenant twice for one logical call.
+- Retry is driven by `FailureClassification` in the executor, **not** by a declarative `@Retry` annotation — an annotation cannot distinguish pre-send from post-send failure, which is the entire distinction that matters.
+- Only `NOT_SENT` and explicitly classified `RETRYABLE_FAILURE` may retry or fail over.
+- Redis down: cache fails **open**, budget fails **closed**. Never make them consistent with each other — they are different kinds of thing.
+
+## The ledger
+
+- **Every terminal path writes exactly one `invocation_ledger` row.** Success, fallback, cache hit, idempotent replay, budget block, risk block, contract failure, unknown outcome, partial stream, governance-unavailable.
+- Adding a new status requires a row in `FLOWS.md` §10 and a case in `LedgerCompletenessTest`. The build fails otherwise.
+- The ledger is append-only. No repository method issues `UPDATE` or `DELETE` on it. Retention drops partitions.
+- **No prompt or response text in the ledger.** Checksums and bounded metadata only.
+
+## Privacy
+
+- **No prompt or response payload in logs, traces, metrics or events.** Ever. By default.
+- Never add `tenantId`, request id, prompt id or prompt text as a **metric label**. Cardinality explodes and it leaks.
+- `SimpleLoggerAdvisor` and equivalents are banned outside local development.
+- Do not add `toString()` to records that carry prompt content.
+- Caches are the single documented exception to no-raw-payload storage, and only with their controls: encrypted, short TTL, tenant-namespaced, excluded from backups, purgeable, never an audit source.
+- `security_audit` stores detector type and match **count**. Never the matched value, never surrounding context, never a sample.
+
+## Spring AI usage
+
+- **Advisors are a thin delegation layer.** They contain no policy. If an advisor grows a conditional, the policy has leaked out of `gateway-core` — move it back.
+- Do not use `QuestionAnswerAdvisor` or any RAG advisor. Retrieval is not this system's concern (ADR-1).
+- Do not enable tool/function calling. It is out of scope, and its absence is what keeps the injection-screening limitation honest.
+- Do not auto-configure `ChatClient` beans per provider. Provider selection is a request-time routing decision from the catalogue.
+- **Never add `spring-boot-starter-webflux`.** MVC + `SseEmitter` only.
+
+## Prompt registry
+
+- Prompt versions are **immutable** after creation. Only `status`, `activated_at` and `activation_eval_run` may change, and only inside the promotion transaction.
+- Templates do substitution only. **No expression evaluation, ever.** Variables are validated against the declared schema; unknown variables are rejected.
+- Promotion verifies that the eval run's `candidate_checksum` matches the version being promoted. Do not skip or relax that check.
+
+## Phasing — do not pull work forward
+
+- Phase 1: modules, stub provider, ledger, idempotency, JWT. **No real provider, no budget, no cache, no AI framework beyond the port.**
+- Phase 2: prompt registry, template safety, outbox. Still stub-only.
+- Phase 3: first real provider, cost engine, failure classification.
+- Phase 4: cache, budget reservation, resilience, semantic cache, HNSW sweep.
+- **No Kafka dependency or container before Phase 8. No `usage-aggregator` module before Phase 8. No console before Phase 9.**
+- Each phase must build green and pass its tests before the next begins.
+
+## Testing
+
+- Real Postgres and Redis via Testcontainers from Phase 1. **Never mock the data layer.**
+- Use the singleton container base class. Do **not** add `@Testcontainers`/`@Container` to it — per-class containers make the suite unusable on four cores.
+- `*IT` runs via failsafe in `mvn verify`; `*Test` via surefire.
+- pgvector image (`pgvector/pgvector:pg16`) from Phase 1, even before vectors are used.
+
+## Documentation honesty
+
+These phrases are **banned** from code comments, commit messages, the README and any document:
+
+| Banned | Correct |
+|---|---|
+| "atomic" (about budget across stores) | "recoverable dual write" |
+| "DLP" | "pattern-based detection and masking" |
+| "prevents prompt injection" | "risk signalling" |
+| "exactly-once" | "at-least-once with consumer deduplication" |
+| "high availability" (about local replicas or the reference deployment) | "demonstration profile" / "reference deployment" |
+| "evaluates quality" | "deterministic property assertions" |
+| Any cost or latency figure not measured in this repository | omit until measured |
+
+If you find yourself writing a claim that sounds impressive, check it against
+`SYSTEM_DESIGN.md` → "Honest scope statements" first.
+
+## Proposed additions (read before suggesting work)
+
+`IMPLEMENTATION_PLAN.md` lists PROPOSED items (3.8, 10.8, 11.9–11.12, Phase 12). They land only in
+their phase. The incident agent is an **external repository** (ADR-18): no agent, tool-calling or
+fifth module here. Ledger export (ADR-19) is read-only and text-free. Mocks first; use real
+credentials only with explicit go-ahead; never put keys in the repo, logs or chat.
+
+---
+## When in doubt
+
+Stop and ask. A wrong guess that compiles is worse than a question, because it will be discovered in
+an interview rather than in review.

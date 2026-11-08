@@ -1,0 +1,337 @@
+# Flows
+
+Behaviour, path by path. Structure lives in [ARCHITECTURE.md](ARCHITECTURE.md); tables in
+[SCHEMA_DESIGN.md](SCHEMA_DESIGN.md); decisions in [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md).
+
+Each flow below states its terminal ledger status. **Every path ends in exactly one ledger row** —
+that invariant is what makes the audit story true, and these diagrams are where it is checked.
+
+---
+
+## 1. Happy path — governed completion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Consumer
+    participant A as gateway-api
+    participant PG as Postgres
+    participant R as Redis
+    participant P as Provider
+
+    C->>A: POST /v1/chat + JWT + Idempotency-Key
+    A->>A: validate JWT (iss, aud, exp, skew, alg) → TenantContext
+    A->>PG: INSERT idempotency_record (IN_PROGRESS)
+    A->>A: classify injection risk → allow
+    A->>PG: SELECT active prompt_template
+    A->>A: validate variables · render · checksum resolved prompt
+    A->>A: mask structured identifiers
+    A->>PG: INSERT security_audit (type, count — no values)
+    A->>PG: read budget availability (eligibility only)
+    A->>R: exact cache lookup → miss
+    A->>PG: select eligible models by capability
+    Note over A,PG: RESERVE
+    A->>PG: BEGIN · SELECT budget_window_usage FOR UPDATE
+    A->>PG: INSERT budget_reservation (RESERVED) · UPDATE active_reserved · COMMIT
+    A->>R: project reservation → ok
+    A->>PG: UPDATE reservation SET projected_to_cache = TRUE
+    A->>P: provider call (timeout · bulkhead · breaker)
+    P-->>A: completion + usage
+    Note over A,PG: SETTLE
+    A->>PG: BEGIN · reservation → SETTLED · usage moved to settled_*<br/>INSERT invocation_ledger (OK) · INSERT outbox_event · COMMIT
+    A->>R: project settlement · write cache entry
+    A->>PG: idempotency_record → COMPLETED
+    A-->>C: 200 + usage metadata + correlationId
+```
+
+**Terminal status:** `OK`. Note the two distinct transactions — reserve and settle — with the
+provider call between them. Nothing spans a provider call inside a database transaction; holding a
+row lock across an external network call would serialise the tenant behind the slowest model.
+
+---
+
+## 2. Cache hit — no reservation is ever taken
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Consumer
+    participant A as gateway-api
+    participant PG as Postgres
+    participant R as Redis
+
+    C->>A: POST /v1/chat
+    A->>PG: idempotency claim (IN_PROGRESS)
+    A->>A: risk · mask · resolve prompt · checksum
+    A->>PG: budget ELIGIBILITY read
+    alt over hard limit
+        A->>PG: INSERT ledger (BUDGET_BLOCKED)
+        A-->>C: 429 + reset metadata
+    else within limit
+        A->>R: exact cache lookup → HIT
+        A->>PG: INSERT ledger (CACHE_HIT_EXACT, 0 provider tokens)
+        A->>PG: idempotency_record → COMPLETED
+        A-->>C: 200 (cached)
+    end
+```
+
+**Terminal status:** `CACHE_HIT_EXACT` or `BUDGET_BLOCKED`.
+
+Two properties worth defending in an interview:
+
+- **Eligibility is checked before the cache**, so a tenant over a hard limit is told so even when the answer was free. Quota is never silently elastic for cached traffic.
+- **No reservation is taken on the hit path.** An earlier design reserved before the cache and released on a hit — pointless write amplification and a race window for a request that spends nothing.
+
+---
+
+## 3. Governance unavailable — the projection fails
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as gateway-api
+    participant PG as Postgres
+    participant R as Redis
+    participant RC as Reconciler
+
+    A->>PG: BEGIN · FOR UPDATE · INSERT reservation · COMMIT
+    A->>R: project reservation
+    R--xA: timeout / connection refused
+    A->>PG: INSERT ledger (GOVERNANCE_UNAVAILABLE, certainty NOT_EXECUTED)
+    A-->>A: readiness probe → NOT READY
+    Note over A: provider is NEVER called
+    RC->>PG: find RESERVED · projected_to_cache = FALSE · past grace
+    RC->>PG: reservation → RELEASED · active_reserved decremented
+```
+
+**Terminal status:** `GOVERNANCE_UNAVAILABLE`.
+
+This is the flow ADR-16 exists for. The reservation committed in Postgres but the admission
+projection did not land, so the system does not know that concurrent replicas will see the
+consumption. Rather than spend against an unprojected reservation, it refuses, goes unready, and
+lets the reconciler release the row. Correctness is preserved; availability pays, deliberately.
+
+---
+
+## 4. Provider failure — safe failover versus unknown outcome
+
+```mermaid
+flowchart TD
+    call[Provider call] --> cls{Classify failure<br/>+ ExecutionCertainty}
+    cls -- DNS/TLS/refused/breaker open<br/>NOT_EXECUTED --> ns[NOT_SENT]
+    cls -- 429 / retryable 5xx<br/>NOT_EXECUTED --> rf[RETRYABLE_FAILURE]
+    cls -- schema / contract invalid<br/>EXECUTED --> pcf[PROVIDER_CONTRACT_FAILURE]
+    cls -- timeout after bytes sent<br/>UNKNOWN --> unk[UNKNOWN_OUTCOME]
+    ns --> fb{Fallback candidate<br/>eligible?}
+    rf --> fb
+    fb -- yes --> call2[Second provider call]
+    fb -- no --> led[Ledger row]
+    call2 -- success --> settle[Settle · ledger FALLBACK_OK]
+    call2 -- fails --> led
+    pcf --> rel[Release reservation] --> led
+    unk --> hold[Reservation HELD at UNKNOWN_OUTCOME<br/>NO retry · NO failover]
+    hold --> led
+    led --> resp[Typed error to caller]
+```
+
+**The load-bearing branch is the rightmost one.** A timeout after transmission cannot be
+distinguished from a slow success. Failing over there charges the tenant twice for one logical call
+and may produce two side effects in whatever the consumer drives from the response. The gateway
+returns a typed error, holds the reservation, and lets the caller decide using its idempotency key.
+
+`PROVIDER_CONTRACT_FAILURE` releases the reservation because the call demonstrably executed and
+returned — the spend is known and settled at actual usage, and no capacity needs holding.
+
+---
+
+## 5. Idempotent replay and concurrent-key race
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C1 as Consumer (first)
+    participant C2 as Consumer (retry)
+    participant A as gateway-api
+    participant PG as Postgres
+
+    C1->>A: POST /v1/chat (key K)
+    A->>PG: INSERT idempotency_record (K, IN_PROGRESS) → ok
+    par first request proceeds
+        A->>A: full pipeline · provider call
+    and retry arrives mid-flight
+        C2->>A: POST /v1/chat (key K)
+        A->>PG: INSERT (K) → unique violation
+        A->>PG: SELECT existing row
+        alt state IN_PROGRESS, fingerprint matches
+            A-->>C2: 409 (or 202 + poll ref)
+        else state COMPLETED, fingerprint matches
+            A->>PG: INSERT ledger (IDEMPOTENT_REPLAY)
+            A-->>C2: 200 stored outcome
+        else fingerprint differs
+            A-->>C2: 422 key reuse with different body
+        end
+    end
+    A->>PG: first request → COMPLETED
+```
+
+**Terminal statuses:** `OK` for the first, `IDEMPOTENT_REPLAY` for a completed replay, nothing
+chargeable for a 409 or 422.
+
+The unique constraint is the concurrency control — not application-level locking, not a check-then-
+insert, both of which race. The `422` branch matters: silently accepting a reused key with different
+content would return the wrong answer to a client that made a mistake.
+
+---
+
+## 6. Prompt promotion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Prompt owner
+    participant A as gateway-api
+    participant E as gateway-eval
+    participant PG as Postgres
+
+    O->>A: POST /prompts (v3, DRAFT)
+    A->>A: validate variable schema · reject expressions
+    A->>PG: INSERT prompt_template (immutable, checksum)
+    O->>A: POST /prompts/{id}/versions/3/evaluate
+    A->>E: run dataset vN against v3, pinned settings
+    E->>PG: INSERT eval_run (candidate_checksum, score, promotion_allowed)
+    O->>A: POST /prompts/{id}/versions/3/promote
+    A->>PG: BEGIN
+    A->>PG: SELECT active pointer FOR UPDATE
+    A->>PG: verify eval_run.candidate_checksum == v3.checksum
+    A->>PG: verify promotion_allowed AND policy approval
+    alt all checks pass
+        A->>PG: v2 → ROLLED_BACK · v3 → ACTIVE · INSERT audit_event · COMMIT
+        A-->>O: 200 promoted
+    else any check fails
+        A->>PG: ROLLBACK
+        A-->>O: 409 with failing cases
+    end
+```
+
+The checksum comparison is the anti-drift control: you cannot evaluate one artifact and promote
+another. Concurrent promotions serialise on the `FOR UPDATE`, and the partial unique index on
+`status = 'ACTIVE'` means even a defect in this code cannot produce two active versions.
+
+---
+
+## 7. Streaming with disconnect
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Consumer
+    participant A as gateway-api
+    participant P as Provider
+    participant PG as Postgres
+
+    C->>A: POST /v1/chat/stream
+    A->>PG: reserve (as per flow 1)
+    A->>P: stream request
+    A-->>C: SSE ROUTED
+    loop tokens
+        P-->>A: chunk
+        A-->>C: SSE TOKEN
+    end
+    alt client disconnects mid-stream
+        C--xA: connection closed
+        A->>P: cancel where supported
+        A->>PG: ledger PARTIAL_STREAM<br/>settle from usage reported so far
+        Note over A,PG: if provider reported no usage →<br/>usage_source = ESTIMATED, reconciler resolves
+    else completes
+        P-->>A: final chunk + usage
+        A-->>C: SSE COMPLETED (usage, cost)
+        A->>PG: settle · ledger OK
+    end
+```
+
+**Terminal status:** `OK` or `PARTIAL_STREAM`.
+
+A client disconnecting does not un-spend what the provider already generated. Settlement uses
+reported usage where available and is labelled `ESTIMATED` where not — the honest label rather than
+a plausible number. Backpressure is bounded by the emitter buffer; an overrun terminates the stream
+rather than growing heap.
+
+---
+
+## 8. Outbox relay and aggregation
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as gateway-api
+    participant PG as Postgres
+    participant K as Kafka
+    participant G as usage-aggregator
+
+    Note over A,PG: ledger row + outbox row in ONE transaction
+    A->>PG: COMMIT
+    loop relay, every replica
+        A->>PG: SELECT ... WHERE published_at IS NULL<br/>FOR UPDATE SKIP LOCKED
+        A->>K: publish (at-least-once)
+        alt published
+            A->>PG: SET published_at = now()
+        else failed
+            A->>PG: publish_attempts += 1, last_error
+            Note over A,PG: attempts >= threshold → poison,<br/>alert with named owner, no silent drop
+        end
+    end
+    K->>G: consume
+    G->>G: dedupe by event id (idempotent)
+    G->>G: upsert rollup bucket
+```
+
+Delivery is **at-least-once**, never exactly-once. Duplicate delivery is expected and handled by
+consumer-side deduplication on event id. Retention deletes published rows only after a replay
+window, so a consumer that failed after acknowledgement can still be replayed.
+
+---
+
+## 9. Reconciliation
+
+```mermaid
+flowchart TD
+    start[Scheduled reconciler] --> q1[Find RESERVED · not projected · past grace]
+    q1 --> r1[RELEASED — the call never happened]
+    start --> q2[Find RESERVED past expires_at]
+    q2 --> r2[RELEASED + variance event]
+    start --> q3[Find UNKNOWN_OUTCOME past policy window]
+    q3 --> r3{Policy}
+    r3 -- conservative --> s1[SETTLE at estimate + audit record]
+    r3 -- provider reconciliation available --> s2[SETTLE at actual + audit record]
+    start --> q4[Compare Redis projection to budget_window_usage]
+    q4 --> r4[Rebuild projection from authoritative rows]
+    start --> q5[Find stale IN_PROGRESS idempotency rows]
+    q5 --> r5[Expire + release any held reservation]
+```
+
+Every terminal decision writes an audit record. An `UNKNOWN_OUTCOME` is **never silently deleted** —
+it is resolved by an explicit, recorded policy decision, because that row represents real money
+whose fate nobody observed.
+
+---
+
+## 10. Status reference
+
+| Status | Reached from | Reservation outcome | Charged? |
+|---|---|---|---|
+| `OK` | Flow 1 | `SETTLED` at actual | Yes |
+| `FALLBACK_OK` | Flow 4 | `SETTLED` at actual | Yes |
+| `CACHE_HIT_EXACT` / `_SEMANTIC` | Flow 2 | none taken | No |
+| `IDEMPOTENT_REPLAY` | Flow 5 | none taken | No |
+| `BUDGET_BLOCKED` | Flow 2 | none taken | No |
+| `RISK_BLOCKED` | Flow 1 (screening) | none taken | No |
+| `NOT_SENT` | Flow 4 | `RELEASED` | No |
+| `RETRYABLE_FAILURE` (exhausted) | Flow 4 | `RELEASED` | No |
+| `PROVIDER_CONTRACT_FAILURE` | Flow 4 | `SETTLED` at actual | Yes |
+| `UNKNOWN_OUTCOME` | Flow 4 | held, then reconciled | Unknown → resolved by policy |
+| `PARTIAL_STREAM` | Flow 7 | `SETTLED` at reported or estimated | Yes |
+| `CACHE_DEGRADED` | annotation on another status | per that status | per that status |
+| `GOVERNANCE_UNAVAILABLE` | Flow 3 | `RELEASED` by reconciler | No |
+
+This table is the specification `LedgerCompletenessTest` asserts against. If a new status is added
+anywhere in the codebase without a row here and a test case, the build fails.

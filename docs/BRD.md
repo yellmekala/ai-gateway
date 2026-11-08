@@ -1,0 +1,161 @@
+# Business Requirements Document
+## AI Gateway — Enterprise LLM Governance Control Plane
+
+| Field | Value |
+|---|---|
+| Document | BRD — version 3 (canonical) |
+| Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
+| Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
+| Status | Design baseline — implementation not started |
+| Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
+
+**What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
+and documented limits. It is not a domain RAG platform, not an agent runtime, and not a data-loss-
+prevention product. The engineering claim it makes is narrow and defensible: deterministic policy
+execution, bounded failure behaviour, auditable cost control, and provider portability.
+
+---
+
+## 1. Problem Statement
+
+An enterprise adopting generative AI across more than one application reaches the same four failures
+in the same order:
+
+1. **Credential sprawl.** Every application holds provider keys. Rotation is a cross-team exercise; revocation is a guess.
+2. **Invisible cost.** Spend is known per provider invoice, not per tenant, team, feature or prompt version.
+3. **Inconsistent controls.** Each team implements masking and screening differently. The organisation's posture is the weakest of them.
+4. **Unmanaged prompt change.** Prompts live in source, ship as deploys, cannot be rolled back independently, and reach production with no evidence that output quality held.
+
+In regulated settings each is an audit finding. "Who sent what to which model, under which prompt
+version, at what cost, and what was masked before it left the perimeter?" must be answerable from
+one system of record.
+
+## 2. Business Goals
+
+| Goal | Measurable outcome | Explicit non-goal |
+|---|---|---|
+| Governed model access | Every invocation carries tenant, policy, prompt version, model, outcome and usage evidence | Replacing the consuming application's business policy |
+| Cost control | No concurrent request bypasses configured token or monetary budgets | Provider invoice reconciliation without a billing export |
+| Provider resilience | Routing selects an eligible model and fails over **only** where execution is known safe to retry | Exactly-once inference across external providers |
+| Prompt delivery discipline | Only evaluated, immutable prompt content is eligible for promotion | A general-purpose LLM quality platform |
+| Portfolio credibility | Every phase has tests, a runnable demo, and explainable failure modes | Running a production topology on one laptop |
+
+## 3. Scope
+
+| Gateway owns | Consumer owns | Excluded from first release |
+|---|---|---|
+| Provider adapters, capability-based routing, tenant enforcement, budgets, caches, prompt registry, ledger, outbox, operational telemetry | Retrieval, documents, business workflow, authorisation beyond gateway RBAC, domain state, human approval | Tool execution, arbitrary URL fetch, agent planning inside the gateway (an external consumer may run agents, ADR-18), full DLP, invoice reconciliation, multi-region DR |
+
+**The boundary rule.** The gateway knows cost, content shape and routing. It never knows business
+meaning. Any requirement that would make it understand what a request *means* is rejected on
+principle — that is the difference between a platform and a distributed monolith.
+
+## 4. Stakeholders
+
+| Stakeholder | Interest |
+|---|---|
+| Application teams | Ship AI features without owning credentials or guardrails |
+| Platform / FinOps | Attribute and cap spend per tenant |
+| Security & Compliance | Prove what left the perimeter and what was masked first |
+| Prompt owners | Change prompts safely without a code deploy |
+| SRE | Operate, observe and degrade it predictably |
+
+## 5. Functional Requirements
+> FR-12 to FR-16 are **PROPOSED**: planned additions placed in Phases 3, 10, 11 and 12 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise.
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| FR-01 | Authenticated, tenant-scoped completion | Tenant derives only from validated JWT claims. A caller cannot select another tenant through any header, body field, path variable or query parameter. |
+| FR-02 | Capability-based routing | Route only to models satisfying capability, residency, policy, context-limit and availability constraints. Callers declare capabilities, never a provider or model. |
+| FR-03 | Safe retry and failover | Retry or fail over **only** for `NOT_SENT` or explicitly classified `RETRYABLE_FAILURE`. **Never** for `UNKNOWN_OUTCOME` or `PARTIAL_STREAM`. Record the classification on every failure. |
+| FR-04 | Budget reservation and settlement | Authoritative reservation in the relational store; settle with provider-reported usage; release proven non-execution; expire and reconcile stranded reservations. Available = limit − settled − active reservations. |
+| FR-05 | Ledger and outbox | Persist a minimised, immutable invocation record and its outbox event in the same database transaction. |
+| FR-06 | Prompt lifecycle | Versions immutable by checksum. Promotion locks the active pointer and requires a passing evaluation run referencing that exact checksum. |
+| FR-07 | Cache controls | Exact cache tenant-isolated and policy-versioned. Semantic cache opt-in, off by default, prohibited for regulated or action-taking task classes. |
+| FR-08 | Security screening | Pattern masking and injection risk classification are **signals and policies**, not claims of prevention. |
+| FR-09 | Streaming lifecycle | Capture start, completion, cancellation, partial stream and provider failure. Settle usage when reported; label `ESTIMATED_USAGE` honestly when not. |
+| FR-10 | Operational interface | Health, readiness, metrics and protected operator queries, with no prompt or response payload leakage. |
+| FR-11 | Idempotency | Every mutating request carries a client key. Concurrent same-key requests never execute twice — they wait, or receive `409`/`202`. |
+| FR-12 | **PROPOSED** Live-model evaluation run | A fixed question set runs against the real provider; a hand-scored sample is recorded; every cost and latency figure comes from this repository's ledger. |
+| FR-13 | **PROPOSED** Alert delivery | Alert rules deliver email through Alertmanager; each forced scenario produces one message naming the rule and its owner. |
+| FR-14 | **PROPOSED** Cross-provider comparison | The same evaluation set runs through OpenAI and Bedrock; results are deterministic property pass rate, measured latency and measured cost. No quality claim. |
+| FR-15 | **PROPOSED** Ledger metadata export | Optional export of ledger checksums and bounded metadata to object storage; tenant-prefixed keys; no prompt or response text; the ledger itself stays append-only. |
+| FR-16 | **PROPOSED** Incident triage by an external consumer | A separate service (`ops-agent`) investigates alerts with read-only tools and emails findings. The gateway adds no agent code; it exposes metrics, health, readiness and runs as a normal consumer. |
+
+## 6. Non-Functional Requirements
+
+| ID | Area | Requirement |
+|---|---|---|
+| NFR-01 | Security | JWT validated for issuer, audience, expiry, clock skew and algorithm allow-list; JWK rotation handled; service-to-service audience separation; RBAC on every admin endpoint with authorization tests per role |
+| NFR-02 | Isolation | Tenant mandatory in every persistence query, cache key, budget key, event payload and operator filter. Cross-tenant access returns `404`, never `403` |
+| NFR-03 | Reliability | Bounded provider timeouts, circuit breaker per provider-model, bulkheads with explicit queue limits and timeout budgets, connection-pool ceilings, defined overload response |
+| NFR-04 | Governance availability | Governance state is correctness-critical. When it cannot be enforced, calls are rejected with `GOVERNANCE_UNAVAILABLE`. Non-governance infrastructure (cache, aggregation, console) may degrade freely |
+| NFR-05 | Consistency | No cross-store atomic transaction is claimed. Postgres is authoritative; Redis is a repaired projection. Dual-write is **recoverable**, not atomic (ADR-16) |
+| NFR-06 | Privacy | No raw prompt or response stored by default. Ledger holds checksums, bounded category metadata and redacted diagnostics. Caches are the single documented exception (§7) |
+| NFR-07 | Auditability | Every invocation reconstructable from the ledger without provider logs |
+| NFR-08 | Cost arithmetic | `BigDecimal` throughout. Pricing version and region retained per row |
+| NFR-09 | Observability | Structured logs, traces, metrics and audit events correlate by request id, with **bounded metric label cardinality** — never tenant id, request id, prompt id or prompt text as labels |
+| NFR-10 | Performance | Local target is predictable bounded concurrency, not throughput benchmarking. Any production claim requires load-test evidence and dependency sizing |
+| NFR-11 | Supply chain | Dependency pinning, SBOM generation, image scanning, documented vulnerability triage policy, signed images and provenance if a cloud deployment is claimed |
+| NFR-12 | Quality gate | Every phase builds cleanly, passes focused tests, runs a repeatable demo, exercises one failure mode, and is explainable in three minutes without notes |
+
+## 7. Data Handling — the cache exception, stated plainly
+
+The no-raw-payload rule has exactly one exception, and it is named rather than hidden: **a cache
+stores content, because that is what a cache is.**
+
+Both cache tiers therefore carry mandatory controls: tenant-namespaced keys, short TTL, encryption
+at rest, exclusion from backups by default, per-tenant purge capability, and **no status as an audit
+source**. The ledger stores checksums and is evidence. The cache stores content and is never
+evidence. Semantic cache additionally stores minimised, encrypted entries and is off by default.
+
+Local payload capture for debugging requires synthetic data, an explicit feature flag, encrypted
+storage, short retention, access audit, and a **startup failure** if enabled outside an approved
+environment. "Local only" is not a control.
+
+## 8. Policy Decisions and Deliberate Trade-offs
+
+| Decision | Rationale | Guardrail |
+|---|---|---|
+| Cache fails open | An optimisation; callers continue at higher latency and cost | Emit cache-degraded telemetry; never an audit source |
+| Budget fails closed | A control that degrades to permissive is not a control | Explicit `GOVERNANCE_UNAVAILABLE` response; HA Redis in production; durable records reconciled |
+| Postgres authoritative, Redis projected | Redis is not durable by configuration everywhere; a control whose state can vanish is not auditable | Reconciler repairs the projection; provider call blocked until projection succeeds |
+| Reserve immediately before the provider call | Avoids reserve/release churn and races on free cache hits | Budget **eligibility** still checked before cache; only the reservation moves later |
+| Outbox before Kafka | A durable transaction boundary matters before asynchronous scale-out | Never claim exactly-once delivery; consumers deduplicate by event id |
+| Pattern masking, not DLP | Useful, with known limits | Test false positives and negatives; state the limit in the README |
+| Semantic cache opt-in | Similarity does not establish response interchangeability | Approved task classes only, tenant isolation inside the query, short TTL, recorded similarity metadata |
+| Modular monolith first | Real seams without premature distributed operations | No separate deployable until operational need exists |
+
+## 9. Risk Register
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Estimated vs actual usage diverges | False exhaustion or overspend | Reservation state machine, settlement, expiry, reconciliation, pricing provenance |
+| Provider timeout after request accepted | Duplicate cost or divergent response | Idempotency key, failure taxonomy, `UNKNOWN_OUTCOME`, no blind failover |
+| Redis projection lost | Incorrect permit or deny | Postgres authoritative; reconciler rebuilds; fail closed meanwhile |
+| Provider feature mismatch | Leaky abstraction, invalid route | Capability catalogue plus per-adapter contract tests |
+| Ledger growth | Slow operator queries, retention cost | Time+tenant partitioning, future-partition creation, archive/delete jobs, query-time bounds, tested restore |
+| Telemetry leaks data | Privacy exposure | No body capture by default, redaction, sampling, cardinality controls |
+| Evaluation flakiness | Unsafe promotion, unreliable CI | Deterministic stubbed suites, pinned settings, explicit nondeterminism policy |
+| Prompt template abuse | Injection via template or system-message capability | Variable validation, no arbitrary expressions, deterministic rendering, checksum over the fully resolved prompt |
+
+## 10. Release Acceptance
+
+An independent reviewer can, from the repository alone:
+
+1. Build it green and run the full test suite.
+2. Start it with one command and issue a governed call.
+3. Exhaust a tenant budget and see the denial in both the response and the ledger.
+4. Kill the budget controller and watch the service reject rather than serve ungoverned traffic.
+5. Force a post-send timeout and confirm one charge, not two.
+6. Promote a prompt version, watch the gate refuse a regression, and roll back without a deploy.
+7. Read a complete trace and a dashboard of cost per tenant per model.
+8. Find an honest statement separating implemented controls, local demonstrations and production prerequisites.
+
+## 11. Claim Discipline
+
+No cost or latency figure is published until measured in this repository, from its own ledger rows,
+on stated hardware. Three local replicas demonstrate statelessness, not availability. Evaluation is
+deterministic property checking, not quality judgement. Masking is pattern detection, not DLP. The
+cloud deployment is a reference deployment, not an HA claim. Savings measured in other portfolio
+projects stay attributed to those projects.

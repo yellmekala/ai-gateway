@@ -1,0 +1,146 @@
+# ai-gateway — Enterprise LLM Governance Control Plane
+
+![Java](https://img.shields.io/badge/Java-21-orange.svg) ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.5.x-brightgreen.svg) ![Spring AI](https://img.shields.io/badge/Spring_AI-1.1.x-blue.svg) ![Postgres](https://img.shields.io/badge/Postgres-16_%2B_pgvector-336791.svg) ![Redis](https://img.shields.io/badge/Redis-7-dc382d.svg)
+
+> **Notice: independent demonstration project.**
+> This is a generic, fictitious application built to demonstrate software engineering knowledge. It does not contain, reflect or derive from any client's or employer's data, code, functionality, architecture, designs or confidential information, and it is not affiliated with or endorsed by any current or former employer or client. All data is synthetic. Development keys and credentials are throwaway, for local use only. The software is provided "as is", without warranty, and is not intended for production use without independent security review and hardening.
+
+A Java control plane that sits between application teams and model providers. Applications send a
+task class and required capabilities; the gateway selects an eligible model, enforces a budget,
+masks structured identifiers, resolves a versioned prompt, serves from cache where safe, calls the
+provider under bounded failure policy, and writes one evidence row for every outcome — including the
+ones that cost money and nobody observed.
+
+> **Postgres decides. Redis projects. Nothing is called until the projection lands.**
+
+```mermaid
+flowchart LR
+    c[Consumer] --> idem[Idempotency claim]
+    idem --> risk[Risk screen · mask · resolve prompt]
+    risk --> elig[Budget eligibility]
+    elig --> cache{Cache}
+    cache -- hit --> led[(Ledger)]
+    cache -- miss --> route[Select eligible model]
+    route --> res[Reserve: Postgres FOR UPDATE → commit → project]
+    res --> call[Provider call · breaker · bulkhead]
+    call --> settle[Settle with actual usage] --> led
+```
+
+## Status
+
+**Design complete; Phase 0 verification spikes done, production code not started.** Phase 0.1–0.9
+verified the build skeleton, ArchUnit rules for a framework-free core, Testcontainers wiring,
+`FOR UPDATE` concurrency, Redis Lua projection behaviour, JTokkit encodings, Spring AI advisor shapes,
+Resilience4j ordering and OpenAI usage metadata. Phases 1–11 are designed, not built. Items marked
+PROPOSED (see below) are planned additions, not approved scope.
+
+This README will be updated as phases land. Until a phase is tagged, treat its capabilities as
+designed, not built.
+
+## What makes this different from a proxy
+
+| Concern | What this does |
+|---|---|
+| **Budget** | Reservation → settlement → release → reconciliation, authoritative in Postgres. Correct when Redis dies, not just on the happy path |
+| **Failure** | A post-send timeout is `UNKNOWN_OUTCOME`: never retried, never failed over, reservation held, resolved by explicit policy. Automatic failover there charges twice for one call |
+| **Prompts** | Immutable versions, checksum-bound to the evaluation that cleared them, promoted by a gated pointer change with no deploy |
+| **Evidence** | One ledger row per terminal outcome — blocked, cached, replayed, failed-over, unknown. An invisible call cannot be audited |
+| **Isolation** | Tenant in every query signature, cache key, budget key and vector query. Cross-tenant returns 404. Release-blocking negative tests |
+| **Honesty** | Every control documents what it does *not* cover (see the ADRs in `docs/SYSTEM_DESIGN.md`) |
+
+## Documentation
+
+`docs/SYSTEM_DESIGN.md` is the one to read first — seventeen ADRs (plus two PROPOSED), each with the cost it accepts.
+
+| | |
+|---|---|
+| [BRD](docs/BRD.md) · [TDD](docs/TDD.md) | requirements · technical design |
+| [Architecture](docs/ARCHITECTURE.md) · [Flows](docs/FLOWS.md) · [Schema](docs/SCHEMA_DESIGN.md) | structure · behaviour · data |
+| [System design + ADRs](docs/SYSTEM_DESIGN.md) | decisions and the cost each accepts |
+| [Events](docs/EVENTS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | topics and delivery guarantees · 11 phases plus a PROPOSED Phase 12 |
+| [Stack reference](docs/JAVA_AI_STACK_REFERENCE.md) · [CLAUDE.md](CLAUDE.md) | verified API shapes · standing rules for AI assistants |
+
+## Quick start
+
+```bash
+cp .env.example .env                    # provider keys optional — stub profile is the default
+docker compose -f docker/docker-compose.yml up -d postgres redis
+
+mvn clean install
+mvn -pl gateway-api spring-boot:run
+
+TOKEN=$(demo/mint-jwt.sh consumer-1 TENANT_DEMO GATEWAY_CONSUMER)
+curl -X POST http://localhost:8080/api/v1/chat \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"taskClass":"SUMMARY","messages":[{"role":"user","content":"..."}]}'
+
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/calls
+```
+
+**The default profile is deliberately small**: one process, Postgres, Redis, stub provider. That is
+the development loop. Everything else is opt-in:
+
+| Profile | Adds |
+|---|---|
+| `real-provider` | live provider configuration |
+| `telemetry` | OTel collector, Prometheus, Grafana |
+| `events` | Kafka, `usage-aggregator` |
+| `console` | React operator UI |
+| `scaleout` | 3 replicas behind nginx — **demonstration only** |
+
+## Repository layout
+
+```text
+gateway-core/        domain, ports, policies — no Spring, JPA, Redis or provider SDK
+gateway-adapters/    provider adapters, JPA, Flyway, Redis, pgvector, Kafka producer
+gateway-api/         the Spring Boot deployable: security, controllers, transactions
+gateway-eval/        datasets and deterministic evaluators — CI module, not a service
+usage-aggregator/    second deployable, from Phase 8 only
+gateway-console/     React + Vite operator UI
+docker/ deploy/aws/  compose profiles · ECS reference deployment
+demo/ load/ docs/    seed data and JWT minter · k6 · the document set
+```
+
+## Proposed additions
+
+Planned, not built, not yet approved scope. Details: `docs/IMPLEMENTATION_PLAN.md`, ADR-18, ADR-19.
+
+| Proposed | Phase |
+|---|---|
+| Live-model evaluation run (real provider, figures from the ledger) | 3.8 |
+| Alertmanager email delivery | 10.8 |
+| Cross-provider comparison, OpenAI vs Bedrock | 11.9 |
+| Terraform + GitHub OIDC, deploy, record, destroy | 11.10–11.11 |
+| Ledger metadata export to object storage (no text) | 11.12 |
+| `ops-agent`: incident triage with read-only tools, separate repository | 12 |
+
+Mocks first; real credentials last and only with explicit go-ahead.
+## Honest scope
+
+Read this before quoting anything from this repository.
+
+| Not claimed | Actually true |
+|---|---|
+| DLP | Pattern-based detection and masking of structured identifiers. Free-form disclosure passes through |
+| Prompt injection prevention | Risk signalling. Containment comes from the model having no tools and no authority here |
+| Atomic budget reservation | Recoverable dual write — Postgres authoritative, Redis projected, reconciler repairs (ADR-16) |
+| Exactly-once event delivery | At-least-once; consumers deduplicate by event id |
+| Output quality evaluation | Deterministic property assertions. No baseline comparison, no human labelling — named as a future phase |
+| Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
+| High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |
+| Microservices platform | One deployable with enforced internal seams, plus one second process from Phase 8 |
+
+**No cost or latency figure appears anywhere in this repository until it has been measured here,
+from these ledger rows, on stated hardware.**
+
+## Deliberately not built
+
+Retrieval inside the gateway (ADR-1) · consumer-specified model pinning (ADR-6) · semantic caching
+on by default (ADR-5) · automatic retry on unknown outcomes (ADR-12) · cross-store distributed
+transactions (ADR-16) · tool execution or agent planning inside the gateway · multi-region DR · managed Kafka ·
+fine-tuning pipelines · a shared governance library for consumers to embed, which would put security
+logic back on every consumer's deploy cycle.
+
+Full reasoning, with the cost each decision accepts: [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).

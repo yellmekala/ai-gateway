@@ -1,0 +1,337 @@
+# System Design & Architecture Decision Records
+
+Decisions, their reasoning, what was rejected, and — for each — the cost being accepted. An ADR
+without a stated cost is usually one that has not been thought through.
+
+---
+
+## ADR-1 — The gateway is domain-ignorant
+
+**Decision.** It governs cost, content shape and routing. It never retrieves, evaluates business
+policy, holds domain state, or interprets what a request means.
+
+**Forces.** Every capability that looks natural to centralise couples the platform to one consumer's
+data model. Three consumers later the gateway holds three retrieval strategies and cannot change.
+
+**Rejected.** Retrieval-as-a-service inside the gateway.
+
+**Cost.** Consumers do more work — each retrieves its own context. That is the correct place for it,
+because only the consumer knows what its context means.
+
+---
+
+## ADR-2 — Four modules, with honest limits on the claim
+
+**Decision.** `gateway-core` (domain, ports, policy — no framework), `gateway-adapters` (providers,
+JPA, Flyway, Redis, pgvector, Kafka producer), `gateway-api` (the Spring Boot deployable),
+`gateway-eval` (test/CI module), plus `gateway-console` and, from the Kafka phase,
+`usage-aggregator`.
+
+**Forces.** Governance policy must be expressible and testable with no Spring, JPA, Redis or
+provider SDK on the classpath. If it cannot be, it is not governance policy — it is plumbing
+wearing a policy name.
+
+**Rejected, with the tension named.** The sibling project rejected a multi-module split because no
+module there was a real boundary. The differing conclusion follows from differing facts, and an
+interviewer comparing the repositories should find that reasoning written down rather than
+improvised.
+
+**Cost.** More build ceremony. And a limit that must be stated plainly: ArchUnit enforces dependency
+direction, not distribution. `core` + `adapters` + `api` compile into one deployable with real
+internal seams. Only `usage-aggregator` is a second process.
+
+---
+
+## ADR-3 — Budget fails closed; cache fails open
+
+**Decision.** Redis unavailable: cache degrades to a miss path (`CACHE_DEGRADED`) and requests
+continue; budget rejects with `GOVERNANCE_UNAVAILABLE` and the instance reports not ready.
+
+**Forces.** A cache is an optimisation — degrading it costs money and latency. A budget is a
+control — degrading it to permissive means it is not a control. A tenant that discovers its quota is
+unenforced during an outage has learned something no dashboard can unlearn.
+
+**Rejected.** Fail-open budgets with catch-up reconciliation. Reconciliation restores the ledger; it
+cannot un-spend money already sent to a provider.
+
+**Cost, explicitly.** Reduced availability on the governed path. A deliberate
+availability-for-correctness trade that belongs in the SLO, not buried in a config file.
+
+---
+
+## ADR-4 — Every terminal path writes exactly one ledger row
+
+**Decision.** Success, fallback, cache hit, idempotent replay, budget block, risk block, contract
+failure, unknown outcome, partial stream and governance-unavailable each produce one row.
+
+**Forces.** Every invocation must be reconstructable without provider logs. The paths most likely to
+be skipped are exactly the ones a regulator asks about.
+
+**Rejected.** Logging only billable calls — cheaper ledger, worthless audit.
+
+**Enforcement.** `LedgerCompletenessTest` is release-blocking and extended by every phase that adds
+a status.
+
+---
+
+## ADR-5 — Semantic cache opt-in, and prohibited for decision-bearing output
+
+**Decision.** Exact caching always on. Semantic caching off by default, opt-in per tenant and task
+class, prohibited in code for regulated and action-taking classes, versioned by embedding model and
+threshold, entries encrypted and minimised, tenant filter inside the vector query.
+
+**Forces.** Similarity is not identity. The sibling project rejected semantic caching of
+reconciliation proposals because two similar breaks can have different citations and outcomes.
+Summarisation tolerates approximate reuse; a decision does not.
+
+**Rejected.** A single global similarity threshold — one risk appetite imposed on every use case.
+
+**Cost.** Lower hit rates than a permissive design would show. The honest number is the useful one.
+
+---
+
+## ADR-6 — Consumers declare capabilities, not models
+
+**Decision.** Callers send a task class and required capabilities. The gateway selects an eligible
+model by capability, residency, context limit, cost and availability.
+
+**Forces.** Provider, model and capability are three different things. A consumer pinning a specific
+model reintroduces the fragmentation the gateway removes, and breaks when that model is deprecated
+on the provider's schedule.
+
+**Rejected.** A `model` field with a default — every consumer would set it within a month.
+
+**Cost.** Consumers lose direct model choice. Where one genuinely needs a behaviour, it declares the
+capability, which is the more durable expression of the same requirement.
+
+---
+
+## ADR-7 — Prompt activation is a gated pointer change
+
+**Decision.** Versions immutable and checksummed. Promotion is one transaction: row-lock the active
+pointer, verify the candidate checksum matches the evaluated artifact, verify the referenced
+evaluation run permits promotion, verify policy approval, flip, audit.
+
+**Forces.** Prompts are operational configuration with a lifecycle, not source code. But "no deploy"
+must not mean "no control" — an ungated pointer change is a production change with none of a
+deploy's safeguards.
+
+**Rejected.** Prompts in application source; ungated runtime editing.
+
+**Cost.** Promotion is slower than editing a string. That is the point.
+
+---
+
+## ADR-8 — Events carry identifiers and numbers, never text
+
+**Decision.** Topic payloads carry call ids, token counts, costs, statuses and timestamps.
+
+**Forces.** Keeping content inside the perimeter is part of the gateway's purpose. Kafka retention
+is not a data-protection boundary, and topic access is governed by different policies than the
+database.
+
+**Enforcement.** `EventPayloadPrivacyTest` is release-blocking.
+
+---
+
+## ADR-9 — Outbox before Kafka, and Kafka late
+
+**Decision.** The outbox ships in Phase 2 and is independently useful. Kafka arrives in Phase 8.
+Before it, rollups are SQL over the ledger.
+
+**Forces.** The outbox removes the window in which a call is charged but unreported, or reported but
+uncharged — value that exists with or without a broker. Kafka adds duplicate delivery, ordering,
+schema evolution, DLQ handling and lag operations: worth demonstrating, not worth paying for in an
+MVP that can answer the same questions with a `GROUP BY`.
+
+**Note.** The outbox transaction claim is sound precisely because ledger and outbox are both in
+Postgres. It is not a cross-store claim. Contrast ADR-16.
+
+---
+
+## ADR-10 — Two providers before three
+
+**Decision.** Two providers with genuinely different request shapes and usage metadata before a
+third is considered. Bedrock arrives in the cloud phase as a *test* of the abstraction.
+
+**Forces.** One provider proves nothing — the abstraction is whatever that provider does. Two force
+real normalisation. A third, added late, is a hypothesis test.
+
+**Success criterion, declared in advance.** A new provider requires only an adapter, capability and
+pricing metadata, and passing contract tests.
+
+---
+
+## ADR-11 — Postgres is authoritative; Redis is a repaired projection
+
+**Decision.** `budget_window_usage` and `budget_reservation` in Postgres hold availability and
+consumption. Redis holds a fast admission projection, rebuilt by a reconciler.
+
+**Forces.** An earlier draft made the ledger authoritative while budget consumption lived only in
+Redis — a contradiction. Redis is not durable by configuration in every deployment, and a control
+whose state can vanish is not auditable.
+
+**Mechanism.** Available = limit − settled − active reservations, computed under row lock.
+
+**Cost.** A row lock per reservation, and a reconciler to operate.
+
+---
+
+## ADR-12 — Post-send timeouts are never automatically retried
+
+**Decision.** Failures classify as `NOT_SENT`, `RETRYABLE_FAILURE`, `PROVIDER_CONTRACT_FAILURE` or
+post-send unknown. Only the first two retry or fail over. A timeout after transmission produces
+`UNKNOWN_OUTCOME`, holds the reservation, and returns a typed error.
+
+**Forces.** A timeout after transmission cannot be distinguished from a slow success. Automatic
+failover charges the tenant twice for one logical call and may cause two downstream side effects.
+
+**Rejected.** A blanket "retry once on failure" rule, which an earlier draft contained. It reads as
+resilience and behaves as double-spending.
+
+**Consumer contract.** The caller holds the idempotency key and decides whether to re-issue; the
+gateway will recognise the replay.
+
+---
+
+## ADR-13 — Spring AI advisors are a mechanism, not the architectural boundary
+
+**Decision.** Governance logic lives in plain Java services in `gateway-core`. Advisors are thin
+adapters in `gateway-adapters` that delegate to them.
+
+**Forces.** Advisors run inside a `ChatClient` call. Governance must be testable, reusable and
+invocable on paths where no model call occurs. Binding architecture to a framework extension point
+makes the framework's lifecycle the system's lifecycle.
+
+**Related.** The same reasoning, in the opposite direction, is why the sibling project keeps
+citation verification and its policy gate *outside* its advisor chain.
+
+---
+
+## ADR-14 — Readiness is separate from liveness, and does not require every provider
+
+**Decision.** Liveness reports process health. Readiness requires Postgres, the budget-control path,
+and **at least one policy-eligible provider or healthy circuit**.
+
+**Forces.** ADR-3 makes budget enforcement a correctness requirement, so an instance unable to
+enforce it must leave rotation rather than restart. But requiring *every* provider to be reachable
+would convert an intentional, well-handled failover into a self-inflicted outage.
+
+---
+
+## ADR-15 — Abstraction leaks are documented, not hidden
+
+**Decision.** Where a design assumption fails — a provider that will not normalise, a usage field
+that does not exist, a streaming semantic that differs — the failure is written here with its
+workaround.
+
+**Forces.** A portfolio repository's value is the reasoning it demonstrates. A quietly refactored
+leak teaches a reviewer nothing; a documented one demonstrates exactly the judgement the target
+roles screen for.
+
+*(Reserved. Entries expected in Phases 3, 7 and 11.)*
+
+---
+
+## ADR-16 — No cross-store atomic transaction
+
+**Decision.** The system never claims atomicity across Postgres and Redis. Budget enforcement is a
+**recoverable dual write**: authoritative reservation committed in Postgres, then synchronously
+projected to Redis, with the provider call blocked until the projection succeeds and a reconciler
+repairing missed projections.
+
+**Forces.** An earlier draft said "atomic Lua reserve plus durable row in the same transaction."
+That describes a distributed transaction which does not exist. Two-phase commit across a cache and
+a relational database is neither available nor desirable here.
+
+**Rejected.** Redis-first with asynchronous persistence (loses authority on eviction); best-effort
+dual write with no blocking (permits spend against an unprojected reservation).
+
+**Cost.** A failed projection produces a rejected request even though the reservation committed —
+the reconciler releases it. Correctness is preserved; availability pays.
+
+**Why it matters in an interview.** Naming Redis, Kafka and resilience patterns is common.
+Demonstrating precisely where their guarantees end is not.
+
+---
+
+## ADR-17 — Core owns ports and policy; infrastructure adapters live outside it
+
+**Decision.** `gateway-core` contains domain types, ports, policies and the budget state machine,
+and compiles with no Spring, JPA, Redis client or provider SDK. Every implementation lives in
+`gateway-adapters`.
+
+**Forces.** An earlier draft placed provider adapters, price tables, cache implementations and
+Flyway migrations in core, which made the "framework-independent governance" claim false on
+inspection.
+
+**Enforcement.** ArchUnit asserts the forbidden imports. The test failing is the signal that a
+governance concern has quietly become a plumbing concern.
+
+**Cost.** More interfaces, and occasional indirection where a direct call would be shorter.
+
+---
+
+## ADR-18 — Operational agents are external consumers (PROPOSED)
+
+**Decision.** The incident-triage agent (`ops-agent`) is a separate service in its own repository.
+It is not a gateway module and no agent or tool-calling code enters this repository.
+
+**Forces.** Tool calling inside the gateway would break the scope that keeps injection screening
+honest about its limits, and would add a fifth module against ADR-2. A separate service keeps both
+decisions intact and demonstrates the gateway as a platform consumed by another service.
+
+**Cost accepted.** The agent's tool-calling loop reaches its model provider directly, so those calls
+are not in the gateway ledger. Only non-tool steps may be routed through the gateway.
+
+**Guardrails.** Read-only tools only, step and token limits, every tool call audited without
+payload text.
+
+---
+
+## ADR-19 — Ledger metadata export is read-only and text-free (PROPOSED)
+
+**Decision.** An optional job exports ledger checksums and bounded metadata to object storage.
+
+**Forces.** Evidence outside the database is useful for audit and the deployment demonstration, but
+the ledger is append-only and carries no prompt or response text, and tenant isolation must hold in
+any copy.
+
+**Cost accepted.** A second copy exists and needs encryption, tenant-prefixed keys, a purge path and
+a cross-tenant negative test. It is not a backup and not an audit source of truth; Postgres stays
+authoritative (ADR-11).
+
+---
+## Honest scope statements
+
+Written here so no reader, and no interview answer, overstates the system.
+
+| Must NOT be claimed | What is actually true |
+|---|---|
+| "DLP" | Pattern-based detection and masking of structured identifiers. Free-form disclosure and novel formats pass through. |
+| "Prompt injection protection" | Risk signalling producing allow/annotate/block. Tool execution is out of scope, so containment cannot be claimed from it. |
+| "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
+| "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
+| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings. No frozen baseline comparison, no human labelling, no model-graded scoring — named as a future phase. |
+| "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |
+| "High availability" | Three local replicas share one machine. The cloud deployment is a reference deployment; an HA claim would need multi-AZ topology, RPO/RTO, rollback procedure and regional failure behaviour. |
+| "Microservices platform" | One deployable with enforced internal seams, plus one genuine second process from Phase 8. |
+| Any cost or latency figure | Nothing published until measured in this repository, from its own ledger rows, on stated hardware. |
+| The sibling project's measured savings | Attributed to that project, and left there. |
+
+---
+
+## Deliberately not built
+
+| Item | Why |
+|---|---|
+| Retrieval in the gateway | ADR-1 |
+| Consumer model pinning | ADR-6 |
+| Semantic caching on by default | ADR-5 |
+| Automatic retry on unknown outcomes | ADR-12 |
+| Cross-store distributed transactions | ADR-16 |
+| Baseline-vs-candidate and human-labelled evaluation | Named as the next phase rather than implied by the word "eval" |
+| Tool execution, agent planning, arbitrary URL fetch inside the gateway | Out of scope (an external consumer may run agents, ADR-18); also what keeps injection screening honest about its limits |
+| Multi-region DR, managed Kafka | Cost without additional evidence |
+| Fine-tuning or training pipelines | Not a backend integration concern |
+| A shared governance library for consumers to embed | Would put security logic back on every consumer's deploy cycle — the failure the gateway exists to remove |

@@ -7,3 +7,6 @@ target/
 .env
 .env.local
 application-local.yml
+
+# Private local-only docs
+private/

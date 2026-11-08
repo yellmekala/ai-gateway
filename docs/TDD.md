@@ -1,0 +1,386 @@
+# Technical Design Document
+## AI Gateway — Enterprise LLM Governance Control Plane
+
+| Field | Value |
+|---|---|
+| Document | TDD — version 3 (canonical) |
+| Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
+| Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
+| Status | Design baseline — implementation not started |
+
+---
+
+## 1. Module Structure
+
+```
+ai-gateway/
+├── pom.xml                 parent — dependency management only
+├── gateway-core/           domain, ports, policies, normalized contracts,
+│                           budget state machine, routing decision logic,
+│                           cost arithmetic, failure taxonomy.
+│                           NO Spring MVC/WebFlux, NO JPA, NO Redis,
+│                           NO provider SDK, NO transport classes.
+├── gateway-adapters/       port implementations: provider adapters,
+│                           JPA repositories + entities, Flyway migrations,
+│                           Redis cache and projection, pgvector store,
+│                           Kafka producer. Depends on gateway-core.
+├── gateway-api/            Spring Boot application: security, controllers,
+│                           SSE, orchestration, transaction boundaries,
+│                           wiring. Depends on core + adapters.
+├── gateway-eval/           datasets, deterministic evaluators, baseline
+│                           comparison CLI. Test/CI module, NOT a deployable.
+│                           Depends on core contracts only.
+├── usage-aggregator/       separate deployable — created only when Kafka
+│                           arrives. Event contract only, no compile
+│                           dependency on the gateway.
+├── gateway-console/        React + Vite operator UI.
+├── docker/ deploy/aws/ demo/ load/ docs/
+```
+
+**Dependency direction, ArchUnit-enforced:**
+
+```
+gateway-eval ──► gateway-core ◄── gateway-adapters ◄── gateway-api
+usage-aggregator ──(published event contract only)
+```
+
+The rule that makes "framework-independent governance" a real claim rather than a slogan:
+`gateway-core` compiles with no Spring, no JPA, no Redis client and no provider SDK on its
+classpath. If a governance decision cannot be expressed without one of those, it is not a
+governance decision.
+
+**Honest limit.** ArchUnit enforces dependency direction; it does not create distributed boundaries.
+`core` + `adapters` + `api` build one deployable with enforced internal seams. Only
+`usage-aggregator` is a second process, and only from the Kafka phase. See ADR-2 and ADR-17.
+
+---
+
+## 2. Consistency Model — read this before anything else
+
+**There is no atomic transaction across Postgres and Redis.** Any design that implies one is wrong.
+Budget enforcement therefore works as a *recoverable dual write* with Postgres authoritative:
+
+```
+1. BEGIN  (Postgres)
+2. SELECT ... FOR UPDATE on budget_window_usage for (tenant, window)
+   — or optimistic version check
+3. Compute available = limit − settled − active_reservations
+4. If insufficient → abort, return BUDGET_BLOCKED (no provider call)
+5. INSERT budget_reservation (state RESERVED, expires_at, idempotency_key)
+   INSERT/UPDATE budget_window_usage (active_reservations += estimate)
+6. COMMIT                            ← authoritative reservation now exists
+7. Project synchronously to Redis (admission counter)
+8. Projection failed? → do NOT call the provider.
+   Return GOVERNANCE_UNAVAILABLE. Reconciler repairs the projection.
+9. Call the provider
+10. Settle: BEGIN → reservation → SETTLED with actual usage,
+    active_reservations -= estimate, settled += actual → COMMIT → project
+```
+
+Redis is a **fast admission projection**, not the decider of record. Postgres decides availability.
+A reconciler rebuilds the projection from durable rows and resolves stranded reservations. Redis
+data loss cannot incorrectly permit or deny spend, because the authoritative numbers never lived
+there.
+
+This is stated as **recoverable dual-write consistency**, never as atomicity. ADR-16.
+
+---
+
+## 3. Domain Model
+
+### 3.1 Canonical types (`gateway-core`)
+
+```java
+record TenantContext(String tenantId, String subject, Set<String> roles) {}
+record NormalizedCompletionRequest(TaskClass taskClass, String promptId, int promptVersion,
+                                   String resolvedPromptChecksum, List<Message> messages,
+                                   GenerationSettings settings, ResponseSchema schema) {}
+record CompletionResult(String output, FinishReason finishReason, UsageReport usage,
+                        String providerRequestRef, SafetyMetadata safety,
+                        ExecutionCertainty certainty) {}
+record UsageReport(int inputTokens, int outputTokens, int cachedInputTokens,
+                   UsageSource source) {}          // PROVIDER_REPORTED | ESTIMATED
+record ModelDescriptor(String modelKey, ProviderId provider, String providerModelId,
+                       Set<Capability> capabilities, int contextWindow, int maxOutput,
+                       String region, Lifecycle lifecycle, String pricingVersion,
+                       boolean fallbackEligible) {}
+record RoutingDecision(ModelDescriptor selected, ModelDescriptor fallbackCandidate, String reason) {}
+record Cost(BigDecimal amountUsd, String pricingVersion) {}
+```
+
+### 3.2 Persistent entities (`gateway-adapters`)
+
+| Entity | Purpose | Notes |
+|---|---|---|
+| `budget_window_usage` | **Authoritative availability** per `(tenantId, window)` | `limit`, `settled`, `active_reservations`, `version`. Row-locked on reservation |
+| `budget_reservation` | Reservation lifecycle | `RESERVED → SETTLED \| RELEASED \| UNKNOWN_OUTCOME → EXPIRED \| SETTLED`. Carries estimate, actual, expiry, idempotency key, outcome reference |
+| `invocation_ledger` | Minimised immutable evidence | Checksums, model/prompt/policy versions, routing decision, status, timing, usage, cost, pricing version, region, retention class. **No payload.** Partitioned by month, indexed `(tenant_id, created_at)` |
+| `idempotency_record` | Request deduplication | `IN_PROGRESS \| COMPLETED \| UNKNOWN_OUTCOME`, request fingerprint, response reference, expiry. Unique on `(tenant_id, idempotency_key)` |
+| `prompt_template` | Immutable versioned prompts | Checksum over system prompt + user template + generation settings. Partial unique index enforces one `ACTIVE` per `(tenant, promptId)` |
+| `eval_case` / `eval_run` | Promotion evidence | Run records candidate checksum, pinned settings, pass/fail, threshold, `promotionAllowed` |
+| `security_audit` | Detection events | Detector type, match count, risk score, action. **Never the matched value** |
+| `model_descriptor` / `price_entry` | Capability catalogue and versioned pricing | Pricing carries `pricingVersion`, region, `effectiveFrom` |
+| `semantic_cache_entry` | Opt-in semantic cache | Encrypted, minimised. Tenant filter **inside** the pgvector query |
+| `outbox_event` | Event publication | Written in the ledger transaction; deleted only after a durable publish marker plus replay window |
+
+### 3.3 Enumerations
+
+```
+Capability        CHAT, JSON_SCHEMA_OUTPUT, TOOL_CALLING, STREAMING, LONG_CONTEXT, EMBEDDING
+TaskClass         SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING
+InvocationStatus  OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTENT_REPLAY,
+                  BUDGET_BLOCKED, RISK_BLOCKED, NOT_SENT, RETRYABLE_FAILURE,
+                  PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM,
+                  CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE
+ReservationState  RESERVED, SETTLED, RELEASED, UNKNOWN_OUTCOME, EXPIRED
+UsageSource       PROVIDER_REPORTED, ESTIMATED
+ExecutionCertainty EXECUTED, NOT_EXECUTED, UNKNOWN
+PromptStatus      DRAFT, CANDIDATE, ACTIVE, ROLLED_BACK
+```
+
+`UNKNOWN_OUTCOME`, `ExecutionCertainty` and `UsageSource` exist because the honest states are the
+ones most systems omit, and they are what distinguishes this design in a technical interview.
+
+---
+
+## 4. Invocation Flow
+
+| Step | Component | Behaviour |
+|---|---|---|
+| 1 | API + security | Validate JWT (issuer, audience, expiry, clock skew, algorithm allow-list). Derive tenant and roles. Reject any tenant override. Validate idempotency key. |
+| 2 | Idempotency | Claim the key as `IN_PROGRESS`. Concurrent same key → `409` (or `202` with poll reference). Completed key → replay stored outcome, status `IDEMPOTENT_REPLAY`. |
+| 3 | Policy preparation | Resolve immutable prompt version; validate template variables; render deterministically; classify injection risk; apply masking; compute the resolved-prompt checksum. |
+| 4 | Budget **eligibility** | Read-only availability check. Insufficient → `BUDGET_BLOCKED`, no reservation written. |
+| 5 | Cache | Exact cache by full policy identity; semantic only for approved task classes. Hit → ledger row, no reservation ever taken. |
+| 6 | Routing | Filter the catalogue by capability, residency, context limit and policy. Select primary and a fallback candidate. None eligible → `PROVIDER_CONTRACT_FAILURE` with the unmet capability named. |
+| 7 | Budget **reservation** | The §2 sequence. Postgres authoritative, then Redis projection. Projection failure → `GOVERNANCE_UNAVAILABLE`, no provider call. |
+| 8 | Provider executor | Invoke under timeout, bulkhead, bounded queue, per-tenant concurrency cap and circuit breaker. Classify any failure **before** deciding to retry. |
+| 9 | Settlement | Persist outcome, actual usage and cost, reservation transition, ledger row and outbox event in one Postgres transaction. Project to Redis. |
+| 10 | Response + telemetry | Return the result or an explicit status. Privacy-safe logs, traces and metrics. Best-effort console event. |
+
+**Ordering rationale** — the likely deep-dive question:
+
+- *Idempotency first* — nothing chargeable happens before the key is claimed.
+- *Risk screening before masking* — masking alters text; screening must see what was sent.
+- *Masking before cache* — unmasked text must never enter a cache tier.
+- *Budget eligibility before cache, reservation after* — quota is never silently elastic for cached traffic, but a free hit takes no reservation and causes no reserve/release churn or race.
+- *Routing before reservation* — the estimate depends on the selected model's pricing.
+- *Ledger last and unconditional* — every terminal path writes exactly one row.
+
+---
+
+## 5. Provider Boundary
+
+```java
+public interface ModelProvider {                       // port, in gateway-core
+    ProviderId id();
+    Set<Capability> capabilities(String modelKey);
+    CompletionResult complete(NormalizedCompletionRequest request);
+    void stream(NormalizedCompletionRequest request, StreamListener listener);
+    FailureClassification classify(Throwable t, ExecutionCertainty certainty);
+}
+```
+
+Adapters translate **only at the provider edge**. Provider, model and capability are three
+different things: routing selects an eligible *model*; the provider is merely the transport it lives
+behind.
+
+**Abstraction success criterion**, declared in advance: adding a provider requires a new adapter,
+new capability and pricing metadata, and passing contract tests — nothing else. Any change to the
+pipeline, the normalized contract or a caller is a leak, and ADR-15 records it rather than hiding a
+quiet refactor.
+
+### 5.1 Failure and resilience policy
+
+| Failure class | Retry / failover | Recorded status |
+|---|---|---|
+| DNS, TLS, connection refused, breaker open — before send | May retry or fail over within bounded policy | `NOT_SENT` |
+| Provider 429 or selected 5xx with retry semantics | May retry or fail over where policy and idempotency permit | `RETRYABLE_FAILURE` |
+| Timeout after bytes sent; stream interrupted | **Never blind-fallback** | `UNKNOWN_OUTCOME` / `PARTIAL_STREAM` |
+| Invalid or schema-mismatched response | No cross-provider retry unless the canonical contract makes it safe | `PROVIDER_CONTRACT_FAILURE` |
+| Redis unavailable — cache | Continue without cache | `CACHE_DEGRADED` |
+| Redis unavailable — budget projection | Reject before the provider call | `GOVERNANCE_UNAVAILABLE` |
+
+Resilience is not claimed on circuit breakers alone. Required before the claim: breaker per
+provider-model, bulkhead isolating provider pools, **explicit queue limits and timeout budgets**,
+database / Redis / HTTP connection-pool ceilings, per-tenant concurrency caps, a defined overload
+response, and cancellation propagated on client disconnect.
+
+---
+
+## 6. Prompt Lifecycle and Template Safety
+
+Versions are immutable and checksummed over system prompt, user template and generation settings.
+
+**Template safety** — a prompt registry is an injection surface if built carelessly:
+
+- Variables are validated against a declared schema; unknown variables are rejected.
+- No arbitrary expression evaluation in templates. Substitution only.
+- Rendering is deterministic; the checksum covers the **fully resolved** prompt identity.
+- System-message capabilities are restricted; a prompt owner cannot introduce unreviewed system-level instructions.
+
+**Promotion** is one transaction: row-lock the active pointer, verify the candidate checksum matches
+the evaluated artifact, verify the referenced `eval_run` permits promotion, verify policy approval,
+flip the pointer, write an audit event. Any failure aborts the whole transaction. Rollback is the
+same mechanism in reverse.
+
+---
+
+## 7. Caching
+
+**Exact-cache identity must include**: tenant, `modelKey`, resolved-prompt checksum, prompt id and
+version, **all** generation settings (temperature, top-p, max tokens, stop sequences, seed),
+response schema or tool definitions, safety settings, locale, and policy version. Any omitted field
+is a correctness bug.
+
+**Semantic cache**: off by default, opt-in per tenant and task class, prohibited for regulated and
+action-taking classes (enforced in code, not configuration), versioned by embedding model and
+threshold, entries encrypted and minimised, tenant filter applied **inside** the pgvector query and
+verified by negative tests. HNSW parameters (`m`, `ef_construction`, `ef_search`) are tuned with a
+published recall-versus-latency curve.
+
+**Both tiers store content.** That is the documented exception to the no-raw-payload rule (BRD §7):
+tenant-namespaced, short TTL, encrypted at rest, excluded from backups, per-tenant purgeable, never
+an audit source.
+
+---
+
+## 8. Usage, Cost and Estimation Honesty
+
+Token counts computed before invocation are **provider-specific estimates**. Settlement uses
+provider-reported usage. Where a provider reports none, the record carries `UsageSource.ESTIMATED`
+and retains pricing provenance. **No invoice-level accuracy is claimed anywhere.**
+
+Structured output policy: schema size limits enforced; schema-invalid output is distinguished from
+unsafe content; retry only where pre-send safe or the provider supports idempotent replay.
+
+---
+
+## 9. Security
+
+| Concern | Control |
+|---|---|
+| Authentication | JWT resource server — issuer, audience, expiry, clock skew, algorithm allow-list, JWK refresh and rotation, service-to-service audience separation |
+| Authorisation | RBAC on every admin endpoint, with an authorization test per role |
+| Identity | `TenantContext` only. A tenant header is never trusted, including from internal callers |
+| Isolation | Tenant in every repository signature, cache key, budget key, event payload and operator filter; inside every vector query. Cross-tenant → `404` |
+| Egress | Fixed provider base URLs · no caller-supplied URL or model · DNS/IP allow-list validation · TLS hostname validation · egress proxy and security-group rules · request-size limits |
+| Secrets | Environment or secret manager only; documented rotation; never in source, config or image |
+| Payloads | No prompt or response in logs or traces. Debug capture requires synthetic data, a feature flag, encryption, short retention, access audit, and **startup failure outside approved environments** |
+| Supply chain | Pinned dependencies, SBOM, image scanning, documented vulnerability triage (scanner output is triaged, not treated as truth), signed images and provenance for cloud |
+
+**Named honestly.** Masking is pattern-based detection, not DLP. Injection screening produces an
+allow / annotate / block decision and is risk signalling, not containment — tool execution is out of
+scope, so containment cannot be claimed from it. Model output is untrusted data and is schema-
+validated where structure is required.
+
+---
+
+## 10. Observability and Readiness
+
+Metrics use **bounded labels** — provider, model, status, task class. Never tenant id, request id,
+prompt id or prompt text. Per-tenant detail lives in the ledger and rollups, queried on demand.
+
+Traces carry redacted correlation ids; payload capture off by default. Dashboards cover budget
+denials, failover safety, unknown outcomes, cache state, error rate, latency, reconciliation lag and
+outbox lag.
+
+**Liveness** proves process health. **Readiness** requires Postgres, the budget-control path, and
+**at least one policy-eligible provider or healthy circuit** — never every provider, which would
+turn an intentional failover into an outage. Cache loss does not affect readiness; budget-controller
+loss does.
+
+---
+
+## 11. Data Operations
+
+- Flyway migrations in `gateway-adapters`, versioned per phase, never edited after CI application.
+- Repositories extend Spring Data's marker `Repository`, never `JpaRepository`/`CrudRepository`. Tenant in every read signature.
+- Ledger and audit tables append-only; no update or delete path exists in the repository layer.
+- **Partition maintenance is a real job**: future partitions created ahead of time, archive and delete retention jobs, index policy, query-time bounds enforced in the operator API, and a **tested restore**.
+- **Outbox retention** deletes only after a durable publish marker plus a replay window. Poison-event policy, schema compatibility rules, consumer idempotency key, DLQ replay approval and named alert ownership are all defined before Kafka ships.
+- Money is `NUMERIC(18,8)`. Never floating point.
+- Redis: separate namespaces for cache and budget projection; Lua for projection updates; TTL, safe expiry and operational alarms.
+
+---
+
+## 12. Testing Strategy
+
+| Level | Evidence |
+|---|---|
+| Unit | Budget state transitions, availability arithmetic, cache identity, routing capability filters, failure classification, masking policy, pricing calculation, template rendering |
+| Architecture | ArchUnit — core isolation (no Spring/JPA/Redis/SDK), no `JpaRepository`, no `double` in cost paths, only the ledger component writes ledger rows |
+| Integration | Testcontainers Postgres + Redis, Flyway, JWT tenant isolation, row-lock reservation under concurrency, projection failure, idempotency races, outbox retry and dedupe |
+| Provider contract | Stubbed HTTP fixtures per adapter: request shape, normalized usage, error mapping, streaming lifecycle |
+| Evaluation | Deterministic property checks in CI; pinned settings; explicit nondeterminism policy |
+| Operational | Load and fault tests before any scalability claim; verify trace/log redaction and metric cardinality limits |
+
+**Release-blocking:** cross-tenant isolation · ledger completeness on every status · idempotency
+prevents double execution · `UNKNOWN_OUTCOME` never retried · budget fails closed and rejects ·
+reservation settles or reconciles, never leaks · masking before cache · cache-key completeness ·
+promotion gate refuses a failing candidate · no payload in logs, traces or events · metric
+cardinality bounded.
+
+---
+
+## 13. Local Topology
+
+**Default profile is small**: one Spring Boot process, Postgres with Flyway, Redis, deterministic
+stub provider. Optional profiles add one real provider · OTel collector with Prometheus and Grafana ·
+Kafka with the aggregator · the console. Three replicas is a **demonstration profile only**, sharing
+one machine, disk and kernel — it shows statelessness and fan-out and proves nothing about
+availability.
+
+**Machine constraints (4-core / 24 GB):** cap WSL2 in `.wslconfig`; singleton Testcontainers base
+class is mandatory; never run this stack and the sibling project's stack together; compact the WSL2
+virtual disk periodically.
+
+---
+
+## 14. ADR Index
+
+Full text in `SYSTEM_DESIGN.md`. ADR-1 domain ignorance · ADR-2 module structure · ADR-3 budget
+fails closed, cache fails open · ADR-4 every path writes a ledger row · ADR-5 semantic cache opt-in
+and prohibited for decisions · ADR-6 capabilities not models · ADR-7 gated pointer promotion ·
+ADR-8 events carry no text · ADR-9 outbox before Kafka · ADR-10 two providers before three ·
+ADR-11 Postgres authoritative · ADR-12 post-send timeouts never retried · ADR-13 Spring AI advisors
+are mechanism, not boundary · ADR-14 readiness separate from liveness · ADR-15 leaks documented ·
+**ADR-16 no cross-store atomic transaction** · **ADR-17 core owns ports and policy, adapters live
+outside**. **ADR-18 operational agents are external consumers (proposed)** · **ADR-19 ledger metadata export (proposed)**.
+
+---
+
+## 15. Proposed Extensions (PROPOSED, not built)
+
+All items follow the phasing rules: none starts before its phase, each builds green first.
+
+**15.1 Live-model run (Phase 3.8).** Opt-in test tag, excluded from default CI so the build stays
+green without keys (3.7). Fixed question set, hand-scored sample, figures read from the ledger.
+
+**15.2 Alert pipeline (Phase 10.8).** Prometheus rules (10.5) route through Alertmanager to email.
+Local profile: mail-capture container. Real SMTP only after mocked verification.
+
+**15.3 Provider comparison (Phase 11.9).** `gateway-eval` drives one question set through both
+adapters. Outputs: deterministic property pass rate, measured latency, measured cost. Contract
+tests for Bedrock use recorded Converse responses; real AWS calls come last. Leaks found go to
+ADR-15.
+
+**15.4 Infrastructure as code (Phases 11.10–11.11).** Terraform describes the Fargate, ALB, RDS,
+ElastiCache and Secrets Manager resources. CI authenticates through GitHub OIDC; no AWS keys are
+stored. Offline `terraform validate` and plan in CI; `apply` and `destroy` run by the owner with
+explicit approval. This is a reference deployment.
+
+**15.5 Ledger metadata export (Phase 11.12, ADR-19).** A read-only job copies checksums and bounded
+metadata (no prompt or response text) to object storage under tenant-prefixed keys, with
+server-side encryption and a purge path. It issues no `UPDATE` or `DELETE` on the ledger. Local:
+MinIO. Cross-tenant negative test is release-blocking.
+
+**15.6 ops-agent contract (Phase 12, separate repository, ADR-18).** Inputs: Alertmanager webhook.
+Tools: read-only `queryPrometheus`, `searchLogs`, `readRunbook`, `checkHealth`. Guardrails: step,
+token and time limits; every tool call audited without payload text; tool results treated as
+untrusted model input. The tool-calling loop talks to its model provider directly because the
+gateway does not carry tool calls; non-tool steps such as the email summary may route through the
+gateway and appear in its ledger.
+
+**15.7 Credential order.** Mocks first; real credentials last and only with explicit go-ahead:
+OpenAI key, then SMTP, then AWS. See `IMPLEMENTATION_PLAN.md`.

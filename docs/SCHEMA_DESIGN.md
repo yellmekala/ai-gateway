@@ -1,0 +1,480 @@
+# Schema Design
+
+Tables, indexes, constraints, and the reasoning behind each. Migrations live in `gateway-adapters`
+and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.md),
+[SYSTEM_DESIGN.md](SYSTEM_DESIGN.md).
+
+**Three rules govern every table here:**
+
+1. **Tenant first.** `tenant_id` is `NOT NULL` on every business table and leads every index that
+   serves a read path. Cross-tenant reads must be impossible by construction, not by convention.
+2. **No payload by default.** The ledger stores checksums and bounded metadata. The cache tables are
+   the single documented exception (BRD §7) and carry their own controls.
+3. **Money is `NUMERIC(18,8)`.** Never `float`, never `double precision`, never application-side
+   rounding of a stored value.
+
+---
+
+## 1. Migration map
+
+| Version | Phase | Contents |
+|---|---|---|
+| `V1` | 1 | `invocation_ledger` (partitioned), `idempotency_record` |
+| `V2` | 2 | `prompt_template`, `prompt_eval_link`, `outbox_event`, `audit_event` |
+| `V3` | 3 | `model_descriptor`, `price_entry` |
+| `V4` | 4 | `budget_limit`, `budget_window_usage`, `budget_reservation`, `semantic_cache_entry` |
+| `V5` | 5 | `security_audit` |
+| `V6` | 6 | `eval_case`, `eval_run` |
+| `V7` | 8 | outbox publish markers, DLQ tracking |
+
+Migrations are never edited after CI has applied them. A correction ships as a new version.
+
+---
+
+## 2. Ledger
+
+The evidence table. Append-only, one row per terminal status, no payload.
+
+```sql
+CREATE TABLE invocation_ledger (
+    id                    UUID          NOT NULL,
+    tenant_id             VARCHAR(64)   NOT NULL,
+    subject               VARCHAR(128)  NOT NULL,
+    correlation_id        UUID          NOT NULL,
+    idempotency_key       VARCHAR(128),
+    task_class            VARCHAR(32)   NOT NULL,
+    status                VARCHAR(32)   NOT NULL,
+    model_key             VARCHAR(128),
+    provider              VARCHAR(32),
+    routing_reason        VARCHAR(256),
+    is_fallback           BOOLEAN       NOT NULL DEFAULT FALSE,
+    prompt_id             VARCHAR(128),
+    prompt_version        INTEGER,
+    resolved_prompt_hash  CHAR(64),                       -- SHA-256, never the text
+    policy_version        VARCHAR(32)   NOT NULL,
+    input_tokens          INTEGER,
+    output_tokens         INTEGER,
+    cached_input_tokens   INTEGER,
+    usage_source          VARCHAR(24)   NOT NULL,         -- PROVIDER_REPORTED | ESTIMATED
+    estimated_cost_usd    NUMERIC(18,8),
+    actual_cost_usd       NUMERIC(18,8),
+    pricing_version       VARCHAR(32),
+    region                VARCHAR(32),
+    gateway_latency_ms    INTEGER       NOT NULL,
+    provider_latency_ms   INTEGER,
+    cache_tier            VARCHAR(16),                    -- NONE | L1 | L2 | SEMANTIC
+    execution_certainty   VARCHAR(16)   NOT NULL,         -- EXECUTED | NOT_EXECUTED | UNKNOWN
+    reservation_id        UUID,
+    retention_class       VARCHAR(24)   NOT NULL,
+    created_at            TIMESTAMPTZ   NOT NULL,
+    PRIMARY KEY (id, created_at)
+) PARTITION BY RANGE (created_at);
+
+CREATE INDEX idx_ledger_tenant_time   ON invocation_ledger (tenant_id, created_at DESC);
+CREATE INDEX idx_ledger_status        ON invocation_ledger (tenant_id, status, created_at DESC);
+CREATE INDEX idx_ledger_correlation   ON invocation_ledger (correlation_id);
+CREATE INDEX idx_ledger_prompt        ON invocation_ledger (tenant_id, prompt_id, prompt_version);
+CREATE INDEX idx_ledger_unknown       ON invocation_ledger (tenant_id, created_at)
+                                      WHERE status = 'UNKNOWN_OUTCOME';
+```
+
+**Why the primary key includes `created_at`.** Postgres requires the partition key in the primary
+key of a partitioned table. `id` alone is unique in practice; the composite is a partitioning
+consequence, not a modelling choice, and it is worth being able to say so.
+
+**Why a partial index on `UNKNOWN_OUTCOME`.** It is the row set the reconciler and the operator both
+query most often, and it is a tiny fraction of the table. A partial index keeps that query fast
+without paying for it on every insert.
+
+**Append-only enforcement.** No repository method issues `UPDATE` or `DELETE`. Belt and braces:
+
+```sql
+CREATE RULE ledger_no_update AS ON UPDATE TO invocation_ledger DO INSTEAD NOTHING;
+CREATE RULE ledger_no_delete AS ON DELETE TO invocation_ledger DO INSTEAD NOTHING;
+```
+
+Retention operates by dropping whole partitions, which the rules do not block.
+
+### 2.1 Partition maintenance — a real operational job
+
+Monthly partitions alone solve nothing without the jobs around them:
+
+| Job | Cadence | Behaviour |
+|---|---|---|
+| Create future partitions | Daily | Maintains at least three months ahead. Alerts if the horizon shrinks — a missing partition is an insert failure, i.e. an outage |
+| Archive | Monthly | Partitions older than the hot window exported to object storage in a documented format |
+| Detach and drop | Monthly | Only after archive confirmation; per `retention_class` |
+| Restore rehearsal | Quarterly | **Tested restore, not assumed.** An untested backup is a hope |
+
+Operator queries are **bounded at query time**: the API rejects unbounded ledger scans and requires
+a time range, defaulting to the hot window.
+
+---
+
+## 3. Idempotency
+
+```sql
+CREATE TABLE idempotency_record (
+    id                   UUID          PRIMARY KEY,
+    tenant_id            VARCHAR(64)   NOT NULL,
+    idempotency_key      VARCHAR(128)  NOT NULL,
+    request_fingerprint  CHAR(64)      NOT NULL,     -- SHA-256 of canonical request
+    state                VARCHAR(24)   NOT NULL,     -- IN_PROGRESS | COMPLETED | UNKNOWN_OUTCOME
+    ledger_id            UUID,
+    response_ref         TEXT,
+    claimed_at           TIMESTAMPTZ   NOT NULL,
+    completed_at         TIMESTAMPTZ,
+    expires_at           TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT uq_idem UNIQUE (tenant_id, idempotency_key)
+);
+CREATE INDEX idx_idem_expiry ON idempotency_record (expires_at) WHERE state = 'IN_PROGRESS';
+```
+
+The unique constraint is the concurrency control. A second request with the same key hits a
+constraint violation on insert, which the service translates:
+
+| Existing state | Fingerprint | Response |
+|---|---|---|
+| `IN_PROGRESS` | matches | `409 Conflict` (or `202` with a poll reference) |
+| `COMPLETED` | matches | Replay the stored outcome, status `IDEMPOTENT_REPLAY` |
+| `UNKNOWN_OUTCOME` | matches | `409` with the unknown state surfaced — the caller decides |
+| any | **differs** | `422` — key reuse with a different body is a client bug, never silently accepted |
+
+Stale `IN_PROGRESS` rows past `expires_at` are reclaimed by the reconciler, which also resolves the
+reservation they were holding.
+
+---
+
+## 4. Budget
+
+Three tables. `budget_limit` is configuration, `budget_window_usage` is the authoritative balance,
+`budget_reservation` is the in-flight ledger.
+
+```sql
+CREATE TABLE budget_limit (
+    id               UUID          PRIMARY KEY,
+    tenant_id        VARCHAR(64)   NOT NULL,
+    token_limit      BIGINT,
+    cost_ceiling_usd NUMERIC(18,8),
+    window_seconds   INTEGER       NOT NULL,
+    enforcement      VARCHAR(16)   NOT NULL,      -- HARD_STOP | ALERT_ONLY
+    updated_by       VARCHAR(128)  NOT NULL,
+    updated_at       TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT uq_budget_tenant UNIQUE (tenant_id)
+);
+
+CREATE TABLE budget_window_usage (
+    id                        UUID          PRIMARY KEY,
+    tenant_id                 VARCHAR(64)   NOT NULL,
+    window_start              TIMESTAMPTZ   NOT NULL,
+    settled_tokens            BIGINT        NOT NULL DEFAULT 0,
+    settled_cost_usd          NUMERIC(18,8) NOT NULL DEFAULT 0,
+    active_reserved_tokens    BIGINT        NOT NULL DEFAULT 0,
+    active_reserved_cost_usd  NUMERIC(18,8) NOT NULL DEFAULT 0,
+    version                   BIGINT        NOT NULL DEFAULT 0,
+    updated_at                TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT uq_window UNIQUE (tenant_id, window_start),
+    CONSTRAINT ck_non_negative CHECK (
+        settled_tokens >= 0 AND active_reserved_tokens >= 0
+        AND settled_cost_usd >= 0 AND active_reserved_cost_usd >= 0)
+);
+
+CREATE TABLE budget_reservation (
+    id                   UUID          PRIMARY KEY,
+    tenant_id            VARCHAR(64)   NOT NULL,
+    window_start         TIMESTAMPTZ   NOT NULL,
+    idempotency_key      VARCHAR(128),
+    model_key            VARCHAR(128)  NOT NULL,
+    estimated_tokens     BIGINT        NOT NULL,
+    estimated_cost_usd   NUMERIC(18,8) NOT NULL,
+    actual_tokens        BIGINT,
+    actual_cost_usd      NUMERIC(18,8),
+    state                VARCHAR(24)   NOT NULL,   -- RESERVED | SETTLED | RELEASED
+                                                   -- | UNKNOWN_OUTCOME | EXPIRED
+    projected_to_cache   BOOLEAN       NOT NULL DEFAULT FALSE,
+    ledger_id            UUID,
+    reserved_at          TIMESTAMPTZ   NOT NULL,
+    settled_at           TIMESTAMPTZ,
+    expires_at           TIMESTAMPTZ   NOT NULL
+);
+CREATE INDEX idx_res_open    ON budget_reservation (tenant_id, window_start)
+                             WHERE state IN ('RESERVED','UNKNOWN_OUTCOME');
+CREATE INDEX idx_res_expiry  ON budget_reservation (expires_at)
+                             WHERE state IN ('RESERVED','UNKNOWN_OUTCOME');
+CREATE INDEX idx_res_unprojected ON budget_reservation (reserved_at)
+                             WHERE state = 'RESERVED' AND projected_to_cache = FALSE;
+```
+
+### 4.1 Availability arithmetic
+
+```
+available_tokens = token_limit − settled_tokens − active_reserved_tokens
+available_cost   = cost_ceiling − settled_cost   − active_reserved_cost
+```
+
+A reservation **protects concurrent capacity; it is not billed usage.** That distinction is why
+`settled_*` and `active_reserved_*` are separate columns rather than one running total — conflating
+them makes it impossible to answer "what did this tenant actually spend?" after the fact.
+
+### 4.2 The reservation sequence
+
+```sql
+BEGIN;
+SELECT * FROM budget_window_usage
+ WHERE tenant_id = ? AND window_start = ? FOR UPDATE;      -- authoritative serialization
+-- compute availability; abort with BUDGET_BLOCKED if insufficient
+INSERT INTO budget_reservation (...) VALUES (..., 'RESERVED', FALSE, ...);
+UPDATE budget_window_usage
+   SET active_reserved_tokens = active_reserved_tokens + ?,
+       active_reserved_cost_usd = active_reserved_cost_usd + ?,
+       version = version + 1
+ WHERE id = ?;
+COMMIT;                                                   -- reservation now durable
+-- then: project to Redis; on success set projected_to_cache = TRUE
+-- on projection failure: GOVERNANCE_UNAVAILABLE, no provider call, reconciler releases
+```
+
+`projected_to_cache` is what makes the dual write **recoverable** rather than atomic (ADR-16). The
+`idx_res_unprojected` partial index is the reconciler's work queue.
+
+**Settlement** moves the estimate out of `active_reserved_*` and the actual into `settled_*` in one
+transaction, sets `state = 'SETTLED'`, and records the variance implicitly by retaining both the
+estimate and the actual on the row.
+
+### 4.3 Reconciler duties
+
+| Condition | Action |
+|---|---|
+| `RESERVED`, `projected_to_cache = FALSE`, older than the grace period | Release; the call never happened |
+| `RESERVED` past `expires_at` | Release; log a variance event |
+| `UNKNOWN_OUTCOME` past the policy window | Terminal decision per policy (settle at estimate, or release with an audit record) — **never silently deleted** |
+| Redis projection drift detected | Rebuild the counter from `budget_window_usage` |
+
+---
+
+## 5. Prompt registry
+
+```sql
+CREATE TABLE prompt_template (
+    id                  UUID          PRIMARY KEY,
+    tenant_id           VARCHAR(64)   NOT NULL,
+    prompt_id           VARCHAR(128)  NOT NULL,
+    version             INTEGER       NOT NULL,
+    checksum            CHAR(64)      NOT NULL,     -- over system + template + settings
+    system_prompt       TEXT          NOT NULL,
+    user_template       TEXT          NOT NULL,
+    variable_schema     JSONB         NOT NULL,     -- declared variables; unknown ones rejected
+    generation_settings JSONB         NOT NULL,
+    status              VARCHAR(16)   NOT NULL,     -- DRAFT|CANDIDATE|ACTIVE|ROLLED_BACK
+    created_by          VARCHAR(128)  NOT NULL,
+    created_at          TIMESTAMPTZ   NOT NULL,
+    activated_at        TIMESTAMPTZ,
+    activation_eval_run UUID,
+    CONSTRAINT uq_prompt_version UNIQUE (tenant_id, prompt_id, version)
+);
+
+-- exactly one ACTIVE per tenant per prompt, enforced by the database
+CREATE UNIQUE INDEX uq_prompt_active
+    ON prompt_template (tenant_id, prompt_id)
+    WHERE status = 'ACTIVE';
+```
+
+**Immutability** is enforced by rule: no `UPDATE` to `system_prompt`, `user_template`,
+`variable_schema`, `generation_settings` or `checksum`. Only `status`, `activated_at` and
+`activation_eval_run` may change, and only inside the promotion transaction.
+
+The partial unique index is the important line. Application code cannot create two active versions
+even under concurrent promotion, because the database refuses.
+
+---
+
+## 6. Evaluation
+
+```sql
+CREATE TABLE eval_case (
+    id             UUID          PRIMARY KEY,
+    tenant_id      VARCHAR(64)   NOT NULL,
+    prompt_id      VARCHAR(128)  NOT NULL,
+    dataset_version INTEGER      NOT NULL,
+    input_payload  JSONB         NOT NULL,
+    assertion_type VARCHAR(32)   NOT NULL,
+    assertion_spec JSONB         NOT NULL,
+    weight         NUMERIC(5,2)  NOT NULL DEFAULT 1.0,
+    CONSTRAINT uq_case UNIQUE (tenant_id, prompt_id, dataset_version, id)
+);
+
+CREATE TABLE eval_run (
+    id                 UUID          PRIMARY KEY,
+    tenant_id          VARCHAR(64)   NOT NULL,
+    prompt_id          VARCHAR(128)  NOT NULL,
+    candidate_version  INTEGER       NOT NULL,
+    candidate_checksum CHAR(64)      NOT NULL,     -- binds the run to exact content
+    dataset_version    INTEGER       NOT NULL,
+    pinned_settings    JSONB         NOT NULL,
+    passed             INTEGER       NOT NULL,
+    failed             INTEGER       NOT NULL,
+    score_pct          NUMERIC(5,2)  NOT NULL,
+    threshold_pct      NUMERIC(5,2)  NOT NULL,
+    promotion_allowed  BOOLEAN       NOT NULL,
+    failing_cases      JSONB,
+    ran_by             VARCHAR(128)  NOT NULL,
+    ran_at             TIMESTAMPTZ   NOT NULL
+);
+```
+
+`candidate_checksum` is the anti-drift control: promotion verifies that the checksum on the run
+matches the version being promoted. Evaluating v3 and then promoting a silently edited v3 is
+impossible, because v3 is immutable and the checksums would differ.
+
+---
+
+## 7. Catalogue and pricing
+
+```sql
+CREATE TABLE model_descriptor (
+    model_key          VARCHAR(128)  PRIMARY KEY,
+    provider           VARCHAR(32)   NOT NULL,
+    provider_model_id  VARCHAR(128)  NOT NULL,
+    capabilities       TEXT[]        NOT NULL,
+    context_window     INTEGER       NOT NULL,
+    max_output         INTEGER       NOT NULL,
+    region             VARCHAR(32)   NOT NULL,
+    lifecycle          VARCHAR(24)   NOT NULL,     -- ACTIVE | DEPRECATED | RETIRED
+    fallback_eligible  BOOLEAN       NOT NULL,
+    supports_streaming BOOLEAN       NOT NULL,
+    supports_tools     BOOLEAN       NOT NULL,
+    supports_schema    BOOLEAN       NOT NULL
+);
+
+CREATE TABLE price_entry (
+    id                   UUID          PRIMARY KEY,
+    model_key            VARCHAR(128)  NOT NULL REFERENCES model_descriptor(model_key),
+    pricing_version      VARCHAR(32)   NOT NULL,
+    region               VARCHAR(32)   NOT NULL,
+    input_per_1k         NUMERIC(18,8) NOT NULL,
+    output_per_1k        NUMERIC(18,8) NOT NULL,
+    cached_input_per_1k  NUMERIC(18,8),
+    effective_from       TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT uq_price UNIQUE (model_key, pricing_version, region)
+);
+```
+
+Pricing is versioned and never updated in place. A ledger row from March priced at
+`pricing_version = '2026-03'` stays explainable after an April price change — which is the whole
+reason `pricing_version` is denormalised onto the ledger.
+
+---
+
+## 8. Security audit
+
+```sql
+CREATE TABLE security_audit (
+    id             UUID          PRIMARY KEY,
+    tenant_id      VARCHAR(64)   NOT NULL,
+    subject        VARCHAR(128)  NOT NULL,
+    correlation_id UUID          NOT NULL,
+    detector_type  VARCHAR(32)   NOT NULL,
+    match_count    INTEGER       NOT NULL,
+    risk_score     NUMERIC(5,2),
+    action         VARCHAR(16)   NOT NULL,      -- ALLOW | ANNOTATE | BLOCK | MASK
+    created_at     TIMESTAMPTZ   NOT NULL
+);
+```
+
+**No matched value, no surrounding context, no sample.** A detector table that stores what it
+detected is a table full of exactly the data the detector exists to protect. Count and type are
+sufficient for audit; anything more is a liability.
+
+Separate from the ledger deliberately: different retention, different access role
+(`SECURITY_AUDITOR`), different query patterns.
+
+---
+
+## 9. Cache tables — the documented exception
+
+```sql
+CREATE TABLE semantic_cache_entry (
+    id                  UUID          PRIMARY KEY,
+    tenant_id           VARCHAR(64)   NOT NULL,
+    task_class          VARCHAR(32)   NOT NULL,
+    model_key           VARCHAR(128)  NOT NULL,
+    prompt_checksum     CHAR(64)      NOT NULL,
+    embedding_model     VARCHAR(64)   NOT NULL,
+    similarity_threshold NUMERIC(4,3) NOT NULL,
+    request_ciphertext  BYTEA         NOT NULL,   -- encrypted, minimised
+    response_ciphertext BYTEA         NOT NULL,
+    embedding           VECTOR(1536)  NOT NULL,
+    hit_count           INTEGER       NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ   NOT NULL,
+    expires_at          TIMESTAMPTZ   NOT NULL
+);
+
+CREATE INDEX idx_semantic_hnsw ON semantic_cache_entry
+    USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
+CREATE INDEX idx_semantic_tenant ON semantic_cache_entry (tenant_id, task_class, expires_at);
+```
+
+**Tenant filtering happens inside the query**, never after fusion:
+
+```sql
+SELECT id, response_ciphertext, 1 - (embedding <=> :q) AS similarity
+  FROM semantic_cache_entry
+ WHERE tenant_id = :tenantId              -- inside, not a post-filter
+   AND task_class = :taskClass
+   AND model_key = :modelKey
+   AND embedding_model = :embeddingModel
+   AND expires_at > now()
+ ORDER BY embedding <=> :q
+ LIMIT 1;
+```
+
+A negative test asserts that a query in tenant A's context cannot return tenant B's entry even when
+B's entry is the nearest neighbour by a wide margin. That test is release-blocking.
+
+The `m` and `ef_construction` values above are **starting points**, replaced by the Phase 4 sweep
+results and the published recall-versus-latency table.
+
+**Controls on both cache tiers** (BRD §7): short TTL, encryption at rest, excluded from backups by
+default, per-tenant purge, never an audit source.
+
+---
+
+## 10. Outbox
+
+```sql
+CREATE TABLE outbox_event (
+    id             UUID          PRIMARY KEY,
+    tenant_id      VARCHAR(64)   NOT NULL,
+    aggregate_type VARCHAR(64)   NOT NULL,
+    aggregate_id   UUID          NOT NULL,
+    topic          VARCHAR(128)  NOT NULL,
+    schema_version INTEGER       NOT NULL,
+    payload        JSONB         NOT NULL,      -- identifiers and numbers ONLY
+    created_at     TIMESTAMPTZ   NOT NULL,
+    published_at   TIMESTAMPTZ,                 -- durable publish marker
+    publish_attempts INTEGER     NOT NULL DEFAULT 0,
+    last_error     TEXT
+);
+CREATE INDEX idx_outbox_unpublished ON outbox_event (created_at)
+    WHERE published_at IS NULL;
+CREATE INDEX idx_outbox_poison ON outbox_event (publish_attempts)
+    WHERE published_at IS NULL AND publish_attempts >= 5;
+```
+
+Relay claims rows with `FOR UPDATE SKIP LOCKED` so every replica can participate safely.
+
+**Retention deletes only after `published_at` is set, plus a replay window** — typically seven days.
+Deleting on publish alone removes the ability to replay a consumer that failed after acknowledgement.
+
+**Poison events** (attempts ≥ threshold) stop being retried, raise an alert with named ownership,
+and require explicit operator approval to replay or discard. They are never dropped silently.
+
+---
+
+## 11. Index strategy summary
+
+Every index that serves a read path leads with `tenant_id`. This is not only a performance choice —
+it means the query plan for a tenant-scoped read cannot accidentally become a full scan that touches
+other tenants' rows. Partial indexes are used wherever the interesting row set is a small fraction of
+the table: unknown outcomes, open reservations, unprojected reservations, unpublished outbox rows,
+poison events, active prompts. Each keeps a hot operational query fast without taxing every insert.
