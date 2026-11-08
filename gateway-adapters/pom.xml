@@ -49,6 +49,14 @@
             <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- Lettuce, not Jedis: Spring Data Redis uses Lettuce by default,
+                 so the Lua behaviour verified in this spike is the behaviour
+                 the Phase 4 adapter will actually get. Version from the Boot BOM. -->
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
