@@ -23,13 +23,29 @@
       JTokkit is the single permitted exception (token counting is a domain
       concern here), and it arrives in a later increment, not this one.
 
+      Note what is ABSENT from the test scope below: there is no
+      spring-boot-starter-test. Core's tests run on plain JUnit. If a test here
+      ever needs an application context, the thing under test is not a
+      governance decision and belongs in gateway-adapters.
+
       If you are about to add a dependency to this file, that is the moment to
       ask whether the thing you are building is a governance decision or
       plumbing. Plumbing belongs in gateway-adapters.
     -->
 
     <dependencies>
-        <!-- Intentionally empty at increment 0.1. -->
+        <!-- No compile-scope dependencies. This emptiness is the point. -->
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
 </project>
