@@ -60,6 +60,17 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-openai</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-webflux</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <!-- Lettuce, not Jedis: Spring Data Redis uses Lettuce by default,
                  so the Lua behaviour verified in this spike is the behaviour
                  the Phase 4 adapter will actually get. Version from the Boot BOM. -->

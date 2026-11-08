@@ -101,22 +101,29 @@ class AdvisorShapeVerificationTest {
     }
 
     @Test
-    @DisplayName("reactor arrives transitively, but the WebFlux starter does not")
-    void reactorIsPresentWithoutWebFlux() {
+    @DisplayName("reactor arrives transitively, but the reactive web server starter does not")
+    void reactorIsPresentWithoutWebFluxServerStarter() {
         assertDoesNotThrow(() -> Class.forName("reactor.core.publisher.Flux"),
-                "reactor-core is a transitive dependency of the Spring AI streaming API. "
-                        + "It is unavoidable and it is not the same thing as WebFlux.");
+                "reactor-core is a transitive dependency of the Spring AI streaming API "
+                        + "and of provider clients that use WebClient for HTTP. Its presence "
+                        + "alone is expected and harmless.");
 
+        // The actual danger is the reactive web SERVER auto-configuration,
+        // which conflicts with the servlet-based MVC stack this project uses.
+        // WebClient itself is just an HTTP client and multiple libraries use it
+        // legitimately without pulling in a server.
         try {
-            Class.forName("org.springframework.web.reactive.function.client.WebClient");
+            Class.forName("org.springframework.boot.autoconfigure.web.reactive.ReactiveWebServerFactoryAutoConfiguration");
             fail("""
-                    spring-boot-starter-webflux has been pulled onto the classpath. \
-                    This project is MVC + SseEmitter and never WebFlux: a dual-stack \
-                    classpath changes MVC behaviour silently and is one of the traps \
-                    recorded in the stack reference. Find the transitive pull with \
-                    'mvn dependency:tree' and exclude it.""");
+                    The reactive web server auto-configuration is on the classpath. \
+                    This project is MVC + SseEmitter and never a reactive server: if this \
+                    class is present, spring-boot-starter-webflux (not just reactor-netty \
+                    as an HTTP client) has been pulled in, and Boot's auto-configuration may \
+                    try to start a Netty server alongside Tomcat. Find it with \
+                    'mvn dependency:tree' and exclude spring-boot-starter-webflux \
+                    specifically, not reactor-core or reactor-netty.""");
         } catch (ClassNotFoundException expected) {
-            // Correct: reactor without WebFlux.
+            // Correct: no reactive server auto-configuration present.
         }
     }
 
