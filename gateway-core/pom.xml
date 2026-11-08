@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.explore.aigateway</groupId>
+        <artifactId>ai-gateway</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>gateway-core</artifactId>
+    <name>gateway-core</name>
+    <description>Domain, ports, policies, budget state machine, cost, failure taxonomy</description>
+
+    <!--
+      ADR-17. This module compiles with NO Spring, NO JPA, NO Redis client and
+      NO provider SDK on the classpath. That constraint is what makes
+      "framework-independent governance" checkable rather than claimed.
+
+      JTokkit is the single permitted exception (token counting is a domain
+      concern here), and it arrives in a later increment, not this one.
+
+      If you are about to add a dependency to this file, that is the moment to
+      ask whether the thing you are building is a governance decision or
+      plumbing. Plumbing belongs in gateway-adapters.
+    -->
+
+    <dependencies>
+        <!-- Intentionally empty at increment 0.1. -->
+    </dependencies>
+
+</project>

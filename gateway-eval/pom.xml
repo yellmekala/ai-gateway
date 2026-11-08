@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.explore.aigateway</groupId>
+        <artifactId>ai-gateway</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>gateway-eval</artifactId>
+    <name>gateway-eval</name>
+    <description>Datasets and deterministic evaluators. CI module, not a deployable.</description>
+
+    <!--
+      Depends on gateway-core CONTRACTS ONLY and has no production runtime
+      dependency. Nothing here ships in a running service.
+
+      "Evaluation" in this repository means deterministic property assertions
+      with pinned settings. Not quality judgement, not model-graded scoring,
+      not baseline comparison. Those are named as a future phase and must not
+      be implied by the module name.
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.explore.aigateway</groupId>
+            <artifactId>gateway-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+</project>
