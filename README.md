@@ -28,14 +28,21 @@ flowchart LR
 
 ## Status
 
-**Phase 1 built; Phases 2–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–2 built; Phases 3–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
 partitioned append-only ledger with partition maintenance, idempotency claims (409 / 422 / replay),
 `POST /api/v1/chat` behind JWT + RBAC with tenant taken only from the token, tenant-scoped reads
-(cross-tenant 404), one error shape, and separate liveness and readiness probes. There is no real
-provider, budget or cache yet. Items marked PROPOSED (see below) are planned additions, not approved scope.
+(cross-tenant 404), one error shape, and separate liveness and readiness probes. Phase 2 adds the
+prompt registry: immutable checksummed versions (enforced by a database trigger), one active
+version per tenant per prompt (partial unique index), substitution-only templates with
+schema-checked variables, a system prompt that only a prompt admin can change, and promotion as one
+locked transaction with checksum verification and a compare-and-set on the active version. Chat can
+call a registered prompt by id; the ledger row records prompt id, version and resolved checksum, and
+every ledger row writes an outbox event in the same transaction. Promotion does not yet require an
+evaluation run (Phase 6), and nothing publishes the outbox yet (Phase 8). There is no real provider,
+budget or cache yet. Items marked PROPOSED (see below) are planned additions, not approved scope.
 
 This README will be updated as phases land. Until a phase is tagged, treat its capabilities as
 designed, not built.

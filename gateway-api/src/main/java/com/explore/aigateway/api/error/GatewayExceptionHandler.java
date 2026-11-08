@@ -1,5 +1,7 @@
 package com.explore.aigateway.api.error;
 
+import com.explore.aigateway.core.prompt.ConcurrentPromptChangeException;
+import com.explore.aigateway.core.prompt.PromptRuleViolation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -11,6 +13,7 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -33,6 +36,23 @@ public class GatewayExceptionHandler {
     @ExceptionHandler(GatewayException.class)
     ResponseEntity<ApiError> gateway(GatewayException ex) {
         return ResponseEntity.status(ex.status()).body(ex.toApiError());
+    }
+
+    /** Registry and template rules. Core builds these messages without echoing submitted values. */
+    @ExceptionHandler(PromptRuleViolation.class)
+    ResponseEntity<ApiError> promptRule(PromptRuleViolation ex) {
+        return badRequest(ex.rule().name(), ex.getMessage());
+    }
+
+    @ExceptionHandler(ConcurrentPromptChangeException.class)
+    ResponseEntity<ApiError> concurrentPromptChange(ConcurrentPromptChangeException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of("PROMPT_CHANGED_CONCURRENTLY", ex.getMessage()));
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ResponseEntity<ApiError> missingParameter(MissingServletRequestParameterException ex) {
+        return badRequest("MISSING_PARAMETER", "The " + ex.getParameterName() + " parameter is required.");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

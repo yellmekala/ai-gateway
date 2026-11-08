@@ -12,6 +12,15 @@ import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.ledger.LedgerEntry;
 import com.explore.aigateway.core.ledger.LedgerStore;
+import com.explore.aigateway.core.outbox.OutboxEvent;
+import com.explore.aigateway.core.outbox.OutboxStore;
+import com.explore.aigateway.core.prompt.PromptDefinition;
+import com.explore.aigateway.core.prompt.PromptRuleViolation;
+import com.explore.aigateway.core.prompt.PromptStatus;
+import com.explore.aigateway.core.prompt.PromptStore;
+import com.explore.aigateway.core.prompt.PromptVersion;
+import com.explore.aigateway.core.prompt.VariableSchema;
+import com.explore.aigateway.core.prompt.VariableSpec;
 import com.explore.aigateway.core.tenant.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,6 +48,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -127,6 +137,59 @@ class LedgerCompletenessTest {
 
         assertEquals(1, f.ledger.rows.size(), "exactly one ledger row for " + status);
         assertEquals(status, f.ledger.rows.get(0).status());
+        assertEquals(1, f.outbox.events.size(), "exactly one outbox event per ledger row (plan 2.6)");
+        assertEquals(f.ledger.rows.get(0).id(), f.outbox.events.get(0).aggregateId());
+    }
+
+    @Test
+    @DisplayName("a prompt-backed call carries prompt id, version and resolved checksum on its row (plan 2.7)")
+    void promptIdentityIsOnTheLedger() {
+        Fixture f = new Fixture();
+        PromptVersion v3 = f.prompts.activate("recon.summary", 3, "Summarise {{account}}.");
+
+        f.service.invoke(TENANT, "key-prompt", InvocationCommand.forPrompt(TaskClass.SUMMARY, "recon.summary",
+                Map.of("account", "ACC-7")));
+
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals("recon.summary", row.promptId());
+        assertEquals(3, row.promptVersion());
+        assertEquals(v3.resolve(Map.of("account", "ACC-7")).resolvedChecksum(), row.resolvedPromptHash());
+        assertEquals("recon.summary", f.outbox.events.get(0).payload().get("promptId"));
+    }
+
+    @Test
+    @DisplayName("a replay names the version the original call used, even after a promotion")
+    void replayKeepsTheOriginalPromptVersion() {
+        Fixture f = new Fixture();
+        f.prompts.activate("recon.summary", 1, "Summarise {{account}}.");
+        InvocationCommand call = InvocationCommand.forPrompt(TaskClass.SUMMARY, "recon.summary",
+                Map.of("account", "ACC-7"));
+        f.service.invoke(TENANT, "key-prompt-replay", call);
+
+        f.prompts.activate("recon.summary", 2, "Briefly summarise {{account}}.");
+        f.service.invoke(TENANT, "key-prompt-replay", call);
+
+        assertEquals(InvocationStatus.IDEMPOTENT_REPLAY, f.ledger.rows.get(1).status());
+        assertEquals(1, f.ledger.rows.get(1).promptVersion());
+        assertEquals(f.ledger.rows.get(0).resolvedPromptHash(), f.ledger.rows.get(1).resolvedPromptHash());
+    }
+
+    @Test
+    @DisplayName("an unknown prompt or a bad variable is a client error: no key claimed, no row written")
+    void promptErrorsWriteNoRow() {
+        Fixture f = new Fixture();
+        f.prompts.activate("recon.summary", 1, "Summarise {{account}}.");
+
+        GatewayException missing = assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-missing", InvocationCommand.forPrompt(TaskClass.SUMMARY,
+                        "no.such.prompt", Map.of())));
+        assertEquals(404, missing.status().value());
+        assertThrows(PromptRuleViolation.class,
+                () -> f.service.invoke(TENANT, "key-bad-var", InvocationCommand.forPrompt(TaskClass.SUMMARY,
+                        "recon.summary", Map.of("account", "A", "extra", "x"))));
+
+        assertEquals(0, f.ledger.rows.size());
+        assertTrue(f.idempotency.records.isEmpty());
     }
 
     @Test
@@ -139,6 +202,7 @@ class LedgerCompletenessTest {
         assertEquals(2, f.ledger.rows.size());
         assertEquals(InvocationStatus.OK, f.ledger.rows.get(0).status());
         assertEquals(InvocationStatus.IDEMPOTENT_REPLAY, f.ledger.rows.get(1).status());
+        assertEquals(2, f.outbox.events.size(), "the replay row gets its own event too");
     }
 
     @Test
@@ -203,9 +267,69 @@ class LedgerCompletenessTest {
     private static final class Fixture {
         final MemoryLedger ledger = new MemoryLedger();
         final MemoryIdempotency idempotency = new MemoryIdempotency();
+        final MemoryOutbox outbox = new MemoryOutbox();
+        final ActivePrompts prompts = new ActivePrompts();
         final InvocationService service = new InvocationService(idempotency,
-                new IdempotencyPolicy(Duration.ofHours(1)), ledger, new StubModelProvider(),
+                new IdempotencyPolicy(Duration.ofHours(1)), ledger, outbox, prompts, new StubModelProvider(),
                 TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1");
+    }
+
+    private static final class MemoryOutbox implements OutboxStore {
+        final List<OutboxEvent> events = new ArrayList<>();
+
+        @Override
+        public void append(OutboxEvent event) {
+            events.add(event);
+        }
+    }
+
+    /** Only what the invocation path reads: the active version per prompt id, for one tenant. */
+    private static final class ActivePrompts implements PromptStore {
+        final Map<String, PromptVersion> active = new HashMap<>();
+
+        PromptVersion activate(String promptId, int version, String template) {
+            PromptDefinition d = new PromptDefinition(promptId, "", template,
+                    new VariableSchema(List.of(VariableSpec.string("account", true, 40))), null);
+            PromptVersion v = new PromptVersion(UUID.randomUUID(), TENANT.tenantId(), version, d.checksum(), d,
+                    PromptStatus.ACTIVE, "author", Instant.EPOCH, Instant.EPOCH);
+            active.put(promptId, v);
+            return v;
+        }
+
+        @Override
+        public Optional<PromptVersion> findActive(String tenantId, String promptId) {
+            return Optional.ofNullable(active.get(promptId)).filter(v -> v.tenantId().equals(tenantId));
+        }
+
+        @Override
+        public PromptVersion insertNextVersion(String t, PromptDefinition d, String by, Instant at) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<PromptVersion> findVersion(String t, String p, int v) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<PromptVersion> listVersions(String t, String p) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<PromptSummary> listPrompts(String t) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<PromptVersion> lockVersions(String t, String p) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void changeStatus(String t, UUID id, PromptStatus s, Instant at) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class MemoryLedger implements LedgerStore {

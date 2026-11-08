@@ -89,6 +89,29 @@ public abstract class AbstractApiIT {
         return post("/api/v1/chat", token, Map.of("Idempotency-Key", key), body);
     }
 
+    protected Reply registerPrompt(String token, Map<String, Object> body) {
+        return post("/api/v1/prompts", token, Map.of(), body);
+    }
+
+    protected Reply promote(String token, String promptId, int version, String checksum, Integer expectedActive) {
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("candidateChecksum", checksum);
+        body.put("expectedActiveVersion", expectedActive);
+        return post("/api/v1/prompts/" + promptId + "/versions/" + version + "/promote", token, Map.of(), body);
+    }
+
+    /** A one-variable prompt body; {@code template} must use {{account}}. */
+    protected static Map<String, Object> promptBody(String promptId, String template) {
+        return Map.of("promptId", promptId,
+                "userTemplate", template,
+                "variables", java.util.List.of(Map.of("name", "account", "type", "STRING", "required", true,
+                        "maxLength", 40)));
+    }
+
+    protected static Map<String, Object> promptChat(String promptId, Map<String, String> variables) {
+        return Map.of("taskClass", "SUMMARY", "prompt", Map.of("promptId", promptId, "variables", variables));
+    }
+
     protected static Map<String, Object> chatBody(String content) {
         return Map.of("taskClass", "SUMMARY",
                 "messages", java.util.List.of(Map.of("role", "USER", "content", content)));

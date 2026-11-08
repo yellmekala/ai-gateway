@@ -42,6 +42,11 @@
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
+        <!-- Phase 2: JSONB columns (variable schema, settings, outbox payload, audit details). -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
 
         <!-- Test scope only. Versions come from the Spring Boot BOM, which
              imports the Testcontainers BOM; do not pin them here. -->

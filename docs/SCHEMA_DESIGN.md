@@ -20,7 +20,7 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 | Version | Phase | Contents |
 |---|---|---|
 | `V1` | 1 | `invocation_ledger` (partitioned), `idempotency_record` |
-| `V2` | 2 | `prompt_template`, `prompt_eval_link`, `outbox_event`, `audit_event` |
+| `V2` | 2 | `prompt_template` (+ immutability trigger), `outbox_event`, `audit_event` |
 | `V3` | 3 | `model_descriptor`, `price_entry` |
 | `V4` | 4 | `budget_limit`, `budget_window_usage`, `budget_reservation`, `semantic_cache_entry` |
 | `V5` | 5 | `security_audit` |
@@ -279,9 +279,34 @@ CREATE UNIQUE INDEX uq_prompt_active
     WHERE status = 'ACTIVE';
 ```
 
-**Immutability** is enforced by rule: no `UPDATE` to `system_prompt`, `user_template`,
-`variable_schema`, `generation_settings` or `checksum`. Only `status`, `activated_at` and
-`activation_eval_run` may change, and only inside the promotion transaction.
+**Immutability** is enforced by a `BEFORE UPDATE OR DELETE` trigger that **raises**: no change to
+`system_prompt`, `user_template`, `variable_schema`, `generation_settings`, `checksum` or the
+identity columns, and no delete. Only `status`, `activated_at` and `activation_eval_run` may change,
+and only inside the promotion transaction. It raises rather than silently ignoring (as the ledger's
+rules do) because a caller who edits a prompt believes they changed something an evaluation was tied
+to, and should hear otherwise. The checksum also covers the variable schema: widening a length cap
+changes what the prompt can be made to say.
+
+The link from a promotion to its evaluation is the `activation_eval_run` column, populated from
+Phase 6. A separate `prompt_eval_link` table, listed for V2 in earlier drafts, was dropped as
+redundant with that column.
+
+```sql
+CREATE TABLE audit_event (
+    id          UUID          PRIMARY KEY,
+    tenant_id   VARCHAR(64)   NOT NULL,
+    actor       VARCHAR(128)  NOT NULL,
+    action      VARCHAR(48)   NOT NULL,   -- PROMPT_REGISTERED | PROMPT_PROMOTED | PROMPT_ROLLED_BACK | PROMPT_PROMOTION_REFUSED
+    target_type VARCHAR(32)   NOT NULL,
+    target_id   VARCHAR(160)  NOT NULL,   -- e.g. recon.summary@3
+    details     JSONB         NOT NULL,   -- ids, versions, checksums, reason codes; never prompt text
+    created_at  TIMESTAMPTZ   NOT NULL
+);
+-- append-only, same rules as the ledger
+```
+
+A refused promotion is written in its own transaction after the attempt rolls back, so the refusal
+survives as an audit fact.
 
 The partial unique index is the important line. Application code cannot create two active versions
 even under concurrent promotion, because the database refuses.
@@ -448,7 +473,9 @@ CREATE TABLE outbox_event (
     aggregate_type VARCHAR(64)   NOT NULL,
     aggregate_id   UUID          NOT NULL,
     topic          VARCHAR(128)  NOT NULL,
+    event_type     VARCHAR(96)   NOT NULL,      -- envelope field; stored so the relay need not parse payload
     schema_version INTEGER       NOT NULL,
+    correlation_id UUID,                        -- envelope field; null for registry events
     payload        JSONB         NOT NULL,      -- identifiers and numbers ONLY
     created_at     TIMESTAMPTZ   NOT NULL,
     published_at   TIMESTAMPTZ,                 -- durable publish marker

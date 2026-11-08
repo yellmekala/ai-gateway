@@ -5,16 +5,48 @@ import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.TaskClass;
 
 import java.util.List;
+import java.util.Map;
 
-/** What the controller hands the service after validation. No tenant: that comes from the token. */
-public record InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings) {
+/**
+ * What the controller hands the service after validation. No tenant: that comes from the token.
+ * <p>
+ * Exactly one of {@code messages} or {@code prompt} is set. A prompt call names a registered prompt
+ * and supplies variables; the messages and settings then come from the tenant's active version, so
+ * the ledger can say which reviewed prompt was paid for.
+ */
+public record InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings,
+                                PromptCall prompt) {
+
+    public record PromptCall(String promptId, Map<String, String> variables) {
+
+        public PromptCall {
+            variables = variables == null ? Map.of() : Map.copyOf(variables);
+        }
+
+        @Override
+        public String toString() {
+            return "PromptCall[promptId=" + promptId + ", variables=" + variables.keySet() + "]";
+        }
+    }
 
     public InvocationCommand {
-        messages = List.copyOf(messages);
+        if ((messages == null || messages.isEmpty()) == (prompt == null)) {
+            throw new IllegalArgumentException("exactly one of messages or prompt is required");
+        }
+        messages = messages == null ? List.of() : List.copyOf(messages);
+    }
+
+    public InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings) {
+        this(taskClass, messages, settings, null);
+    }
+
+    public static InvocationCommand forPrompt(TaskClass taskClass, String promptId, Map<String, String> variables) {
+        return new InvocationCommand(taskClass, null, null, new PromptCall(promptId, variables));
     }
 
     @Override
     public String toString() {
-        return "InvocationCommand[taskClass=" + taskClass + ", messages=" + messages.size() + " redacted]";
+        return "InvocationCommand[taskClass=" + taskClass + ", messages=" + messages.size() + " redacted, prompt="
+                + prompt + "]";
     }
 }

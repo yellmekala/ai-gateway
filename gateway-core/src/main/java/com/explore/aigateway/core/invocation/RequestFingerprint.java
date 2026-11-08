@@ -1,9 +1,11 @@
 package com.explore.aigateway.core.invocation;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import com.explore.aigateway.core.hash.CanonicalDigest;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * SHA-256 over a canonical form of a request.
@@ -11,44 +13,54 @@ import java.util.HexFormat;
  * Used to tell "the same request retried" from "a different request reusing the key". The second
  * case is a client bug and gets a 422 rather than a silent replay of somebody else's answer.
  * <p>
- * Every field is written with its length in front. Plain concatenation would make
- * {@code ["ab","c"]} and {@code ["a","bc"]} hash the same, which is exactly the collision a
- * fingerprint must not have.
+ * A prompt-backed request is fingerprinted on what the client sent (prompt id and variables), not on
+ * the rendered text. If the active version changes between a call and its retry, the retry is still
+ * the same request from the client's point of view.
  */
 public final class RequestFingerprint {
 
     private RequestFingerprint() {
     }
 
-    public static String of(TaskClass taskClass, java.util.List<Message> messages, GenerationSettings settings) {
-        StringBuilder canonical = new StringBuilder();
-        field(canonical, taskClass.name());
-        field(canonical, Integer.toString(messages.size()));
+    public static String of(TaskClass taskClass, List<Message> messages, GenerationSettings settings) {
+        CanonicalDigest digest = new CanonicalDigest()
+                .field(taskClass.name())
+                .field(messages.size());
         for (Message message : messages) {
-            field(canonical, message.role().name());
-            field(canonical, message.content());
+            digest.field(message.role().name()).field(message.content());
         }
+        writeSettings(digest, settings);
+        return digest.hex();
+    }
+
+    public static String ofPrompt(TaskClass taskClass, String promptId, Map<String, String> variables) {
+        // The leading marker keeps this form from ever colliding with the messages form above.
+        CanonicalDigest digest = new CanonicalDigest()
+                .field("prompt-call")
+                .field(taskClass.name())
+                .field(promptId);
+        Map<String, String> sorted = new TreeMap<>(variables);
+        digest.field(sorted.size());
+        sorted.forEach((name, value) -> digest.field(name).field(value));
+        return digest.hex();
+    }
+
+    /** Shared with the prompt checksum so both treat 0.70 and 0.7 as the same temperature. */
+    public static void writeSettings(CanonicalDigest digest, GenerationSettings settings) {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
-        field(canonical, s.temperature() == null ? "-" : s.temperature().stripTrailingZeros().toPlainString());
-        field(canonical, s.topP() == null ? "-" : s.topP().stripTrailingZeros().toPlainString());
-        field(canonical, s.maxOutputTokens() == null ? "-" : s.maxOutputTokens().toString());
-        field(canonical, Integer.toString(s.stopSequences().size()));
-        s.stopSequences().forEach(stop -> field(canonical, stop));
-        field(canonical, s.seed() == null ? "-" : s.seed().toString());
-        return sha256(canonical.toString());
+        digest.field(decimal(s.temperature()))
+                .field(decimal(s.topP()))
+                .field(s.maxOutputTokens() == null ? "-" : s.maxOutputTokens().toString())
+                .field(s.stopSequences().size());
+        s.stopSequences().forEach(digest::field);
+        digest.field(s.seed() == null ? "-" : s.seed().toString());
     }
 
     public static String sha256(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            // Every compliant JVM ships SHA-256; reaching this means the runtime is broken.
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
+        return CanonicalDigest.sha256(value);
     }
 
-    private static void field(StringBuilder out, String value) {
-        out.append(value.length()).append(':').append(value).append(';');
+    private static String decimal(BigDecimal value) {
+        return value == null ? "-" : value.stripTrailingZeros().toPlainString();
     }
 }

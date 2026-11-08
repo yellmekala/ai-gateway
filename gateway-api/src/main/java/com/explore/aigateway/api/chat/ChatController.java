@@ -1,6 +1,5 @@
 package com.explore.aigateway.api.chat;
 
-import com.explore.aigateway.api.invocation.InvocationCommand;
 import com.explore.aigateway.api.invocation.InvocationResult;
 import com.explore.aigateway.api.invocation.InvocationService;
 import com.explore.aigateway.api.security.TenantContextFactory;
@@ -39,7 +38,7 @@ public class ChatController {
             @Valid @RequestBody ChatRequest request) {
 
         InvocationResult result = invocationService.invoke(tenants.current(), idempotencyKey,
-                new InvocationCommand(request.taskClass(), request.toMessages(), request.toSettings()));
+                request.toCommand());
         return ResponseEntity.ok()
                 .header("X-Correlation-Id", result.correlationId().toString())
                 .body(ChatResponse.from(result));

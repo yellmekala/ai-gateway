@@ -2,6 +2,7 @@ package com.explore.aigateway.api.security;
 
 import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.error.ApiErrorWriter;
+import com.explore.aigateway.core.prompt.PromptAuthoringPolicy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
@@ -56,6 +57,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.GET, "/api/v1/invocations/**")
                         .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
+                        // Prompt text is readable by the people who author it, not by operators.
+                        .requestMatchers("/api/v1/prompts", "/api/v1/prompts/**")
+                        .hasAnyRole(PromptAuthoringPolicy.ROLE_OWNER, PromptAuthoringPolicy.ROLE_ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
