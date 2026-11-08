@@ -127,7 +127,7 @@ class BudgetReservationConcurrencyIT extends AbstractIT {
                         + "granted: " + result.granted() + " grants of " + TOKENS_PER_REQUEST
                         + " tokens were issued, but the row records only "
                         + result.finalReservedTokens() + ". The counter does not merely drift "
-                        + "— it under-reports consumption while over-granting, which is the "
+                        + "- it under-reports consumption while over-granting, which is the "
                         + "failure ADR-11 exists to prevent.");
     }
 

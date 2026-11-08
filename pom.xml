@@ -49,6 +49,12 @@
         <!-- Verified 2026-09-20. ArchUnit 1.4.2 is the current release. -->
         <archunit.version>1.4.2</archunit.version>
 
+        <!-- Verified 2026-09-20. 1.1.0 is the current release on Maven Central.
+             Note its age: encodings for models published after that release are
+             absent, which the Phase 0 spike checks explicitly rather than
+             assuming. -->
+        <jtokkit.version>1.1.0</jtokkit.version>
+
         <!-- Plugin versions pinned explicitly: no Boot parent to supply them. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
@@ -77,6 +83,11 @@
                 <artifactId>archunit</artifactId>
                 <version>${archunit.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.knuddels</groupId>
+                <artifactId>jtokkit</artifactId>
+                <version>${jtokkit.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
