@@ -15,7 +15,6 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -99,9 +98,9 @@ class TokenEncodingVerificationTest {
 
         Map<String, String> samples = new LinkedHashMap<>();
         samples.put("plain English", "Investigate the unmatched settlement and propose a resolution.");
-        samples.put("Japanese", "未照合の決済を調査し、解決策を提案してください。");
+        samples.put("Japanese", "\u672a\u7167\u5408\u306e\u6c7a\u6e08\u3092\u8abf\u67fb\u3057\u3001\u89e3\u6c7a\u7b56\u3092\u63d0\u6848\u3057\u3066\u304f\u3060\u3055\u3044\u3002");
         samples.put("long digits", "8471920384710293847102938471029384710293847102938");
-        samples.put("repeated symbols", "→→→ ¥€£ ≈≠≤≥ ∑∏∫ ←←←");
+        samples.put("repeated symbols", "\u2192\u2192\u2192 \u00a5\u20ac\u00a3 \u2248\u2260\u2264\u2265 \u2211\u220f\u222b \u2190\u2190\u2190");
 
         StringBuilder report = new StringBuilder();
         boolean anyDiffer = false;

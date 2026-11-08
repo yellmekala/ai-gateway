@@ -55,6 +55,10 @@
              assuming. -->
         <jtokkit.version>1.1.0</jtokkit.version>
 
+        <!-- Verified 2026-09-21. Not managed by the Spring Boot BOM, so pinned
+             explicitly. 2.4.0 is the current release on the Spring Boot 3 line. -->
+        <resilience4j.version>2.4.0</resilience4j.version>
+
         <!-- Plugin versions pinned explicitly: no Boot parent to supply them. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
@@ -88,6 +92,11 @@
                 <groupId>com.knuddels</groupId>
                 <artifactId>jtokkit</artifactId>
                 <version>${jtokkit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-spring-boot3</artifactId>
+                <version>${resilience4j.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

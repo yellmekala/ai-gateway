@@ -15,11 +15,13 @@ import java.util.List;
  * would be a dependency carried to avoid writing thirty lines, and it would
  * hide interface drift — which is exactly what this class is meant to expose.
  * When Spring AI changes the chain contract, this stops compiling, and that is
- * the desired signal.
+ * the desired signal. It already earned its keep once: the contract turned out
+ * to differ from what JAVA_AI_STACK_REFERENCE assumed.
  *
  * <p>Note {@code copy(CallAdvisor)}: the chain supports being re-entered from
  * within an advisor, which is how recursive tool-call handling works. This
- * project does not use tool calling (ADR scope), so the stub returns itself.
+ * project does not use tool calling, so the stub returns itself rather than
+ * pretending to support re-entry.
  */
 final class RecordingCallAdvisorChain implements CallAdvisorChain {
 
@@ -43,9 +45,6 @@ final class RecordingCallAdvisorChain implements CallAdvisorChain {
 
     @Override
     public CallAdvisorChain copy(CallAdvisor callAdvisor) {
-        // Re-entry is only meaningful for recursive advisors. Returning this
-        // keeps the stub honest about not supporting that case rather than
-        // pretending to.
         return this;
     }
 

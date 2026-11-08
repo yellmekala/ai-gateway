@@ -20,6 +20,10 @@
       MVC + SseEmitter. NEVER WebFlux - a transitive webflux pull is a
       dual-stack conflict that changes MVC behaviour silently. A dependency
       convergence check guards this in a later increment.
+
+      Everything below is TEST scope at Phase 0. This increment verifies
+      Resilience4j aspect ordering, it does not yet build the deployable.
+      These move to compile scope when the application class lands in Phase 1.
     -->
 
     <dependencies>
@@ -33,17 +37,29 @@
             <artifactId>gateway-adapters</artifactId>
             <version>${project.version}</version>
         </dependency>
-    </dependencies>
 
-    <build>
-        <plugins>
-            <!--
-              Declared here and nowhere else: gateway-api is the only module
-              that produces an executable jar. Activated in a later increment
-              once a @SpringBootApplication class exists; at 0.1 there is no
-              main class to repackage.
-            -->
-        </plugins>
-    </build>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Required: Resilience4j annotations are implemented as aspects
+                 and silently do nothing without AOP on the classpath. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-spring-boot3</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 
 </project>
