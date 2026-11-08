@@ -123,6 +123,7 @@ class TokenEncodingVerificationTest {
 
         System.out.println("Token counts by encoding:\n" + report);
     }
+
     @Test
     @DisplayName("every catalogue model resolves to an encoding, or is recorded as unresolvable")
     void catalogueModelsResolveToEncodings() {

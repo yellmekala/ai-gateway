@@ -50,6 +50,16 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Spring AI chat client: brings CallAdvisor, StreamAdvisor,
+                 ChatClientRequest and ChatClientResponse. Test scope at Phase 0
+                 because this increment verifies the interface SHAPE; the real
+                 advisor is adapter production code from Phase 1.
+                 Version from spring-ai-bom. -->
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-client-chat</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <!-- Lettuce, not Jedis: Spring Data Redis uses Lettuce by default,
                  so the Lua behaviour verified in this spike is the behaviour
                  the Phase 4 adapter will actually get. Version from the Boot BOM. -->
