@@ -50,12 +50,20 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
-<build>
-    <plugins>
-        <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-failsafe-plugin</artifactId>
-        </plugin>
-    </plugins>
-</build>
+
+    <build>
+        <plugins>
+            <!--
+              Declaration only. Version and configuration come from the parent's
+              pluginManagement. Without this element failsafe is configured but
+              never bound to the lifecycle, and integration tests compile,
+              never run, and report BUILD SUCCESS.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+
 </project>
