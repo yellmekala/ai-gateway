@@ -1,0 +1,270 @@
+package com.explore.aigateway.api.invocation;
+
+import com.explore.aigateway.adapters.provider.stub.StubModelProvider;
+import com.explore.aigateway.api.error.GatewayException;
+import com.explore.aigateway.core.idempotency.IdempotencyPolicy;
+import com.explore.aigateway.core.idempotency.IdempotencyRecord;
+import com.explore.aigateway.core.idempotency.IdempotencyState;
+import com.explore.aigateway.core.idempotency.IdempotencyStore;
+import com.explore.aigateway.core.invocation.InvocationStatus;
+import com.explore.aigateway.core.invocation.Message;
+import com.explore.aigateway.core.invocation.MessageRole;
+import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.ledger.LedgerEntry;
+import com.explore.aigateway.core.ledger.LedgerStore;
+import com.explore.aigateway.core.tenant.TenantContext;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.transaction.support.TransactionOperations;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * RELEASE-BLOCKING (plan 1.7). Every terminal status writes exactly one ledger row.
+ * <p>
+ * Three checks, each closing a different gap:
+ * <ol>
+ *   <li>Every {@link InvocationStatus} has a row in {@code docs/FLOWS.md} section 10. A status added in
+ *       code without documentation fails here.</li>
+ *   <li>Every status is either reachable now (and exercised below) or listed in {@link #DEFERRED} with
+ *       the phase that makes it reachable. A new status that is neither fails here, so nobody can add
+ *       one and forget the ledger path.</li>
+ *   <li>Every reachable status, driven through the real {@link InvocationService}, appends exactly one
+ *       row with that status.</li>
+ * </ol>
+ * Uses in-memory stores because this is a unit test of the orchestration's ledger discipline; the
+ * same paths run against real Postgres in the *IT classes.
+ */
+@DisplayName("Ledger completeness (plan 1.7, release-blocking)")
+class LedgerCompletenessTest {
+
+    /** Statuses that exist in the model but cannot occur until a later phase builds their path. */
+    private static final Map<InvocationStatus, Integer> DEFERRED = new EnumMap<>(Map.of(
+            InvocationStatus.FALLBACK_OK, 3,
+            InvocationStatus.CACHE_HIT_EXACT, 4,
+            InvocationStatus.CACHE_HIT_SEMANTIC, 4,
+            InvocationStatus.BUDGET_BLOCKED, 4,
+            InvocationStatus.GOVERNANCE_UNAVAILABLE, 4,
+            InvocationStatus.CACHE_DEGRADED, 4,
+            InvocationStatus.RISK_BLOCKED, 5,
+            InvocationStatus.PARTIAL_STREAM, 7));
+
+    private static final Set<InvocationStatus> REACHABLE = EnumSet.of(
+            InvocationStatus.OK,
+            InvocationStatus.IDEMPOTENT_REPLAY,
+            InvocationStatus.NOT_SENT,
+            InvocationStatus.RETRYABLE_FAILURE,
+            InvocationStatus.PROVIDER_CONTRACT_FAILURE,
+            InvocationStatus.UNKNOWN_OUTCOME);
+
+    private static final TenantContext TENANT = new TenantContext("tenant-ledger", "user-1", Set.of());
+
+    @Test
+    @DisplayName("every status in code has a row in FLOWS.md section 10")
+    void everyStatusIsDocumented() throws IOException {
+        Set<String> documented = documentedStatuses();
+        for (InvocationStatus status : InvocationStatus.values()) {
+            assertTrue(documented.contains(status.name()),
+                    status + " has no row in docs/FLOWS.md section 10. Add the row, then the test case.");
+        }
+    }
+
+    @Test
+    @DisplayName("every status is either reachable and tested, or deferred to a named phase")
+    void everyStatusIsAccountedFor() {
+        for (InvocationStatus status : InvocationStatus.values()) {
+            boolean reachable = REACHABLE.contains(status);
+            boolean deferred = DEFERRED.containsKey(status);
+            if (reachable == deferred) {
+                fail(status + " must be in exactly one of REACHABLE or DEFERRED");
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = InvocationStatus.class,
+            names = {"OK", "NOT_SENT", "RETRYABLE_FAILURE", "PROVIDER_CONTRACT_FAILURE", "UNKNOWN_OUTCOME"})
+    @DisplayName("each reachable status writes exactly one row")
+    void reachableStatusWritesOneRow(InvocationStatus status) {
+        Fixture f = new Fixture();
+        String content = switch (status) {
+            case OK -> "plain request";
+            case NOT_SENT -> "[[stub:fail=NOT_SENT]] x";
+            case RETRYABLE_FAILURE -> "[[stub:fail=RETRYABLE]] x";
+            case PROVIDER_CONTRACT_FAILURE -> "[[stub:fail=CONTRACT]] x";
+            case UNKNOWN_OUTCOME -> "[[stub:fail=UNKNOWN]] x";
+            default -> throw new IllegalArgumentException(status.name());
+        };
+
+        try {
+            f.service.invoke(TENANT, "key-" + status, command(content));
+        } catch (GatewayException expectedForFailures) {
+            // Failures surface as typed errors; the ledger row is what this test is about.
+        }
+
+        assertEquals(1, f.ledger.rows.size(), "exactly one ledger row for " + status);
+        assertEquals(status, f.ledger.rows.get(0).status());
+    }
+
+    @Test
+    @DisplayName("IDEMPOTENT_REPLAY writes one row of its own and does not execute again")
+    void replayWritesOneRow() {
+        Fixture f = new Fixture();
+        f.service.invoke(TENANT, "key-replay", command("same"));
+        f.service.invoke(TENANT, "key-replay", command("same"));
+
+        assertEquals(2, f.ledger.rows.size());
+        assertEquals(InvocationStatus.OK, f.ledger.rows.get(0).status());
+        assertEquals(InvocationStatus.IDEMPOTENT_REPLAY, f.ledger.rows.get(1).status());
+    }
+
+    @Test
+    @DisplayName("a 409 or 422 is not an invocation and writes no row")
+    void conflictsWriteNoRow() {
+        Fixture f = new Fixture();
+        f.service.invoke(TENANT, "key-conflict", command("one"));
+        int before = f.ledger.rows.size();
+        try {
+            f.service.invoke(TENANT, "key-conflict", command("two"));
+            fail("expected 422");
+        } catch (GatewayException e) {
+            assertEquals(422, e.status().value());
+        }
+        assertEquals(before, f.ledger.rows.size());
+    }
+
+    private static InvocationCommand command(String content) {
+        return new InvocationCommand(TaskClass.SUMMARY, List.of(new Message(MessageRole.USER, content)), null);
+    }
+
+    private static Set<String> documentedStatuses() throws IOException {
+        Path flows = locate("docs/FLOWS.md");
+        String text = Files.readString(flows);
+        int start = text.indexOf("## 10. Status reference");
+        assertTrue(start >= 0, "FLOWS.md has no section 10 'Status reference'");
+        Set<String> names = new HashSet<>();
+        Pattern token = Pattern.compile("`([A-Z_]+)`");
+        for (String line : text.substring(start).split("\n")) {
+            if (!line.startsWith("| `")) {
+                continue;
+            }
+            String firstCell = line.split("\\|")[1];
+            Matcher m = token.matcher(firstCell);
+            String previous = null;
+            while (m.find()) {
+                String name = m.group(1);
+                // "`CACHE_HIT_EXACT` / `_SEMANTIC`" documents CACHE_HIT_SEMANTIC by suffix.
+                if (name.startsWith("_") && previous != null) {
+                    name = previous.substring(0, previous.lastIndexOf('_')) + name;
+                }
+                names.add(name);
+                previous = name;
+            }
+        }
+        return names;
+    }
+
+    private static Path locate(String relative) {
+        Path dir = Path.of("").toAbsolutePath();
+        while (dir != null) {
+            Path candidate = dir.resolve(relative);
+            if (Files.exists(candidate)) {
+                return candidate;
+            }
+            dir = dir.getParent();
+        }
+        throw new IllegalStateException(relative + " not found from " + Path.of("").toAbsolutePath());
+    }
+
+    /** Real service, real stub, in-memory stores. */
+    private static final class Fixture {
+        final MemoryLedger ledger = new MemoryLedger();
+        final MemoryIdempotency idempotency = new MemoryIdempotency();
+        final InvocationService service = new InvocationService(idempotency,
+                new IdempotencyPolicy(Duration.ofHours(1)), ledger, new StubModelProvider(),
+                TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1");
+    }
+
+    private static final class MemoryLedger implements LedgerStore {
+        final List<LedgerEntry> rows = new ArrayList<>();
+
+        @Override
+        public void append(LedgerEntry entry) {
+            rows.add(entry);
+        }
+
+        @Override
+        public Optional<LedgerEntry> findById(String tenantId, UUID id) {
+            return rows.stream().filter(r -> r.tenantId().equals(tenantId) && r.id().equals(id)).findFirst();
+        }
+
+        @Override
+        public Optional<LedgerEntry> findByCorrelationId(String tenantId, UUID correlationId) {
+            return rows.stream().filter(r -> r.tenantId().equals(tenantId) && r.correlationId().equals(correlationId))
+                    .findFirst();
+        }
+    }
+
+    private static final class MemoryIdempotency implements IdempotencyStore {
+        final Map<String, IdempotencyRecord> records = new HashMap<>();
+
+        private static String k(String tenant, String key) {
+            return tenant + "\u0000" + key;
+        }
+
+        @Override
+        public boolean tryInsert(String tenantId, String key, String fingerprint, Instant claimedAt, Instant expiresAt) {
+            return records.putIfAbsent(k(tenantId, key), new IdempotencyRecord(tenantId, key, fingerprint,
+                    IdempotencyState.IN_PROGRESS, null, claimedAt, expiresAt)) == null;
+        }
+
+        @Override
+        public Optional<IdempotencyRecord> find(String tenantId, String key) {
+            return Optional.ofNullable(records.get(k(tenantId, key)));
+        }
+
+        @Override
+        public void markCompleted(String tenantId, String key, UUID ledgerId, Instant at) {
+            transition(tenantId, key, IdempotencyState.COMPLETED, ledgerId);
+        }
+
+        @Override
+        public void markUnknown(String tenantId, String key, UUID ledgerId, Instant at) {
+            transition(tenantId, key, IdempotencyState.UNKNOWN_OUTCOME, ledgerId);
+        }
+
+        @Override
+        public void release(String tenantId, String key) {
+            records.remove(k(tenantId, key));
+        }
+
+        private void transition(String tenantId, String key, IdempotencyState state, UUID ledgerId) {
+            IdempotencyRecord r = records.get(k(tenantId, key));
+            records.put(k(tenantId, key), new IdempotencyRecord(r.tenantId(), r.idempotencyKey(),
+                    r.requestFingerprint(), state, ledgerId, r.claimedAt(), r.expiresAt()));
+        }
+    }
+}

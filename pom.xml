@@ -108,6 +108,12 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>${maven-compiler-plugin.version}</version>
+                    <configuration>
+                        <!-- spring-boot-starter-parent sets this; we do not inherit it.
+                             Without it, @PathVariable / @RequestParam without an
+                             explicit name fail at runtime, not at compile time. -->
+                        <parameters>true</parameters>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
@@ -165,6 +171,13 @@
                                 <requireMavenVersion>
                                     <version>[3.9.0,)</version>
                                 </requireMavenVersion>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <!-- MVC + SseEmitter only. Never a reactive server. -->
+                                        <exclude>org.springframework.boot:spring-boot-starter-webflux</exclude>
+                                    </excludes>
+                                    <message>spring-boot-starter-webflux is banned (CLAUDE.md, Spring AI usage).</message>
+                                </bannedDependencies>
                             </rules>
                         </configuration>
                     </execution>

@@ -28,11 +28,14 @@ flowchart LR
 
 ## Status
 
-**Design complete; Phase 0 verification spikes done, production code not started.** Phase 0.1–0.9
-verified the build skeleton, ArchUnit rules for a framework-free core, Testcontainers wiring,
-`FOR UPDATE` concurrency, Redis Lua projection behaviour, JTokkit encodings, Spring AI advisor shapes,
-Resilience4j ordering and OpenAI usage metadata. Phases 1–11 are designed, not built. Items marked
-PROPOSED (see below) are planned additions, not approved scope.
+**Phase 1 built; Phases 2–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
+projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
+usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
+partitioned append-only ledger with partition maintenance, idempotency claims (409 / 422 / replay),
+`POST /api/v1/chat` behind JWT + RBAC with tenant taken only from the token, tenant-scoped reads
+(cross-tenant 404), one error shape, and separate liveness and readiness probes. There is no real
+provider, budget or cache yet. Items marked PROPOSED (see below) are planned additions, not approved scope.
 
 This README will be updated as phases land. Until a phase is tagged, treat its capabilities as
 designed, not built.

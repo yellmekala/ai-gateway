@@ -1,0 +1,70 @@
+package com.explore.aigateway.core.ledger;
+
+import com.explore.aigateway.core.invocation.ExecutionCertainty;
+import com.explore.aigateway.core.invocation.InvocationStatus;
+import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.invocation.UsageSource;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * One row of evidence: what was asked for, what it cost, how it ended.
+ * <p>
+ * There is no field for prompt or response text, and there must never be one. The ledger is
+ * retained for years and read by people who have no business reading customer prompts; checksums
+ * and bounded metadata are enough to prove what happened.
+ */
+public record LedgerEntry(UUID id,
+                          String tenantId,
+                          String subject,
+                          UUID correlationId,
+                          String idempotencyKey,
+                          TaskClass taskClass,
+                          InvocationStatus status,
+                          String modelKey,
+                          String provider,
+                          String routingReason,
+                          boolean fallback,
+                          String promptId,
+                          Integer promptVersion,
+                          String resolvedPromptHash,
+                          String policyVersion,
+                          Integer inputTokens,
+                          Integer outputTokens,
+                          Integer cachedInputTokens,
+                          UsageSource usageSource,
+                          BigDecimal estimatedCostUsd,
+                          BigDecimal actualCostUsd,
+                          String pricingVersion,
+                          String region,
+                          int gatewayLatencyMs,
+                          Integer providerLatencyMs,
+                          String cacheTier,
+                          ExecutionCertainty executionCertainty,
+                          UUID reservationId,
+                          RetentionClass retentionClass,
+                          Instant createdAt) {
+
+    public LedgerEntry {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(correlationId, "correlationId");
+        Objects.requireNonNull(taskClass, "taskClass");
+        Objects.requireNonNull(status, "status");
+        Objects.requireNonNull(policyVersion, "policyVersion");
+        Objects.requireNonNull(usageSource, "usageSource");
+        Objects.requireNonNull(executionCertainty, "executionCertainty");
+        Objects.requireNonNull(retentionClass, "retentionClass");
+        Objects.requireNonNull(createdAt, "createdAt");
+        if (gatewayLatencyMs < 0) {
+            throw new IllegalArgumentException("gatewayLatencyMs cannot be negative");
+        }
+        if (resolvedPromptHash != null && resolvedPromptHash.length() != 64) {
+            throw new IllegalArgumentException("resolvedPromptHash must be a SHA-256 hex digest");
+        }
+    }
+}

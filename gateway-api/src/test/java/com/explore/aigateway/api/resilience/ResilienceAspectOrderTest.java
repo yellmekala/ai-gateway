@@ -60,6 +60,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
                 "resilience4j.circuitbreaker.instances.spike.minimum-number-of-calls=20",
                 "resilience4j.circuitbreaker.instances.spike.failure-rate-threshold=100",
                 "resilience4j.circuitbreaker.instances.spike.register-health-indicator=false",
+                // From Phase 1, JPA and Flyway arrive transitively through
+                // gateway-adapters. This spike measures aspect order and touches
+                // no database, so it opts out rather than starting a container.
+                "spring.autoconfigure.exclude="
+                        + "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration",
+                // The main application.yml names health groups (db, providers)
+                // that this deliberately tiny context does not have.
+                "spring.main.web-application-type=none",
+                "management.endpoint.health.validate-group-membership=false",
         })
 @DisplayName("Resilience4j aspect order (item 7)")
 class ResilienceAspectOrderTest {

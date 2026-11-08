@@ -1,0 +1,105 @@
+package com.explore.aigateway.api.error;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+/**
+ * Maps exceptions to {@link ApiError}.
+ * <p>
+ * Messages for client errors name the field but never echo the submitted value: a rejected value can
+ * be a fragment of a prompt. The catch-all at the bottom logs the exception type and returns a fixed
+ * sentence; it re-throws security exceptions so that a 403 raised inside a controller stays a 403
+ * instead of being flattened into a 500.
+ */
+@RestControllerAdvice
+public class GatewayExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GatewayExceptionHandler.class);
+
+    @ExceptionHandler(GatewayException.class)
+    ResponseEntity<ApiError> gateway(GatewayException ex) {
+        return ResponseEntity.status(ex.status()).body(ex.toApiError());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ApiError> invalidBody(MethodArgumentNotValidException ex) {
+        String detail = ex.getBindingResult().getFieldErrors().stream()
+                .findFirst()
+                .map(error -> error.getField() + " " + error.getDefaultMessage())
+                .orElse("Request body is not valid.");
+        return badRequest("INVALID_REQUEST", detail);
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    ResponseEntity<ApiError> invalidParameter(HandlerMethodValidationException ex) {
+        return badRequest("INVALID_REQUEST", "A request parameter or header is not valid.");
+    }
+
+    /**
+     * Unreadable JSON, a wrong enum value, or an unknown field. Unknown fields are refused on
+     * purpose (see application.yml), which is what turns a {@code tenantId} smuggled into the body
+     * into a 400 rather than a silently ignored property.
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException ex) {
+        return badRequest("INVALID_REQUEST", "Request body is not valid JSON for this endpoint, "
+                + "or contains a field this endpoint does not accept.");
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    ResponseEntity<ApiError> missingHeader(MissingRequestHeaderException ex) {
+        return badRequest("MISSING_HEADER", "The " + ex.getHeaderName() + " header is required.");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<ApiError> typeMismatch(MethodArgumentTypeMismatchException ex) {
+        // A malformed id is answered like a missing one, so the response says nothing about which ids exist.
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<ApiError> noResource(NoResourceFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    ResponseEntity<ApiError> method(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ApiError.of("METHOD_NOT_ALLOWED", "This method is not supported here."));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ApiError> mediaType(HttpMediaTypeNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiError.of("UNSUPPORTED_MEDIA_TYPE", "Send application/json."));
+    }
+
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<ApiError> unexpected(Exception ex) throws Exception {
+        if (ex instanceof AccessDeniedException || ex instanceof AuthenticationException) {
+            throw ex;
+        }
+        // Type only: an exception message can carry SQL or request content.
+        log.error("Unhandled {}", ex.getClass().getName(), ex);
+        return ResponseEntity.internalServerError()
+                .body(ApiError.of("INTERNAL_ERROR", "Something went wrong on our side."));
+    }
+
+    private static ResponseEntity<ApiError> badRequest(String code, String message) {
+        return ResponseEntity.badRequest().body(ApiError.of(code, message));
+    }
+}

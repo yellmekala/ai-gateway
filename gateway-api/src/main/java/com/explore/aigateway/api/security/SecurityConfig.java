@@ -1,0 +1,114 @@
+package com.explore.aigateway.api.security;
+
+import com.explore.aigateway.api.config.GatewayProperties;
+import com.explore.aigateway.api.error.ApiErrorWriter;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.converter.RsaKeyConverters;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.preauth.AbstractPreAuthenticatedProcessingFilter;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.interfaces.RSAPublicKey;
+import java.util.List;
+
+/**
+ * Stateless JWT resource server.
+ * <p>
+ * The decoder is built here rather than from Boot's resource-server properties because the
+ * validation set is the security boundary and should be readable in one place: RS256 only, issuer,
+ * audience, expiry with a bounded clock skew, and a tenant claim that must be present. A token
+ * without a tenant is rejected at the door instead of producing a request with no tenant to scope by.
+ */
+@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    public static final String ROLE_CONSUMER = "GATEWAY_CONSUMER";
+    public static final String ROLE_OPERATOR = "GATEWAY_OPERATOR";
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                            JsonSecurityErrorHandler errors,
+                                            ApiErrorWriter errorWriter) throws Exception {
+        http
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/invocations/**")
+                        .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
+                        .anyRequest().denyAll())
+                .oauth2ResourceServer(rs -> rs
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
+                        .authenticationEntryPoint(errors)
+                        .accessDeniedHandler(errors))
+                .exceptionHandling(e -> e.authenticationEntryPoint(errors).accessDeniedHandler(errors))
+                // Before authentication, so an override attempt is refused even with a valid token.
+                .addFilterBefore(new TenantOverrideRejectionFilter(errorWriter),
+                        AbstractPreAuthenticatedProcessingFilter.class);
+        return http.build();
+    }
+
+    @Bean
+    JwtDecoder jwtDecoder(GatewayProperties properties, ResourceLoader resourceLoader) {
+        GatewayProperties.Security security = properties.security();
+        NimbusJwtDecoder decoder = buildDecoder(security, resourceLoader);
+
+        OAuth2TokenValidator<Jwt> audience = new JwtClaimValidator<List<String>>("aud",
+                aud -> aud != null && aud.contains(security.audience()));
+        OAuth2TokenValidator<Jwt> tenantPresent = new JwtClaimValidator<String>(TenantContextFactory.TENANT_CLAIM,
+                tenant -> tenant != null && !tenant.isBlank());
+
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                new JwtTimestampValidator(security.clockSkew()),
+                new JwtIssuerValidator(security.issuer()),
+                audience,
+                tenantPresent));
+        return decoder;
+    }
+
+    private static NimbusJwtDecoder buildDecoder(GatewayProperties.Security security, ResourceLoader loader) {
+        boolean hasJwks = security.jwkSetUri() != null && !security.jwkSetUri().isBlank();
+        boolean hasKey = security.publicKeyLocation() != null && !security.publicKeyLocation().isBlank();
+        if (hasJwks == hasKey) {
+            throw new IllegalStateException(
+                    "Set exactly one of gateway.security.jwk-set-uri or gateway.security.public-key-location");
+        }
+        if (hasJwks) {
+            return NimbusJwtDecoder.withJwkSetUri(security.jwkSetUri())
+                    .jwsAlgorithm(SignatureAlgorithm.RS256)
+                    .build();
+        }
+        try (InputStream in = loader.getResource(security.publicKeyLocation()).getInputStream()) {
+            RSAPublicKey key = RsaKeyConverters.x509().convert(in);
+            return NimbusJwtDecoder.withPublicKey(key).signatureAlgorithm(SignatureAlgorithm.RS256).build();
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read JWT public key from " + security.publicKeyLocation(), e);
+        }
+    }
+
+    private static JwtAuthenticationConverter jwtAuthenticationConverter() {
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(TenantContextFactory::authorities);
+        return converter;
+    }
+}

@@ -1,0 +1,57 @@
+package com.explore.aigateway.core.idempotency;
+
+import com.explore.aigateway.core.invocation.InvocationStatus;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+
+/**
+ * Decisions about idempotency keys, kept free of any store so they can be tested on their own.
+ */
+public final class IdempotencyPolicy {
+
+    /** What to do with the key once an invocation reaches a terminal status. */
+    public enum KeyAction {
+        /** The call ran (or provably finished). Later retries replay it. */
+        COMPLETE,
+        /** The provider may have run it. Hold the key so nobody retries blind. */
+        MARK_UNKNOWN,
+        /** The call never left this process. Free the key so the client can retry. */
+        RELEASE
+    }
+
+    private final Duration claimTtl;
+
+    public IdempotencyPolicy(Duration claimTtl) {
+        this.claimTtl = Objects.requireNonNull(claimTtl, "claimTtl");
+        if (claimTtl.isNegative() || claimTtl.isZero()) {
+            throw new IllegalArgumentException("claimTtl must be positive");
+        }
+    }
+
+    public Instant expiryFor(Instant claimedAt) {
+        return claimedAt.plus(claimTtl);
+    }
+
+    /** Called after the insert lost the race: translate the row that won into an outcome. */
+    public ClaimOutcome onConflict(IdempotencyRecord existing, String fingerprint) {
+        if (!existing.requestFingerprint().equals(fingerprint)) {
+            return new ClaimOutcome.FingerprintMismatch(existing);
+        }
+        return switch (existing.state()) {
+            case IN_PROGRESS -> new ClaimOutcome.InProgress(existing);
+            case COMPLETED -> new ClaimOutcome.Completed(existing);
+            case UNKNOWN_OUTCOME -> new ClaimOutcome.PreviouslyUnknown(existing);
+        };
+    }
+
+    public KeyAction actionFor(InvocationStatus terminal) {
+        return switch (terminal) {
+            case UNKNOWN_OUTCOME, PARTIAL_STREAM -> KeyAction.MARK_UNKNOWN;
+            // Nothing reached the provider. Holding the key would block an honest retry for no gain.
+            case NOT_SENT, RETRYABLE_FAILURE, BUDGET_BLOCKED, GOVERNANCE_UNAVAILABLE -> KeyAction.RELEASE;
+            default -> KeyAction.COMPLETE;
+        };
+    }
+}

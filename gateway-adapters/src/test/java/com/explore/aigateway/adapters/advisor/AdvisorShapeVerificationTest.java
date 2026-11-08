@@ -108,22 +108,24 @@ class AdvisorShapeVerificationTest {
                         + "and of provider clients that use WebClient for HTTP. Its presence "
                         + "alone is expected and harmless.");
 
-        // The actual danger is the reactive web SERVER auto-configuration,
-        // which conflicts with the servlet-based MVC stack this project uses.
-        // WebClient itself is just an HTTP client and multiple libraries use it
-        // legitimately without pulling in a server.
-        try {
-            Class.forName("org.springframework.boot.autoconfigure.web.reactive.ReactiveWebServerFactoryAutoConfiguration");
+        // The danger is the webflux STARTER, which brings the reactive server
+        // auto-configuration into play alongside Tomcat. WebClient itself is just
+        // an HTTP client and several libraries use it legitimately.
+        //
+        // Phase 1 correction: the Phase 0 version of this check looked for
+        // ReactiveWebServerFactoryAutoConfiguration. In Boot 3.x that class ships
+        // inside spring-boot-autoconfigure, so it is present as soon as ANY
+        // starter is on the classpath: a false positive the moment persistence
+        // arrived. The starter jar is what must be absent. The parent pom's
+        // enforcer bannedDependencies rule guards the same thing at build time
+        // for every module; this test keeps the reason next to the advisor spike.
+        String classpath = System.getProperty("java.class.path");
+        if (classpath.contains("spring-boot-starter-webflux")) {
             fail("""
-                    The reactive web server auto-configuration is on the classpath. \
-                    This project is MVC + SseEmitter and never a reactive server: if this \
-                    class is present, spring-boot-starter-webflux (not just reactor-netty \
-                    as an HTTP client) has been pulled in, and Boot's auto-configuration may \
-                    try to start a Netty server alongside Tomcat. Find it with \
+                    spring-boot-starter-webflux is on the classpath. This project is \
+                    MVC + SseEmitter and never a reactive server. Find it with \
                     'mvn dependency:tree' and exclude spring-boot-starter-webflux \
                     specifically, not reactor-core or reactor-netty.""");
-        } catch (ClassNotFoundException expected) {
-            // Correct: no reactive server auto-configuration present.
         }
     }
 

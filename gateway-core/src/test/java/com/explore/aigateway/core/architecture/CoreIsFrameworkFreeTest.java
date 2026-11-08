@@ -29,11 +29,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
  * added after the violation exists is a rule that has already failed once,
  * silently.
  *
- * <p>Note on {@code allowEmptyShould(true)}: at increment 0.2 gateway-core has
- * no production classes, and ArchUnit fails rules evaluated against an empty
- * set by default. That allowance is temporary scaffolding and should be removed
- * once core holds real types — leaving it in permanently would let the whole
- * suite pass vacuously if the import path were ever misconfigured.
+ * <p>{@code allowEmptyShould(true)} was scaffolding while core had no classes.
+ * It was removed in Phase 1, so a misconfigured import path now fails the build
+ * instead of passing vacuously.
  */
 @DisplayName("gateway-core is framework-free (ADR-17)")
 class CoreIsFrameworkFreeTest {
@@ -59,8 +57,7 @@ class CoreIsFrameworkFreeTest {
                 .because("ADR-13/ADR-17: governance policy must be expressible and "
                         + "testable with no application context present. An advisor, "
                         + "annotation or context type appearing here means policy has "
-                        + "leaked toward the framework.")
-                .allowEmptyShould(true);
+                        + "leaked toward the framework.");
 
         rule.check(coreClasses);
     }
@@ -77,8 +74,7 @@ class CoreIsFrameworkFreeTest {
                         "org.flywaydb..")
                 .because("ADR-17: core owns ports; every persistence implementation "
                         + "lives in gateway-adapters. An entity annotation here makes "
-                        + "the domain model a database model.")
-                .allowEmptyShould(true);
+                        + "the domain model a database model.");
 
         rule.check(coreClasses);
     }
@@ -92,8 +88,7 @@ class CoreIsFrameworkFreeTest {
                         "io.lettuce..")
                 .because("ADR-11: Redis is a repaired projection, not authority. "
                         + "Core decides budget outcomes; it does not know where the "
-                        + "projection lives.")
-                .allowEmptyShould(true);
+                        + "projection lives.");
 
         rule.check(coreClasses);
     }
@@ -109,8 +104,7 @@ class CoreIsFrameworkFreeTest {
                         "com.azure..")
                 .because("ADR-6/ADR-10: core routes by capability and never names a "
                         + "provider. A provider type here makes the abstraction "
-                        + "whatever that one provider happens to do.")
-                .allowEmptyShould(true);
+                        + "whatever that one provider happens to do.");
 
         rule.check(coreClasses);
     }
@@ -124,28 +118,27 @@ class CoreIsFrameworkFreeTest {
                         "com.google.gson..")
                 .because("Serialisation is a transport concern. Keeping it out of core "
                         + "is also what confines the Jackson 2 to 3 migration to "
-                        + "adapters and api when this project moves to Spring Boot 4.")
-                .allowEmptyShould(true);
+                        + "adapters and api when this project moves to Spring Boot 4.");
 
         rule.check(coreClasses);
     }
 
     @Test
-    @DisplayName("no floating point in cost, budget or pricing packages")
+    @DisplayName("no floating point in cost, budget, pricing or ledger packages")
     void moneyIsNeverFloatingPoint() {
         ArchRule rule = noFields()
                 .that().areDeclaredInClassesThat().resideInAnyPackage(
                         CORE_PACKAGE + ".cost..",
                         CORE_PACKAGE + ".budget..",
-                        CORE_PACKAGE + ".pricing..")
+                        CORE_PACKAGE + ".pricing..",
+                        CORE_PACKAGE + ".ledger..")
                 .should().haveRawType(double.class)
                 .orShould().haveRawType(float.class)
                 .orShould().haveRawType(Double.class)
                 .orShould().haveRawType(Float.class)
                 .because("NFR-08: BigDecimal throughout. Floating point rounding drift "
                         + "does not show up on one row — it shows up in aggregate, "
-                        + "months later, in a number someone is being billed for.")
-                .allowEmptyShould(true);
+                        + "months later, in a number someone is being billed for.");
 
         rule.check(coreClasses);
     }
@@ -157,8 +150,7 @@ class CoreIsFrameworkFreeTest {
                 .should().dependOnClassesThat().belongToAnyOf(Date.class, Calendar.class)
                 .because("Clock policy: UTC everywhere, java.time only. Date and "
                         + "Calendar carry an implicit default timezone, which is "
-                        + "exactly the ambiguity budget windows cannot tolerate.")
-                .allowEmptyShould(true);
+                        + "exactly the ambiguity budget windows cannot tolerate.");
 
         rule.check(coreClasses);
     }
