@@ -2,6 +2,7 @@ package com.explore.aigateway.api.invocation;
 
 import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.error.GatewayException;
+import com.explore.aigateway.core.cost.UsageAttribution;
 import com.explore.aigateway.core.idempotency.ClaimOutcome;
 import com.explore.aigateway.core.idempotency.IdempotencyPolicy;
 import com.explore.aigateway.core.idempotency.IdempotencyRecord;
@@ -14,7 +15,6 @@ import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
 import com.explore.aigateway.core.invocation.RequestFingerprint;
 import com.explore.aigateway.core.invocation.UsageReport;
-import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.ledger.LedgerEntry;
 import com.explore.aigateway.core.ledger.LedgerStore;
 import com.explore.aigateway.core.ledger.RetentionClass;
@@ -24,8 +24,12 @@ import com.explore.aigateway.core.prompt.PromptStore;
 import com.explore.aigateway.core.prompt.PromptVersion;
 import com.explore.aigateway.core.prompt.ResolvedPrompt;
 import com.explore.aigateway.core.provider.FailureClassification;
-import com.explore.aigateway.core.provider.ModelProvider;
+import com.explore.aigateway.core.provider.ProviderExecutor;
+import com.explore.aigateway.core.routing.ModelRouter;
+import com.explore.aigateway.core.routing.NoEligibleModelException;
+import com.explore.aigateway.core.routing.RoutedModel;
 import com.explore.aigateway.core.tenant.TenantContext;
+import com.explore.aigateway.core.tokens.TokenEstimator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,13 +45,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Runs one governed invocation. Scope so far: idempotency, the stub provider, the ledger, and from
- * Phase 2 prompt resolution and the outbox.
+ * Runs one governed invocation: idempotency, prompt resolution (Phase 2), model selection from the
+ * catalogue, the provider call with classification-driven retry, cost attribution (Phase 3), and the
+ * ledger with its outbox event.
  * <p>
  * The order is the design, so it is worth stating:
  * <ol>
  *   <li>Claim the idempotency key, in its own committed transaction. Nothing chargeable happens
  *       before this, and a concurrent duplicate sees the claim at once.</li>
+ *   <li>Select the model from the catalogue and estimate the call. No eligible model is a terminal
+ *       outcome with its own ledger row.</li>
  *   <li>Call the provider with no database transaction open. Holding a connection or a row lock
  *       across a network call is how a slow provider becomes a pool outage.</li>
  *   <li>Write the ledger row, its outbox event, and the key's terminal state in one transaction.</li>
@@ -58,23 +65,25 @@ import java.util.UUID;
  * concurrent duplicate (409) and a key reused with a different body (422), are not invocations: no
  * work was attempted and nothing was charged, which is what {@code FLOWS.md} section 5 specifies.
  * <p>
- * There is no retry here. Phase 3 adds retry driven by {@link FailureClassification}; until then a
- * failure is recorded and returned, and an unknown outcome holds its key so nobody retries blind.
+ * Retry belongs to {@link ProviderExecutor} and is decided per failure from its
+ * {@link FailureClassification}: only NOT_SENT and RETRYABLE_FAILURE are repeated. An unknown outcome
+ * is attempted once, recorded with a null actual cost, and holds its key so nobody retries blind
+ * (ADR-12). There is no failover to a second model yet; that arrives with Phase 4.
  */
 @Service
 public class InvocationService {
 
     private static final Logger log = LoggerFactory.getLogger(InvocationService.class);
 
-    static final String PHASE1_MODEL_KEY = "stub-echo";
-    static final String PHASE1_ROUTING_REASON = "single stub model (phase 1, no routing)";
-
     private final IdempotencyStore idempotencyStore;
     private final IdempotencyPolicy idempotencyPolicy;
     private final LedgerStore ledgerStore;
     private final OutboxStore outboxStore;
     private final PromptStore promptStore;
-    private final ModelProvider provider;
+    private final ModelRouter router;
+    private final ProviderRegistry providers;
+    private final ProviderExecutor executor;
+    private final TokenEstimator estimator;
     private final TransactionOperations transactions;
     private final Clock clock;
     private final String policyVersion;
@@ -85,12 +94,15 @@ public class InvocationService {
                              LedgerStore ledgerStore,
                              OutboxStore outboxStore,
                              PromptStore promptStore,
-                             ModelProvider provider,
+                             ModelRouter router,
+                             ProviderRegistry providers,
+                             ProviderExecutor executor,
+                             TokenEstimator estimator,
                              TransactionOperations transactions,
                              Clock clock,
                              GatewayProperties properties) {
-        this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, provider, transactions,
-                clock, properties.policyVersion());
+        this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
+                estimator, transactions, clock, properties.policyVersion());
     }
 
     InvocationService(IdempotencyStore idempotencyStore,
@@ -98,7 +110,10 @@ public class InvocationService {
                       LedgerStore ledgerStore,
                       OutboxStore outboxStore,
                       PromptStore promptStore,
-                      ModelProvider provider,
+                      ModelRouter router,
+                      ProviderRegistry providers,
+                      ProviderExecutor executor,
+                      TokenEstimator estimator,
                       TransactionOperations transactions,
                       Clock clock,
                       String policyVersion) {
@@ -107,7 +122,10 @@ public class InvocationService {
         this.ledgerStore = ledgerStore;
         this.outboxStore = outboxStore;
         this.promptStore = promptStore;
-        this.provider = provider;
+        this.router = router;
+        this.providers = providers;
+        this.executor = executor;
+        this.estimator = estimator;
         this.transactions = transactions;
         this.clock = clock;
         this.policyVersion = policyVersion;
@@ -130,27 +148,46 @@ public class InvocationService {
 
         List<Message> messages = resolved == null ? command.messages() : resolved.messages();
         GenerationSettings settings = resolved == null ? command.settings() : resolved.settings();
-        NormalizedCompletionRequest request = new NormalizedCompletionRequest(command.taskClass(),
-                PHASE1_MODEL_KEY, promptRef.id(), promptRef.version(), promptRef.hash(), messages, settings);
-
-        Instant providerStart = clock.instant();
-        CompletionResult result;
+        RoutedModel routed;
         try {
-            result = provider.complete(request);
-        } catch (RuntimeException failure) {
-            // What we know here: the call was attempted. Whether bytes left is the adapter's call to narrow.
-            FailureClassification classification = provider.classify(failure, ExecutionCertainty.UNKNOWN);
-            int providerMs = millisSince(providerStart);
+            routed = router.route(messages, settings, clock.instant());
+        } catch (NoEligibleModelException noModel) {
+            // Nothing was sent and nothing is owed; the row records that the call was refused here.
             UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId,
-                    classification.status(), classification.certainty(), null, started, providerMs);
-            log.warn("Invocation {} ended {} ({})", correlationId, classification.status(), classification.reason());
-            throw failureResponse(classification, correlationId, ledgerId);
+                    InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
+                    Route.unrouted(noModel), UsageAttribution.notCharged(), started, null);
+            log.warn("Invocation {} found no eligible model: {}", correlationId, noModel.reasons());
+            throw new GatewayException(HttpStatus.SERVICE_UNAVAILABLE, "NO_ELIGIBLE_MODEL",
+                    "No configured model can take this request: " + String.join("; ", noModel.reasons()),
+                    correlationId, ledgerId);
         }
 
-        int providerMs = millisSince(providerStart);
-        UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId, InvocationStatus.OK,
-                result.certainty(), result.usage(), started, providerMs);
-        return new InvocationResult(ledgerId, correlationId, InvocationStatus.OK, result.output(), result.usage(), null);
+        NormalizedCompletionRequest request = new NormalizedCompletionRequest(command.taskClass(),
+                routed.model().modelKey(), routed.model().providerModelId(), promptRef.id(), promptRef.version(),
+                promptRef.hash(), messages, settings);
+        ProviderExecutor.Outcome outcome = executor.execute(providers.get(routed.model().provider()), request);
+        Route route = Route.of(routed, outcome.attempts());
+
+        return switch (outcome) {
+            case ProviderExecutor.Outcome.Succeeded ok -> {
+                CompletionResult result = ok.result();
+                UsageAttribution usage = UsageAttribution.forOutcome(routed, result.certainty(), result.usage(),
+                        result.output(), estimator);
+                UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId, InvocationStatus.OK,
+                        result.certainty(), route, usage, started, ok.lastAttemptMs());
+                yield new InvocationResult(ledgerId, correlationId, InvocationStatus.OK, result.output(),
+                        usage.asReport(), null);
+            }
+            case ProviderExecutor.Outcome.Failed failed -> {
+                FailureClassification c = failed.classification();
+                UsageAttribution usage = UsageAttribution.forOutcome(routed, c.certainty(), null, null, estimator);
+                UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId, c.status(),
+                        c.certainty(), route, usage, started, failed.lastAttemptMs());
+                log.warn("Invocation {} ended {} after {} attempt(s) on {} ({})", correlationId, c.status(),
+                        failed.attempts(), routed.model().modelKey(), c.reason());
+                throw failureResponse(c, correlationId, ledgerId);
+            }
+        };
     }
 
     /**
@@ -222,9 +259,13 @@ public class InvocationService {
                 .map(e -> new PromptRef(e.promptId(), e.promptVersion(), e.resolvedPromptHash()))
                 .orElse(PromptRef.NONE);
 
+        // It names the model the original call used. Nothing ran now, so nothing is charged now.
+        Route originalRoute = originalRow.map(e -> new Route(e.modelKey(), e.provider(), null)).orElse(Route.NONE);
+
         UUID ledgerId = UUID.randomUUID();
         LedgerEntry row = entry(ledgerId, tenant, key, command, originalPrompt, correlationId,
-                InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED, null, started, null);
+                InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED, originalRoute,
+                UsageAttribution.notCharged(), started, null);
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
@@ -235,15 +276,15 @@ public class InvocationService {
 
     private UUID finish(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
                         UUID correlationId, InvocationStatus status, ExecutionCertainty certainty,
-                        UsageReport usage, Instant started, int providerMs) {
+                        Route route, UsageAttribution usage, Instant started, Integer providerMs) {
         UUID ledgerId = UUID.randomUUID();
-        LedgerEntry row = entry(ledgerId, tenant, key, command, prompt, correlationId, status, certainty, usage,
-                started, providerMs);
+        LedgerEntry row = entry(ledgerId, tenant, key, command, prompt, correlationId, status, certainty, route,
+                usage, started, providerMs);
         Instant now = clock.instant();
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
-            switch (idempotencyPolicy.actionFor(status)) {
+            switch (idempotencyPolicy.actionFor(status, certainty)) {
                 case COMPLETE -> idempotencyStore.markCompleted(tenant.tenantId(), key, ledgerId, now);
                 case MARK_UNKNOWN -> idempotencyStore.markUnknown(tenant.tenantId(), key, ledgerId, now);
                 case RELEASE -> idempotencyStore.release(tenant.tenantId(), key);
@@ -254,17 +295,14 @@ public class InvocationService {
 
     private LedgerEntry entry(UUID ledgerId, TenantContext tenant, String key, InvocationCommand command,
                               PromptRef prompt, UUID correlationId, InvocationStatus status,
-                              ExecutionCertainty certainty, UsageReport usage, Instant started, Integer providerMs) {
-        boolean replay = status == InvocationStatus.IDEMPOTENT_REPLAY;
+                              ExecutionCertainty certainty, Route route, UsageAttribution usage, Instant started,
+                              Integer providerMs) {
         return new LedgerEntry(ledgerId, tenant.tenantId(), tenant.subject(), correlationId, key,
                 command.taskClass(), status,
-                PHASE1_MODEL_KEY, provider.id().name(), replay ? null : PHASE1_ROUTING_REASON, false,
+                route.modelKey(), route.provider(), route.reason(), false,
                 prompt.id(), prompt.version(), prompt.hash(), policyVersion,
-                usage == null ? null : usage.inputTokens(),
-                usage == null ? null : usage.outputTokens(),
-                usage == null ? null : usage.cachedInputTokens(),
-                usage == null ? UsageSource.ESTIMATED : usage.source(),
-                null, null, null, null,
+                usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(), usage.source(),
+                usage.estimatedCostUsd(), usage.actualCostUsd(), usage.pricingVersion(), usage.region(),
                 millisSince(started), providerMs, null, certainty, null, RetentionClass.STANDARD, clock.instant());
     }
 
@@ -282,6 +320,25 @@ public class InvocationService {
                     correlationId, ledgerId);
             default -> throw new IllegalStateException("Unexpected failure status " + c.status());
         };
+    }
+
+    /** Which model the row is about, and why. All null when no model was involved. */
+    private record Route(String modelKey, String provider, String reason) {
+
+        static final Route NONE = new Route(null, null, null);
+
+        static Route of(RoutedModel routed, int attempts) {
+            String reason = attempts > 1 ? routed.reason() + "; attempts=" + attempts : routed.reason();
+            return new Route(routed.model().modelKey(), routed.model().provider().name(), bounded(reason));
+        }
+
+        static Route unrouted(NoEligibleModelException e) {
+            return new Route(null, null, bounded("no eligible model: " + String.join("; ", e.reasons())));
+        }
+
+        private static String bounded(String reason) {
+            return reason.length() <= 256 ? reason : reason.substring(0, 256);
+        }
     }
 
     /** Prompt identity as the ledger records it; all null for a call that sent raw messages. */

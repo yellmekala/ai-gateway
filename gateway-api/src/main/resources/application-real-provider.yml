@@ -1,0 +1,13 @@
+# Profile real-provider: OpenAI instead of the stub. Calls cost money.
+#
+# The key is read from the environment only. Never put it in this file, a .env that is committed,
+# a log line or a test fixture. Startup fails with a clear message if it is missing.
+gateway:
+  routing:
+    models: openai-gpt-4o-mini
+  openai:
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+    api-key: ${OPENAI_API_KEY:}
+    # Shorter than the read timeout, so a slow connect is still provably pre-send.
+    connect-timeout: 3s
+    read-timeout: 60s

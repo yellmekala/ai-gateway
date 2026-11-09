@@ -86,9 +86,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Phase 3: compile scope for the OpenAI adapter. Only the low-level
+                 OpenAiApi client is used, not OpenAiChatModel; see the adapter's
+                 javadoc and ADR-15 for why. No Spring AI auto-configuration
+                 module is on the classpath, so nothing is wired implicitly. -->
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-openai</artifactId>
-            <scope>test</scope>
             <exclusions>
                 <exclusion>
                     <groupId>org.springframework.boot</groupId>

@@ -61,11 +61,6 @@
         </dependency>
 
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <!-- Required: Resilience4j annotations are implemented as aspects
                  and silently do nothing without AOP on the classpath. -->
             <groupId>org.springframework.boot</groupId>

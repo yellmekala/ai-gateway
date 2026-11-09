@@ -1,5 +1,6 @@
 package com.explore.aigateway.core.idempotency;
 
+import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 
 import java.time.Duration;
@@ -44,6 +45,18 @@ public final class IdempotencyPolicy {
             case COMPLETED -> new ClaimOutcome.Completed(existing);
             case UNKNOWN_OUTCOME -> new ClaimOutcome.PreviouslyUnknown(existing);
         };
+    }
+
+    /**
+     * As {@link #actionFor(InvocationStatus)}, plus one case the status alone cannot decide: a
+     * provider that rejected the request without running it (a bad key, a malformed request). Nothing
+     * was charged, so the key is released and the client may retry once the cause is fixed.
+     */
+    public KeyAction actionFor(InvocationStatus terminal, ExecutionCertainty certainty) {
+        if (terminal == InvocationStatus.PROVIDER_CONTRACT_FAILURE && certainty == ExecutionCertainty.NOT_EXECUTED) {
+            return KeyAction.RELEASE;
+        }
+        return actionFor(terminal);
     }
 
     public KeyAction actionFor(InvocationStatus terminal) {

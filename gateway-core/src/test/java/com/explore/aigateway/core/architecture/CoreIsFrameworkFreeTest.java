@@ -8,9 +8,19 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.lang.ArchCondition;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
+
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
+import java.util.Set;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.codeUnits;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 
@@ -142,6 +152,35 @@ class CoreIsFrameworkFreeTest {
 
         rule.check(coreClasses);
     }
+
+    @Test
+    @DisplayName("no floating point in money signatures or calls (plan 3.3)")
+    void moneyMethodsAreNeverFloatingPoint() {
+        String[] money = {CORE_PACKAGE + ".cost..", CORE_PACKAGE + ".budget..", CORE_PACKAGE + ".pricing..",
+                CORE_PACKAGE + ".ledger..", CORE_PACKAGE + ".routing.."};
+        ArchCondition<JavaCodeUnit> noFloatingPoint = new ArchCondition<>("not use double or float in its signature") {
+            @Override
+            public void check(JavaCodeUnit unit, ConditionEvents events) {
+                List<JavaClass> types = new ArrayList<>(unit.getRawParameterTypes());
+                types.add(unit.getRawReturnType());
+                for (JavaClass type : types) {
+                    if (FLOATING.contains(type.getName())) {
+                        events.add(SimpleConditionEvent.violated(unit, unit.getFullName() + " uses " + type.getName()));
+                    }
+                }
+            }
+        };
+        codeUnits().that().areDeclaredInClassesThat().resideInAnyPackage(money)
+                .should(noFloatingPoint)
+                .allowEmptyShould(true)
+                .check(coreClasses);
+        noClasses().that().resideInAnyPackage(money)
+                .should().dependOnClassesThat().belongToAnyOf(Double.class, Float.class)
+                .because("BigDecimal.doubleValue() or Double.parseDouble near money reintroduces drift")
+                .check(coreClasses);
+    }
+
+    private static final Set<String> FLOATING = Set.of("double", "float", "java.lang.Double", "java.lang.Float");
 
     @Test
     @DisplayName("no legacy date types")

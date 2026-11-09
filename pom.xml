@@ -64,6 +64,11 @@
         <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.2.5</maven-failsafe-plugin.version>
         <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
+
+        <!-- Tests tagged openai call the real provider and cost money (plan 3.8). Excluded by
+             default; run with -Dit.excludedGroups=none -Dit.test=LiveRunIT and the key in the
+             environment. -->
+        <it.excludedGroups>openai</it.excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -134,6 +139,7 @@
                     <version>${maven-failsafe-plugin.version}</version>
                     <configuration>
                         <argLine>-Dfile.encoding=UTF-8</argLine>
+                        <excludedGroups>${it.excludedGroups}</excludedGroups>
                     </configuration>
                     <executions>
                         <execution>

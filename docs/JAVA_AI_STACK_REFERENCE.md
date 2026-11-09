@@ -82,6 +82,7 @@ it should never get that far).
 | `QuestionAnswerAdvisor` / RAG advisors | ADR-1 — retrieval is not the gateway's concern |
 | Tool / function calling | Out of scope. It is also what keeps the injection-screening limitation honest (THREAT_MODEL §3.6) |
 | Chat memory | The gateway is stateless per request; conversation state belongs to the consumer |
+| `OpenAiChatModel` (Phase 3) | Its default `RetryTemplate` retries `ResourceAccessException`, which includes a read timeout after send (ADR-12), and it logs the prompt when a response has no choices. The adapter calls `OpenAiApi` directly (ADR-15) |
 | Auto-configured `ChatClient` beans | Provider selection is a routing decision made at request time from the catalogue, not a wiring decision made at startup |
 
 That list is itself an interview asset. "Which parts of the framework did you not use, and why" is a

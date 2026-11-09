@@ -40,6 +40,14 @@ gateway:
     jwk-set-uri: ${GATEWAY_JWT_JWK_SET_URI:}
     public-key-location: ${GATEWAY_JWT_PUBLIC_KEY_LOCATION:}
     clock-skew: 30s
+  routing:
+    # Operator preference, first eligible wins. Consumers never pick a model (ADR-6).
+    models: stub-echo,stub-echo-b
+  provider:
+    # Includes the first call. Only NOT_SENT and RETRYABLE_FAILURE are repeated; a post-send
+    # timeout is attempted exactly once whatever this says (ADR-12).
+    max-attempts: 2
+    retry-backoff: 250ms
 
 management:
   endpoints:

@@ -7,6 +7,9 @@ import java.util.Objects;
  * <p>
  * The output text travels back to the caller and nowhere else: it is not written to the ledger,
  * not logged and not put on an event. {@code toString()} leaves it out for that reason.
+ * <p>
+ * {@code usage} is null when the provider reported none. The adapter does not invent a number; the
+ * gateway estimates it and labels the ledger row {@code ESTIMATED} (see {@code UsageAttribution}).
  */
 public record CompletionResult(String output,
                                FinishReason finishReason,
@@ -17,7 +20,6 @@ public record CompletionResult(String output,
     public CompletionResult {
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(finishReason, "finishReason");
-        Objects.requireNonNull(usage, "usage");
         Objects.requireNonNull(certainty, "certainty");
     }
 

@@ -1,0 +1,210 @@
+package com.explore.aigateway.adapters.provider.openai;
+
+import com.explore.aigateway.core.invocation.CompletionResult;
+import com.explore.aigateway.core.invocation.ExecutionCertainty;
+import com.explore.aigateway.core.invocation.FinishReason;
+import com.explore.aigateway.core.invocation.GenerationSettings;
+import com.explore.aigateway.core.invocation.Message;
+import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
+import com.explore.aigateway.core.invocation.UsageReport;
+import com.explore.aigateway.core.invocation.UsageSource;
+import com.explore.aigateway.core.provider.Capability;
+import com.explore.aigateway.core.provider.FailureClassification;
+import com.explore.aigateway.core.provider.FailureClassifier;
+import com.explore.aigateway.core.provider.ModelProvider;
+import com.explore.aigateway.core.provider.ProviderId;
+import com.explore.aigateway.core.provider.StreamListener;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.ai.openai.api.OpenAiApi.ChatCompletion;
+import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionMessage;
+import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionMessage.Role;
+import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import java.math.BigDecimal;
+import java.net.http.HttpClient;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * OpenAI chat completions, through Spring AI's low-level {@link OpenAiApi} client.
+ * <p>
+ * Why not {@code OpenAiChatModel}, the usual entry point (ADR-15, Phase 3):
+ * <ul>
+ *   <li>its default {@code RetryTemplate} makes up to 10 attempts on {@code ResourceAccessException},
+ *       and a read timeout after the request was sent is a {@code ResourceAccessException}. Used as
+ *       shipped, it would re-send exactly the calls ADR-12 says must never be re-sent;</li>
+ *   <li>it logs the whole prompt at WARN when a response has no choices;</li>
+ *   <li>it runs a tool-execution loop driven by the response. This gateway never offers tools, and
+ *       calling the API directly makes that loop absent rather than merely unused.</li>
+ * </ul>
+ * The adapter therefore owns three things: the HTTP client (JDK, explicit connect and read timeouts,
+ * no retry anywhere beneath it), the error handler (status and error code only, never the body), and
+ * the translation to and from the normalized contract. Retry is the executor's decision, made from
+ * {@link #classify}.
+ * <p>
+ * Requests are sent with {@code store=false}: the provider is asked not to retain the completion for
+ * its own dashboards. Streaming arrives in Phase 7.
+ */
+public class OpenAiModelProvider implements ModelProvider {
+
+    private final OpenAiApi api;
+
+    public OpenAiModelProvider(OpenAiSettings settings) {
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(settings.connectTimeout())
+                // HTTP/1.1 keeps the failure modes simple: one request per connection, no stream resets.
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(settings.readTimeout());
+        // A fresh builder, not the application's: the app's ObjectMapper refuses unknown JSON fields,
+        // and providers add response fields without notice.
+        this.api = OpenAiApi.builder()
+                .baseUrl(settings.baseUrl())
+                .apiKey(settings.apiKey())
+                .restClientBuilder(RestClient.builder().requestFactory(requestFactory))
+                .webClientBuilder(WebClient.builder())
+                .responseErrorHandler(new OpenAiErrorHandler())
+                .build();
+    }
+
+    @Override
+    public ProviderId id() {
+        return ProviderId.OPENAI;
+    }
+
+    @Override
+    public Set<Capability> capabilities(String modelKey) {
+        return EnumSet.of(Capability.CHAT);
+    }
+
+    @Override
+    public CompletionResult complete(NormalizedCompletionRequest request) {
+        ChatCompletionRequest body = toProvider(request);
+        ResponseEntity<ChatCompletion> entity = api.chatCompletionEntity(body);
+        return fromProvider(entity.getBody());
+    }
+
+    @Override
+    public void stream(NormalizedCompletionRequest request, StreamListener listener) {
+        throw new UnsupportedOperationException("streaming through the OpenAI adapter arrives in Phase 7");
+    }
+
+    @Override
+    public FailureClassification classify(Throwable failure, ExecutionCertainty certainty) {
+        return FailureClassifier.classify(OpenAiFailureTranslator.translate(failure), certainty);
+    }
+
+    static ChatCompletionRequest toProvider(NormalizedCompletionRequest request) {
+        List<ChatCompletionMessage> messages = request.messages().stream().map(OpenAiModelProvider::message).toList();
+        GenerationSettings s = request.settings();
+        List<String> stop = s.stopSequences().isEmpty() ? null : s.stopSequences();
+        // The canonical constructor, named argument by argument. Spring AI offers no builder for the
+        // wire record; if its shape changes, this stops compiling, which is the right failure.
+        return new ChatCompletionRequest(
+                messages,
+                request.providerModelId(),
+                Boolean.FALSE,              // store: do not retain on the provider side
+                null,                       // metadata
+                null,                       // frequency_penalty
+                null,                       // logit_bias
+                null,                       // logprobs
+                null,                       // top_logprobs
+                null,                       // max_tokens (legacy)
+                s.maxOutputTokens(),        // max_completion_tokens
+                null,                       // n: always one choice
+                null,                       // modalities
+                null,                       // audio
+                null,                       // presence_penalty
+                null,                       // response_format
+                seed(s.seed()),
+                null,                       // service_tier
+                stop,
+                Boolean.FALSE,              // stream
+                null,                       // stream_options
+                decimal(s.temperature()),
+                decimal(s.topP()),
+                null,                       // tools: never offered
+                null,                       // tool_choice
+                null,                       // parallel_tool_calls
+                null,                       // user
+                null,                       // reasoning_effort
+                null,                       // web_search_options
+                null,                       // verbosity
+                null,                       // prompt_cache_key
+                null,                       // safety_identifier
+                null);                      // extra_body
+    }
+
+    static CompletionResult fromProvider(ChatCompletion completion) {
+        if (completion == null) {
+            throw new ProviderResponseException("empty response body");
+        }
+        if (completion.choices() == null || completion.choices().isEmpty()) {
+            throw new ProviderResponseException("no choices");
+        }
+        ChatCompletion.Choice choice = completion.choices().get(0);
+        String text;
+        try {
+            text = choice.message() == null ? null : choice.message().content();
+        } catch (IllegalStateException nonText) {
+            throw new ProviderResponseException("non-text content");
+        }
+        if (text == null) {
+            throw new ProviderResponseException("no text in the first choice");
+        }
+        return new CompletionResult(text, finishReason(choice.finishReason()), usage(completion.usage()),
+                completion.id(), ExecutionCertainty.EXECUTED);
+    }
+
+    private static UsageReport usage(OpenAiApi.Usage usage) {
+        if (usage == null || usage.promptTokens() == null || usage.completionTokens() == null) {
+            return null;
+        }
+        int prompt = usage.promptTokens();
+        Integer cached = usage.promptTokensDetails() == null ? null : usage.promptTokensDetails().cachedTokens();
+        int cachedTokens = cached == null ? 0 : Math.min(cached, prompt);
+        return new UsageReport(prompt, usage.completionTokens(), cachedTokens, UsageSource.PROVIDER_REPORTED);
+    }
+
+    private static FinishReason finishReason(OpenAiApi.ChatCompletionFinishReason reason) {
+        if (reason == null) {
+            return FinishReason.OTHER;
+        }
+        return switch (reason) {
+            case STOP -> FinishReason.STOP;
+            case LENGTH -> FinishReason.LENGTH;
+            case CONTENT_FILTER -> FinishReason.CONTENT_FILTER;
+            default -> FinishReason.OTHER;
+        };
+    }
+
+    private static ChatCompletionMessage message(Message m) {
+        Role role = switch (m.role()) {
+            case SYSTEM -> Role.SYSTEM;
+            case USER -> Role.USER;
+            case ASSISTANT -> Role.ASSISTANT;
+        };
+        return new ChatCompletionMessage(m.content(), role);
+    }
+
+    /** Settings are BigDecimal for stable fingerprints; the wire format wants a double, so convert here, at the edge. */
+    private static Double decimal(BigDecimal value) {
+        return value == null ? null : value.doubleValue();
+    }
+
+    private static Integer seed(Long seed) {
+        if (seed == null) {
+            return null;
+        }
+        if (seed < Integer.MIN_VALUE || seed > Integer.MAX_VALUE) {
+            throw new RequestNotExpressibleException("seed outside the provider's 32-bit range");
+        }
+        return seed.intValue();
+    }
+}

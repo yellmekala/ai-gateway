@@ -27,7 +27,7 @@ class StubAdapterTest {
     private final StubModelProvider stub = new StubModelProvider();
 
     private static NormalizedCompletionRequest request(String content) {
-        return new NormalizedCompletionRequest(TaskClass.SUMMARY, StubModelProvider.MODEL_KEY, null, null, null,
+        return new NormalizedCompletionRequest(TaskClass.SUMMARY, StubModelProvider.MODEL_KEY, StubModelProvider.MODEL_KEY, null, null, null,
                 List.of(new Message(MessageRole.USER, content)), null);
     }
 

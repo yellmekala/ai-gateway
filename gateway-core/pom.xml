@@ -47,13 +47,11 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <!-- Test scope at Phase 0: this increment verifies tokeniser
-                 behaviour, it does not yet build the cost engine. JTokkit moves
-                 to compile scope when the pre-call ceiling check lands, and it
-                 is the ONE library permitted on core's compile classpath. -->
+            <!-- Compile scope from Phase 3: the pre-call estimate and the
+                 context-window check use it. It has no transitive dependencies
+                 and is the ONE library permitted on core's compile classpath. -->
             <groupId>com.knuddels</groupId>
             <artifactId>jtokkit</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 

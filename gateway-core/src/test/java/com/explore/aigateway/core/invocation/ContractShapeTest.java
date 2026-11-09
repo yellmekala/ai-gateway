@@ -26,7 +26,7 @@ class ContractShapeTest {
     void toStringIsRedacted() {
         Message message = new Message(MessageRole.USER, SECRET);
         NormalizedCompletionRequest request = new NormalizedCompletionRequest(
-                TaskClass.SUMMARY, "stub-echo", null, null, null, List.of(message), null);
+                TaskClass.SUMMARY, "stub-echo", "stub-echo", null, null, null, List.of(message), null);
         CompletionResult result = new CompletionResult(SECRET, FinishReason.STOP,
                 new UsageReport(3, 2, 0, UsageSource.PROVIDER_REPORTED), "ref-1", ExecutionCertainty.EXECUTED);
 
@@ -46,7 +46,7 @@ class ContractShapeTest {
     @DisplayName("a request with no messages is rejected at construction")
     void requestNeedsMessages() {
         assertThrows(IllegalArgumentException.class, () -> new NormalizedCompletionRequest(
-                TaskClass.SUMMARY, "stub-echo", null, null, null, List.of(), null));
+                TaskClass.SUMMARY, "stub-echo", "stub-echo", null, null, null, List.of(), null));
     }
 
     @Test

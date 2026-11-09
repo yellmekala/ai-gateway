@@ -21,7 +21,7 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 |---|---|---|
 | `V1` | 1 | `invocation_ledger` (partitioned), `idempotency_record` |
 | `V2` | 2 | `prompt_template` (+ immutability trigger), `outbox_event`, `audit_event` |
-| `V3` | 3 | `model_descriptor`, `price_entry` |
+| `V3` | 3 | `model_descriptor`, `price_entry` (+ immutability trigger), seed catalogue |
 | `V4` | 4 | `budget_limit`, `budget_window_usage`, `budget_reservation`, `semantic_cache_entry` |
 | `V5` | 5 | `security_audit` |
 | `V6` | 6 | `eval_case`, `eval_run` |
@@ -358,17 +358,15 @@ impossible, because v3 is immutable and the checksums would differ.
 ```sql
 CREATE TABLE model_descriptor (
     model_key          VARCHAR(128)  PRIMARY KEY,
-    provider           VARCHAR(32)   NOT NULL,
+    provider           VARCHAR(32)   NOT NULL,     -- STUB | OPENAI | BEDROCK
     provider_model_id  VARCHAR(128)  NOT NULL,
-    capabilities       TEXT[]        NOT NULL,
+    capabilities       TEXT[]        NOT NULL,     -- checked against the Capability enum
     context_window     INTEGER       NOT NULL,
     max_output         INTEGER       NOT NULL,
     region             VARCHAR(32)   NOT NULL,
     lifecycle          VARCHAR(24)   NOT NULL,     -- ACTIVE | DEPRECATED | RETIRED
     fallback_eligible  BOOLEAN       NOT NULL,
-    supports_streaming BOOLEAN       NOT NULL,
-    supports_tools     BOOLEAN       NOT NULL,
-    supports_schema    BOOLEAN       NOT NULL
+    token_encoding     VARCHAR(32)   NOT NULL      -- the model's tokeniser, for pre-call estimates
 );
 
 CREATE TABLE price_entry (
@@ -378,13 +376,29 @@ CREATE TABLE price_entry (
     region               VARCHAR(32)   NOT NULL,
     input_per_1k         NUMERIC(18,8) NOT NULL,
     output_per_1k        NUMERIC(18,8) NOT NULL,
-    cached_input_per_1k  NUMERIC(18,8),
+    cached_input_per_1k  NUMERIC(18,8),            -- null: cached input priced as ordinary input
     effective_from       TIMESTAMPTZ   NOT NULL,
     CONSTRAINT uq_price UNIQUE (model_key, pricing_version, region)
 );
+-- trg_price_entry_guard: BEFORE UPDATE OR DELETE raises.
 ```
 
-Pricing is versioned and never updated in place. A ledger row from March priced at
+**Changes from the first draft.** The `supports_streaming`, `supports_tools` and `supports_schema`
+booleans were dropped: `capabilities[]` already says the same thing, and two sources for one fact
+eventually disagree. `token_encoding` was added, because a token is not a token and the estimate
+must use the selected model's tokeniser.
+
+**Seed data.** Two zero-priced stub models for the development loop, and `openai-gpt-4o-mini` with
+the provider's published list price at the time of writing, recorded as `pricing_version =
+'openai-list-2024-07'`. That row is configuration copied from a public price page, not a
+measurement; check the provider's current price before quoting any cost figure.
+
+**Price in force.** The row with the latest `effective_from` at or before the call, for the model's
+region. The ledger carries that row's `pricing_version` and `region` on every row where a model was
+chosen, whatever the outcome.
+
+Pricing is versioned and never updated in place, and the database enforces it with a trigger that
+raises on `UPDATE` or `DELETE`. A ledger row from March priced at
 `pricing_version = '2026-03'` stays explainable after an April price change — which is the whole
 reason `pricing_version` is denormalised onto the ledger.
 

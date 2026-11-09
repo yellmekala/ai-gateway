@@ -3,7 +3,6 @@ package com.explore.aigateway.adapters.provider.stub;
 import com.explore.aigateway.core.invocation.CompletionResult;
 import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.FinishReason;
-import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
@@ -11,7 +10,9 @@ import com.explore.aigateway.core.invocation.UsageReport;
 import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.FailureClassification;
+import com.explore.aigateway.core.provider.FailureClassifier;
 import com.explore.aigateway.core.provider.ModelProvider;
+import com.explore.aigateway.core.provider.ProviderFailure;
 import com.explore.aigateway.core.provider.ProviderId;
 import com.explore.aigateway.core.provider.StreamListener;
 
@@ -29,7 +30,8 @@ import java.util.UUID;
  * <p>
  * Failure injection exists because every failure branch must be exercisable end to end without a
  * real provider. A user message that starts with {@code [[stub:fail=MODE]]} makes the call fail in
- * that mode. It is honoured only by this class, which is never wired when a real provider profile
+ * that mode; {@code [[stub:fail=MODE:model-key]]} fails only when that model is called. It is
+ * honoured only by this class, which is never wired when a real provider profile
  * is active.
  */
 public class StubModelProvider implements ModelProvider {
@@ -98,22 +100,21 @@ public class StubModelProvider implements ModelProvider {
         }
     }
 
+    /**
+     * Each injected mode is translated to the transport-neutral failure a real adapter would see, then
+     * classified by the same policy every adapter uses. The stub has no classification rules of its own.
+     */
     @Override
     public FailureClassification classify(Throwable failure, ExecutionCertainty certainty) {
-        if (failure instanceof StubProviderException stub) {
-            return switch (stub.mode()) {
-                case NOT_SENT -> FailureClassification.notSent("stub: connection refused");
-                case RETRYABLE -> new FailureClassification(InvocationStatus.RETRYABLE_FAILURE,
-                        ExecutionCertainty.NOT_EXECUTED, "stub: 429");
-                case CONTRACT -> new FailureClassification(InvocationStatus.PROVIDER_CONTRACT_FAILURE,
-                        ExecutionCertainty.EXECUTED, "stub: malformed response");
-                case UNKNOWN -> FailureClassification.unknownOutcome("stub: read timeout after send");
-            };
-        }
-        // Anything we did not raise ourselves: we cannot prove it never executed, so we do not claim it.
-        return certainty == ExecutionCertainty.NOT_EXECUTED
-                ? FailureClassification.notSent(failure.getClass().getSimpleName())
-                : FailureClassification.unknownOutcome(failure.getClass().getSimpleName());
+        ProviderFailure translated = failure instanceof StubProviderException stub
+                ? switch (stub.mode()) {
+                    case NOT_SENT -> new ProviderFailure.ConnectionFailed("stub: connection refused");
+                    case RETRYABLE -> new ProviderFailure.HttpStatus(429, "stub_rate_limit");
+                    case CONTRACT -> new ProviderFailure.MalformedResponse("stub: malformed response");
+                    case UNKNOWN -> new ProviderFailure.TimedOutAfterSend("stub: read timeout after send");
+                }
+                : new ProviderFailure.Unrecognised(failure.getClass().getSimpleName());
+        return FailureClassifier.classify(translated, certainty);
     }
 
     private static Optional<FailureMode> injectedFailure(NormalizedCompletionRequest request) {
@@ -121,7 +122,12 @@ public class StubModelProvider implements ModelProvider {
             if (message.role() == MessageRole.USER && message.content().startsWith(FAIL_DIRECTIVE)) {
                 int end = message.content().indexOf("]]");
                 if (end > FAIL_DIRECTIVE.length()) {
-                    String mode = message.content().substring(FAIL_DIRECTIVE.length(), end);
+                    String spec = message.content().substring(FAIL_DIRECTIVE.length(), end);
+                    int colon = spec.indexOf(':');
+                    String mode = colon < 0 ? spec : spec.substring(0, colon);
+                    if (colon >= 0 && !spec.substring(colon + 1).equals(request.modelKey())) {
+                        return Optional.empty();
+                    }
                     try {
                         return Optional.of(FailureMode.valueOf(mode));
                     } catch (IllegalArgumentException ignored) {

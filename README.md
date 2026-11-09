@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–2 built; Phases 3–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–3 built; Phases 4–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -37,12 +37,19 @@ partitioned append-only ledger with partition maintenance, idempotency claims (4
 (cross-tenant 404), one error shape, and separate liveness and readiness probes. Phase 2 adds the
 prompt registry: immutable checksummed versions (enforced by a database trigger), one active
 version per tenant per prompt (partial unique index), substitution-only templates with
-schema-checked variables, a system prompt that only a prompt admin can change, and promotion as one
-locked transaction with checksum verification and a compare-and-set on the active version. Chat can
-call a registered prompt by id; the ledger row records prompt id, version and resolved checksum, and
-every ledger row writes an outbox event in the same transaction. Promotion does not yet require an
-evaluation run (Phase 6), and nothing publishes the outbox yet (Phase 8). There is no real provider,
-budget or cache yet. Items marked PROPOSED (see below) are planned additions, not approved scope.
+schema-checked variables, a system prompt that only a prompt admin can change, promotion as one
+locked transaction, and an outbox event written in the same transaction as every ledger row.
+Phase 3 adds the first real provider (OpenAI, behind the `real-provider` profile), a capability
+catalogue with versioned, immutable prices, a `BigDecimal` cost engine, usage provenance
+(`PROVIDER_REPORTED` or `ESTIMATED`, with the pricing version on the row), and failure
+classification that retries only calls which provably never ran. A timeout after the request was
+sent is recorded as `UNKNOWN_OUTCOME` with no actual cost and is never re-sent; a release-blocking
+test proves one send for one call. Promotion does not yet require an evaluation run (Phase 6),
+nothing publishes the outbox yet (Phase 8), and there is no failover to a second model, budget or
+cache yet (Phase 4). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+`docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
+by hand, with real captured responses. Items
+marked PROPOSED (see below) are planned additions, not approved scope.
 
 This README will be updated as phases land. Until a phase is tagged, treat its capabilities as
 designed, not built.

@@ -229,7 +229,17 @@ workaround.
 leak teaches a reviewer nothing; a documented one demonstrates exactly the judgement the target
 roles screen for.
 
-*(Reserved. Entries expected in Phases 3, 7 and 11.)*
+**Phase 3 entries (first real provider, OpenAI):**
+
+| Assumption | What happened | Workaround |
+|---|---|---|
+| The framework's model client can be used as shipped | Spring AI 1.1.8 `OpenAiChatModel` defaults to a `RetryTemplate` with 10 attempts on `ResourceAccessException`, which is what RestClient raises for a read timeout after the request was sent. It also logs the whole prompt at WARN when a response has no choices | The adapter uses the low-level `OpenAiApi` client directly, with its own JDK HTTP client and no retry beneath it. `SpringAiDefaultRetryHazardTest` pins the shipped behaviour so an upgrade that changes it is noticed |
+| An error status is enough to classify a failure | The default error handler puts the response body in the exception message and exposes the status only inside that string | A custom handler throws a typed exception with the status and the provider's error code; the body is discarded |
+| The request contract needs only the gateway's model key | The provider needs its own model name; the stub never did | `NormalizedCompletionRequest` gained `providerModelId`, taken from the catalogue |
+| "Input tokens" means the same thing everywhere | OpenAI reports cached prompt tokens as a subset of prompt tokens | `UsageReport.inputTokens` is defined as inclusive of cached tokens; the cost engine prices the difference |
+| Every 5xx is retryable | 502, 504 and other 5xx usually come from an intermediary that gave up waiting; the model behind it may have run | Only 408, 429, 500 and 503 are retryable; other 5xx are `UNKNOWN_OUTCOME`. A 429 with `insufficient_quota` is not retryable |
+
+*(Entries expected in Phases 7 and 11.)*
 
 ---
 

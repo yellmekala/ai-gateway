@@ -2,18 +2,27 @@ package com.explore.aigateway.api.invocation;
 
 import com.explore.aigateway.adapters.provider.stub.StubModelProvider;
 import com.explore.aigateway.api.error.GatewayException;
+import com.explore.aigateway.core.catalogue.ModelCatalogue;
+import com.explore.aigateway.core.catalogue.ModelDescriptor;
+import com.explore.aigateway.core.catalogue.ModelLifecycle;
+import com.explore.aigateway.core.cost.CostEngine;
 import com.explore.aigateway.core.idempotency.IdempotencyPolicy;
 import com.explore.aigateway.core.idempotency.IdempotencyRecord;
 import com.explore.aigateway.core.idempotency.IdempotencyState;
 import com.explore.aigateway.core.idempotency.IdempotencyStore;
+import com.explore.aigateway.core.invocation.CompletionResult;
+import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
+import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.ledger.LedgerEntry;
 import com.explore.aigateway.core.ledger.LedgerStore;
 import com.explore.aigateway.core.outbox.OutboxEvent;
 import com.explore.aigateway.core.outbox.OutboxStore;
+import com.explore.aigateway.core.pricing.PriceEntry;
 import com.explore.aigateway.core.prompt.PromptDefinition;
 import com.explore.aigateway.core.prompt.PromptRuleViolation;
 import com.explore.aigateway.core.prompt.PromptStatus;
@@ -21,7 +30,12 @@ import com.explore.aigateway.core.prompt.PromptStore;
 import com.explore.aigateway.core.prompt.PromptVersion;
 import com.explore.aigateway.core.prompt.VariableSchema;
 import com.explore.aigateway.core.prompt.VariableSpec;
+import com.explore.aigateway.core.provider.Capability;
+import com.explore.aigateway.core.provider.ProviderExecutor;
+import com.explore.aigateway.core.provider.ProviderId;
+import com.explore.aigateway.core.routing.ModelRouter;
 import com.explore.aigateway.core.tenant.TenantContext;
+import com.explore.aigateway.core.tokens.TokenEstimator;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +43,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.transaction.support.TransactionOperations;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -73,7 +88,7 @@ class LedgerCompletenessTest {
 
     /** Statuses that exist in the model but cannot occur until a later phase builds their path. */
     private static final Map<InvocationStatus, Integer> DEFERRED = new EnumMap<>(Map.of(
-            InvocationStatus.FALLBACK_OK, 3,
+            InvocationStatus.FALLBACK_OK, 4,
             InvocationStatus.CACHE_HIT_EXACT, 4,
             InvocationStatus.CACHE_HIT_SEMANTIC, 4,
             InvocationStatus.BUDGET_BLOCKED, 4,
@@ -193,6 +208,68 @@ class LedgerCompletenessTest {
     }
 
     @Test
+    @DisplayName("an OK row carries the chosen model, reported usage, a priced cost and its price list (plan 3.4)")
+    void okRowCarriesCostProvenance() {
+        Fixture f = new Fixture();
+        f.service.invoke(TENANT, "key-cost", command("price this call"));
+
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals("stub-echo", row.modelKey());
+        assertEquals("STUB", row.provider());
+        assertEquals(UsageSource.PROVIDER_REPORTED, row.usageSource());
+        assertEquals("test-prices", row.pricingVersion());
+        assertEquals("local", row.region());
+        assertEquals(0, CostEngine.price(row.inputTokens(), 0, row.outputTokens(), Fixture.PRICE).amountUsd()
+                .compareTo(row.actualCostUsd()));
+        assertTrue(row.estimatedCostUsd().compareTo(row.actualCostUsd()) >= 0, "the estimate is a ceiling");
+    }
+
+    @Test
+    @DisplayName("an unknown outcome: one attempt, actual cost null, estimate kept, key held (plan 3.6)")
+    void unknownOutcomeIsAttemptedOnceAndLeftUnpriced() {
+        Fixture f = new Fixture();
+        assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-unknown", command("[[stub:fail=UNKNOWN]] x")));
+
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(1, f.provider.calls, "never re-sent, although two attempts are allowed");
+        assertEquals(null, row.actualCostUsd());
+        assertTrue(row.estimatedCostUsd().signum() > 0);
+        assertEquals(ExecutionCertainty.UNKNOWN, row.executionCertainty());
+        assertEquals(IdempotencyState.UNKNOWN_OUTCOME, f.idempotency.records.values().iterator().next().state());
+    }
+
+    @Test
+    @DisplayName("a not-sent failure is retried within the limit, still writes one row, and costs zero")
+    void notSentIsRetriedAndFree() {
+        Fixture f = new Fixture();
+        assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-ns", command("[[stub:fail=NOT_SENT]] x")));
+
+        assertEquals(2, f.provider.calls);
+        assertEquals(1, f.ledger.rows.size());
+        assertEquals(0, f.ledger.rows.get(0).actualCostUsd().signum());
+        assertTrue(f.ledger.rows.get(0).routingReason().contains("attempts=2"));
+        assertTrue(f.idempotency.records.isEmpty(), "released: the client may retry");
+    }
+
+    @Test
+    @DisplayName("no eligible model is a PROVIDER_CONTRACT_FAILURE row with no model and no charge")
+    void noEligibleModelWritesOneRow() {
+        Fixture f = new Fixture(List.of("not-in-catalogue"));
+        GatewayException e = assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-none", command("hello")));
+
+        assertEquals(503, e.status().value());
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(InvocationStatus.PROVIDER_CONTRACT_FAILURE, row.status());
+        assertEquals(null, row.modelKey());
+        assertEquals(0, row.actualCostUsd().signum());
+        assertEquals(0, f.provider.calls);
+        assertTrue(f.idempotency.records.isEmpty(), "nothing ran, so the key is released");
+    }
+
+    @Test
     @DisplayName("IDEMPOTENT_REPLAY writes one row of its own and does not execute again")
     void replayWritesOneRow() {
         Fixture f = new Fixture();
@@ -263,15 +340,56 @@ class LedgerCompletenessTest {
         throw new IllegalStateException(relative + " not found from " + Path.of("").toAbsolutePath());
     }
 
-    /** Real service, real stub, in-memory stores. */
+    /** Real service, real stub, real router and executor, in-memory stores. */
     private static final class Fixture {
+        static final PriceEntry PRICE = new PriceEntry(UUID.randomUUID(), "stub-echo", "test-prices", "local",
+                new BigDecimal("0.00100000"), new BigDecimal("0.00200000"), null, Instant.EPOCH);
+
         final MemoryLedger ledger = new MemoryLedger();
         final MemoryIdempotency idempotency = new MemoryIdempotency();
         final MemoryOutbox outbox = new MemoryOutbox();
         final ActivePrompts prompts = new ActivePrompts();
-        final InvocationService service = new InvocationService(idempotency,
-                new IdempotencyPolicy(Duration.ofHours(1)), ledger, outbox, prompts, new StubModelProvider(),
-                TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1");
+        final CountingStub provider = new CountingStub();
+        final InvocationService service;
+
+        Fixture() {
+            this(List.of("stub-echo"));
+        }
+
+        Fixture(List<String> preference) {
+            TokenEstimator estimator = new TokenEstimator();
+            ModelRouter router = new ModelRouter(new OneModelCatalogue(), preference, Set.of(ProviderId.STUB),
+                    estimator);
+            service = new InvocationService(idempotency, new IdempotencyPolicy(Duration.ofHours(1)), ledger, outbox,
+                    prompts, router, new ProviderRegistry(List.of(provider)),
+                    new ProviderExecutor(new ProviderExecutor.RetryPolicy(2, Duration.ZERO), d -> { }),
+                    estimator, TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1");
+        }
+    }
+
+    private static final class CountingStub extends StubModelProvider {
+        int calls;
+
+        @Override
+        public CompletionResult complete(NormalizedCompletionRequest request) {
+            calls++;
+            return super.complete(request);
+        }
+    }
+
+    private static final class OneModelCatalogue implements ModelCatalogue {
+        private static final ModelDescriptor STUB = new ModelDescriptor("stub-echo", ProviderId.STUB, "stub-echo",
+                Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, false, "o200k_base");
+
+        @Override
+        public Optional<ModelDescriptor> findModel(String modelKey) {
+            return STUB.modelKey().equals(modelKey) ? Optional.of(STUB) : Optional.empty();
+        }
+
+        @Override
+        public Optional<PriceEntry> priceInForce(String modelKey, String region, Instant at) {
+            return STUB.modelKey().equals(modelKey) ? Optional.of(Fixture.PRICE) : Optional.empty();
+        }
     }
 
     private static final class MemoryOutbox implements OutboxStore {
