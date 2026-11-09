@@ -42,4 +42,11 @@ public interface PromptStore {
 
     /** {@code activatedAt} null keeps the stored value. */
     void changeStatus(String tenantId, UUID versionId, PromptStatus status, Instant activatedAt);
+
+    /**
+     * Makes a version ACTIVE and records the evaluation run that cleared it ({@code activation_eval_run}).
+     * {@code evalRunId} is null for a rollback to a version that was cleared the first time it went live.
+     * Like {@link #changeStatus}, only legal inside the promotion transaction.
+     */
+    void activate(String tenantId, UUID versionId, Instant activatedAt, UUID evalRunId);
 }

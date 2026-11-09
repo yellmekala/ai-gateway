@@ -44,6 +44,7 @@ final class PromptViews {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Promotion(String promptId, int activeVersion, Integer previousVersion, PromotionDecision.Kind action) {
+    record Promotion(String promptId, int activeVersion, Integer previousVersion, PromotionDecision.Kind action,
+                     java.util.UUID evalRunId) {
     }
 }

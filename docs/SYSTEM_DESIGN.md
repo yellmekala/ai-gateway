@@ -363,6 +363,39 @@ Decisions made while building masking, risk policy and privacy. None changes an 
    request, and its credentials, to a host nobody allow-listed.
 
 ---
+## Phase 6 build notes
+
+Decisions made while building the evaluation gate. None changes an earlier ADR; ADR-7's promotion transaction now
+has its evaluation check.
+
+1. **Evaluators, scoring and the gate live in `gateway-core`.** The running gateway has to run an evaluation, and
+   `gateway-eval` is a CI module that must never be a runtime dependency. So the plan's "deterministic evaluators in
+   `gateway-eval`" became: pure evaluators, scoring and the promotion check in core; datasets, a loader and the CI
+   tests in `gateway-eval`.
+2. **Every evaluation case is a real call through `InvocationService`.** It is masked, budget-checked and recorded in
+   the ledger with the candidate's prompt id and version, so evaluation spend is visible and governed. Only the
+   evaluation runner may pin a version, and an evaluation call neither reads nor writes the caches: a cached answer
+   would be a copy of an older measurement.
+3. **The threshold is configuration, not a request field.** A caller who could lower it for their own run could clear
+   any candidate.
+4. **Infrastructure failures are not evidence.** A provider outage, a budget block or an open breaker says nothing
+   about the candidate, so the run aborts (`503 EVAL_INCOMPLETE`) and records no score. Only an asserted answer and a
+   risk-policy block of the rendered prompt score a case.
+5. **Nondeterminism policy, in one place (`EvalPolicy`).** The candidate's own settings are the pinned settings.
+   Temperature 0 runs each case once; any other setting needs at least three repeats; a case passes only if every
+   repeat passes; at most five repeats.
+6. **The gate sits after the caller's checksum check and before the compare-and-set**, and the run is read inside
+   the promotion transaction after the row lock. A rollback to a version that was active before skips it, so an
+   emergency rollback cannot be blocked by a dataset or provider outage; the version keeps the run that first
+   cleared it.
+7. **The database refuses contradictory evidence.** `eval_run` has `promotion_allowed = (score_pct >= threshold_pct)`
+   as a CHECK and is insert-only, so a failing run cannot be edited into a passing one and a passing flag cannot be
+   forged on a failing score. Datasets are insert-only too: a change is a new dataset version.
+8. **Datasets are synthetic fixtures.** A dataset in which a structured-identifier detector fires is refused. The
+   check is pattern-based and has the same blind spots as the detectors. `eval_case` stores inputs by design and is the
+   one table the payload-leakage test does not search; everything an evaluation writes elsewhere holds codes only.
+
+---
 ## Honest scope statements
 
 Written here so no reader, and no interview answer, overstates the system.
@@ -377,7 +410,8 @@ Written here so no reader, and no interview answer, overstates the system.
 | "Prompt injection protection" | Risk signalling producing allow/annotate/block. Tool execution is out of scope, so containment cannot be claimed from it. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
 | "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
-| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings. No frozen baseline comparison, no human labelling, no model-graded scoring — named as a future phase. |
+| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, no model-graded scoring — named as a future phase. A passing run says a candidate satisfied a few dozen assertions at one moment |
+| "Promotion is gated by evaluation" | A never-active version needs a stored run that measured its exact checksum and scored at or above the threshold. A rollback to a version that was active before does not. The threshold is a configured number, and the dataset is whatever the prompt owner wrote |
 | "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |
 | "High availability" | Three local replicas share one machine. The cloud deployment is a reference deployment; an HA claim would need multi-AZ topology, RPO/RTO, rollback procedure and regional failure behaviour. |
 | "Microservices platform" | One deployable with enforced internal seams, plus one genuine second process from Phase 8. |

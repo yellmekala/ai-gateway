@@ -1,0 +1,5 @@
+# Pinned SHA-256 of every published dataset file (line endings normalised to LF).
+# Datasets are immutable: never edit a listed file. Publish v<n+1> and add its line here.
+
+4e13621bc76f8fa64c9e82df523c1b495a0d7f28dc68066c9f9edcd1ebb93216  recon.break-class/v1.fixtures.json
+3c4d7b753e9eb926a8b2deec3e0a7d5921f7ddb67c77c278bcc8547f3f4c9aca  recon.break-class/v1.json

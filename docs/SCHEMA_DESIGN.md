@@ -370,6 +370,18 @@ CREATE TABLE eval_run (
 matches the version being promoted. Evaluating v3 and then promoting a silently edited v3 is
 impossible, because v3 is immutable and the checksums would differ.
 
+**Built as (V6, not V4: V4 and V5 were taken).** Differences from the sketch above:
+- `eval_case` gained `case_key` (the stable name a failing-case list uses; unique per dataset version), `created_by`
+  and `created_at`, and a CHECK on the assertion type and on the weight range. The unique key is
+  `(tenant_id, prompt_id, dataset_version, case_key)`, because the row id is random.
+- One assertion per case row, as sketched. A case that needs two checks is two rows, which is two calls.
+- `eval_run.failing_cases` is `NOT NULL` with default `[]`, holding case keys, assertion types and reason codes only.
+- `eval_run` carries CHECKs: counts positive, score and threshold in range, a well-formed lower-case-hex checksum,
+  and `promotion_allowed = (score_pct >= threshold_pct)`, so a run cannot contradict itself.
+- Both tables are insert-only: a trigger raises on `UPDATE` and `DELETE`. A correction is a new dataset version or a new run.
+- The link from a promotion to its evidence is `prompt_template.activation_eval_run`, set by the promotion transaction.
+  A rollback leaves it as it was: it names the run that cleared the version the first time.
+
 ---
 
 ## 7. Catalogue and pricing

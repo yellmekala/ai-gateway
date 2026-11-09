@@ -1,5 +1,6 @@
 package com.explore.aigateway.api.error;
 
+import com.explore.aigateway.core.eval.EvalRuleViolation;
 import com.explore.aigateway.core.prompt.ConcurrentPromptChangeException;
 import com.explore.aigateway.core.prompt.PromptRuleViolation;
 import org.slf4j.Logger;
@@ -45,6 +46,12 @@ public class GatewayExceptionHandler {
     /** Registry and template rules. Core builds these messages without echoing submitted values. */
     @ExceptionHandler(PromptRuleViolation.class)
     ResponseEntity<ApiError> promptRule(PromptRuleViolation ex) {
+        return badRequest(ex.rule().name(), ex.getMessage());
+    }
+
+    /** Dataset, assertion and policy rules. Messages never echo a submitted value. */
+    @ExceptionHandler(EvalRuleViolation.class)
+    ResponseEntity<ApiError> evalRule(EvalRuleViolation ex) {
         return badRequest(ex.rule().name(), ex.getMessage());
     }
 

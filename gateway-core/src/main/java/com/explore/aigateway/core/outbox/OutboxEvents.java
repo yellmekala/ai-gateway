@@ -78,6 +78,7 @@ public final class OutboxEvents {
         put(p, "fromVersion", decision.fromVersion());
         put(p, "toVersion", target.version());
         put(p, "candidateChecksum", target.checksum());
+        put(p, "evalRunId", decision.evalRunId() == null ? null : decision.evalRunId().toString());
         put(p, "promotedBy", actor);
         check(p, PROMPT_KEYS);
         String type = decision.kind() == PromotionDecision.Kind.ROLLED_BACK ? PROMPT_ROLLED_BACK : PROMPT_PROMOTED;

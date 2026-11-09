@@ -3,6 +3,7 @@ package com.explore.aigateway.api.error;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -14,13 +15,19 @@ import java.util.UUID;
  * find the evidence for a failed call without anyone pasting a prompt into a ticket.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record ApiError(String code, String message, UUID correlationId, UUID invocationId, Instant timestamp) {
+public record ApiError(String code, String message, UUID correlationId, UUID invocationId, Instant timestamp,
+                       Map<String, Object> details) {
 
     public static ApiError of(String code, String message) {
-        return new ApiError(code, message, null, null, Instant.now());
+        return new ApiError(code, message, null, null, Instant.now(), null);
     }
 
     public static ApiError of(String code, String message, UUID correlationId, UUID invocationId) {
-        return new ApiError(code, message, correlationId, invocationId, Instant.now());
+        return new ApiError(code, message, correlationId, invocationId, Instant.now(), null);
+    }
+
+    public static ApiError of(String code, String message, UUID correlationId, UUID invocationId,
+                              Map<String, Object> details) {
+        return new ApiError(code, message, correlationId, invocationId, Instant.now(), details);
     }
 }

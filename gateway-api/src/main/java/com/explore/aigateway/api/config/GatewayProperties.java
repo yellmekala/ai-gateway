@@ -41,7 +41,16 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull RateLimit rateLimit,
                                 @Valid @NotNull Limits limits,
                                 @Valid @NotNull Egress egress,
-                                @Valid @NotNull DebugCapture debugCapture) {
+                                @Valid @NotNull DebugCapture debugCapture,
+                                @Valid @NotNull Eval eval) {
+
+    /**
+     * The evaluation gate. The threshold is configuration, never a request field: a caller who could
+     * lower it per run could clear any candidate.
+     */
+    public record Eval(@DecimalMin("1.00") @jakarta.validation.constraints.DecimalMax("100.00") BigDecimal thresholdPct) {
+    }
+
 
     public record Idempotency(@NotNull Duration claimTtl) {
     }

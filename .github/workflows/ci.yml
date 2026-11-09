@@ -42,3 +42,22 @@ jobs:
             **/target/surefire-reports/
             **/target/failsafe-reports/
           retention-days: 7
+
+  # Plan 6.5: the evaluation module as its own job, so a dataset or assertion regression is a named red
+  # job, not one failure among hundreds. No Docker, no network, no provider key: it checks the datasets
+  # deterministically (they load under the API's rules, every assertion accepts its passing example and
+  # rejects its failing one, a published file never changes).
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Datasets and evaluators
+        run: ./mvnw -B -ntp -pl gateway-eval -am test

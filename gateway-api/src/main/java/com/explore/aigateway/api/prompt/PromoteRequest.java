@@ -10,7 +10,11 @@ import jakarta.validation.constraints.Pattern;
  * responses). {@code expectedActiveVersion} is the version the caller believes is active now, or
  * null if they believe none is. Both are required in spirit: a promotion that does not say what it
  * reviewed and what it replaces cannot be checked against either.
+ * <p>
+ * {@code evalRunId} names the evaluation run that cleared this version (Phase 6). It is required for a version
+ * that has never been active, and not needed to roll back to one that was.
  */
 public record PromoteRequest(@NotNull @Pattern(regexp = "[0-9a-f]{64}") String candidateChecksum,
-                             Integer expectedActiveVersion) {
+                             Integer expectedActiveVersion,
+                             java.util.UUID evalRunId) {
 }

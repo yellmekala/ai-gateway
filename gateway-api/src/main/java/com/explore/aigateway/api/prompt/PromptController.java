@@ -65,6 +65,6 @@ public class PromptController {
     public PromptViews.Promotion promote(@PathVariable String promptId, @PathVariable int version,
                                          @Valid @RequestBody PromoteRequest request) {
         return registry.promote(tenants.current(), promptId, version, request.candidateChecksum(),
-                request.expectedActiveVersion());
+                request.expectedActiveVersion(), request.evalRunId());
     }
 }

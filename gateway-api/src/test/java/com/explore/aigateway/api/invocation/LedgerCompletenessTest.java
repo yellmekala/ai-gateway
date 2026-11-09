@@ -702,6 +702,11 @@ class LedgerCompletenessTest {
         }
 
         @Override
+        public void activate(String tenantId, UUID versionId, Instant activatedAt, UUID evalRunId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PromptVersion insertNextVersion(String t, PromptDefinition d, String by, Instant at) {
             throw new UnsupportedOperationException();
         }

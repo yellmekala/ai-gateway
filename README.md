@@ -44,8 +44,7 @@ catalogue with versioned, immutable prices, a `BigDecimal` cost engine, usage pr
 (`PROVIDER_REPORTED` or `ESTIMATED`, with the pricing version on the row), and failure
 classification that retries only calls which provably never ran. A timeout after the request was
 sent is recorded as `UNKNOWN_OUTCOME` with no actual cost and is never re-sent; a release-blocking
-test proves one send for one call. Promotion does not yet require an evaluation run (Phase 6),
-nothing publishes the outbox yet (Phase 8). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
+test proves one send for one call. Nothing publishes the outbox yet (Phase 8). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
 (`FOR UPDATE`, then commit, then a synchronous projection to Redis, which is a recoverable dual write,
 not one transaction across two stores); if the projection fails, the provider is never called. An
 exact cache (in-process, then encrypted in Redis) fails open; the budget fails closed. A reconciler
@@ -61,7 +60,11 @@ recorded as type and count only, injection-style text is scored and allowed, fla
 a release-blocking test searches every log line, metric tag and evidence table for the payload. Provider
 destinations are fixed and checked, an oversized body is refused before it is parsed, each tenant has its own
 rate limit, and the process will not start if debug capture is enabled without its controls. The detectors have
-blind spots, pinned by tests (`PatternDetectorTest`). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+blind spots, pinned by tests (`PatternDetectorTest`). Phase 6 puts an evaluation gate in front of prompt promotion: a
+version that has never been active can only be promoted with an evaluation run that exists for the tenant, measured
+that exact version and checksum, and scored at or above a configured threshold. A deliberately degraded candidate is
+refused with its failing cases listed. What that does and does not establish is under "What evaluation does not
+cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.
@@ -159,10 +162,32 @@ Read this before quoting anything from this repository.
 | Prompt injection prevention | Risk signalling. Containment comes from the model having no tools and no authority here |
 | Atomic budget reservation | Recoverable dual write — Postgres authoritative, Redis projected, reconciler repairs (ADR-16) |
 | Exactly-once event delivery | At-least-once; consumers deduplicate by event id |
-| Output quality evaluation | Deterministic property assertions. No baseline comparison, no human labelling — named as a future phase |
+| Output quality evaluation | Deterministic property assertions with pinned settings, gating promotion. No baseline comparison, no drift handling, no human labelling — a future phase, see "What evaluation does not cover" |
 | Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
 | High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |
 | Microservices platform | One deployable with enforced internal seams, plus one second process from Phase 8 |
+
+### What evaluation does not cover
+
+The Phase 6 gate runs **deterministic property assertions** against a candidate prompt version, with the
+candidate's own pinned settings, and scores the weighted pass rate. It checks things like "the answer is exactly
+one of these labels", "it contains this phrase", "it is at most 12 characters". It does not cover:
+
+- **Answer quality.** A text can satisfy every assertion and still be wrong, unhelpful or misleading. Nothing here
+  judges meaning, and nothing uses a model to grade a model.
+- **A frozen baseline.** A candidate is scored against fixed thresholds, not against the active version's answers.
+  There is no baseline-versus-candidate comparison, so a regression that stays above the threshold is not seen.
+- **Drift.** The provider can change a model's behaviour under the same name. A run is evidence about one moment;
+  there is no scheduled re-run, no alert on a score that falls, and no rule that a promotion expires.
+- **Human review for high-risk prompts.** The only review gates are the existing roles (a system prompt change needs
+  a prompt admin) and the checksum the caller names; no workflow asks a person to read sampled outputs.
+- **Repeatability.** Temperature 0 is the most repeatable setting a provider offers, not a guarantee. A run of one
+  case is one draw; settings not pinned to temperature 0 are required to repeat each case at least three times,
+  and a case passes only if every repeat does.
+- **Coverage.** A dataset is at most 50 hand-written synthetic cases. Passing it says the candidate handles those cases.
+
+These belong to a future evaluation-depth phase (frozen baseline comparison, drift handling, human review for
+high-risk prompts). It is named, not scheduled, and not built.
 
 **No cost or latency figure appears anywhere in this repository until it has been measured here,
 from these ledger rows, on stated hardware.**

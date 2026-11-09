@@ -196,25 +196,29 @@ sequenceDiagram
     O->>A: POST /prompts (v3, DRAFT)
     A->>A: validate variable schema · reject expressions
     A->>PG: INSERT prompt_template (immutable, checksum)
-    O->>A: POST /prompts/{id}/versions/3/evaluate
-    A->>E: run dataset vN against v3, pinned settings
-    E->>PG: INSERT eval_run (candidate_checksum, score, promotion_allowed)
-    O->>A: POST /prompts/{id}/versions/3/promote
+    O->>A: PUT /prompts/{id}/eval-datasets/N (synthetic cases, immutable)
+    O->>A: POST /prompts/{id}/versions/3/evaluate {datasetVersion}
+    A->>A: one governed call per case (masked, budgeted, ledgered, cache bypassed)
+    A->>A: deterministic assertions · weighted score · configured threshold
+    A->>PG: INSERT eval_run (candidate_checksum, score, promotion_allowed) + audit
+    O->>A: POST /prompts/{id}/versions/3/promote {candidateChecksum, evalRunId}
     A->>PG: BEGIN
-    A->>PG: SELECT active pointer FOR UPDATE
-    A->>PG: verify eval_run.candidate_checksum == v3.checksum
-    A->>PG: verify promotion_allowed AND policy approval
+    A->>PG: SELECT every version of the prompt FOR UPDATE
+    A->>PG: verify caller checksum == v3.checksum
+    A->>PG: read eval_run (this tenant); verify same prompt+version, run checksum == v3.checksum, promotion_allowed
+    Note over A,PG: a rollback to a once-active version skips the run check
     alt all checks pass
-        A->>PG: v2 → ROLLED_BACK · v3 → ACTIVE · INSERT audit_event · COMMIT
+        A->>PG: v2 → ROLLED_BACK · v3 → ACTIVE (activation_eval_run) · INSERT audit_event + outbox · COMMIT
         A-->>O: 200 promoted
     else any check fails
         A->>PG: ROLLBACK
-        A-->>O: 409 with failing cases
+        A-->>O: 409 PROMOTION_EVAL_* (EVAL_NOT_PERMITTED lists the failing cases: keys and reason codes, no output)
     end
 ```
 
 The checksum comparison is the anti-drift control: you cannot evaluate one artifact and promote
-another. Concurrent promotions serialise on the `FOR UPDATE`, and the partial unique index on
+another. A provider outage during a run is not evidence about the candidate: the run aborts with
+`503 EVAL_INCOMPLETE` and no score is stored. Concurrent promotions serialise on the `FOR UPDATE`, and the partial unique index on
 `status = 'ACTIVE'` means even a defect in this code cannot produce two active versions.
 
 ---

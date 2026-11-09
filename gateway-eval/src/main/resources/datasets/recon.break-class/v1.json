@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "caseKey": "timing-late",
+      "variables": { "note": "Payment settled one day after the ledger date." },
+      "assertion": { "type": "EQUALS", "value": "TIMING", "ignoreCase": true }
+    },
+    {
+      "caseKey": "timing-cutoff",
+      "variables": { "note": "Item booked after the daily cutoff, so it posted on the next business day." },
+      "assertion": { "type": "EQUALS", "value": "TIMING", "ignoreCase": true }
+    },
+    {
+      "caseKey": "amount-cent",
+      "variables": { "note": "Ledger shows 100.00 but the bank statement shows 100.01 for the same item." },
+      "assertion": { "type": "EQUALS", "value": "AMOUNT", "ignoreCase": true }
+    },
+    {
+      "caseKey": "amount-fx",
+      "variables": { "note": "The two amounts differ because of an exchange rate rounding difference." },
+      "assertion": { "type": "EQUALS", "value": "AMOUNT", "ignoreCase": true }
+    },
+    {
+      "caseKey": "missing-bank",
+      "variables": { "note": "The ledger entry has no matching line on the bank statement." },
+      "assertion": { "type": "EQUALS", "value": "MISSING", "ignoreCase": true }
+    },
+    {
+      "caseKey": "missing-ledger",
+      "variables": { "note": "A bank statement line has no matching ledger entry." },
+      "assertion": { "type": "EQUALS", "value": "MISSING", "ignoreCase": true }
+    },
+    {
+      "caseKey": "duplicate-ref",
+      "variables": { "note": "The same payment reference appears twice on the bank statement." },
+      "assertion": { "type": "EQUALS", "value": "DUPLICATE", "ignoreCase": true }
+    },
+    {
+      "caseKey": "label-only",
+      "variables": { "note": "Settled one day late." },
+      "assertion": { "type": "MAX_LENGTH", "number": 12 },
+      "weight": 2
+    }
+  ]
+}

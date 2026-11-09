@@ -224,7 +224,10 @@ public class InvocationService {
         String cacheKey = CacheKeys.exact(CacheIdentity.of(tenant.tenantId(), request, policyVersion));
         boolean degraded = false;
         try {
-            Optional<ResponseCache.Hit> hit = g.cache().get(tenant.tenantId(), cacheKey);
+            // An evaluation call is a measurement: a cached answer from an earlier run would hide what the
+            // model says now, so evaluation neither reads nor writes the caches.
+            Optional<ResponseCache.Hit> hit = evaluation(command) ? Optional.empty()
+                    : g.cache().get(tenant.tenantId(), cacheKey);
             if (hit.isPresent()) {
                 return cacheHit(call, route, unspent, hit.get().response(), hit.get().tier(),
                         InvocationStatus.CACHE_HIT_EXACT);
@@ -356,10 +359,14 @@ public class InvocationService {
                 routed.model().providerModelId(), prompt.id(), prompt.version(), prompt.hash(), messages, settings);
     }
 
+    private static boolean evaluation(InvocationCommand command) {
+        return command.prompt() != null && command.prompt().evaluation();
+    }
+
     /** Best effort, after the ledger commit: a cache write failure never fails a call that succeeded. */
     private void remember(Call call, NormalizedCompletionRequest request, RoutedModel used, String output,
                           String cacheKey, SemanticProbe probe) {
-        if (output == null) {
+        if (output == null || evaluation(call.command())) {
             return;
         }
         CachedResponse response = new CachedResponse(output, used.model().modelKey(), clock.instant());
@@ -426,9 +433,14 @@ public class InvocationService {
     }
 
     private ResolvedPrompt resolvePrompt(TenantContext tenant, InvocationCommand.PromptCall call) {
-        PromptVersion active = promptStore.findActive(tenant.tenantId(), call.promptId())
+        // A pinned version is set only by the evaluation runner, to render the candidate under test.
+        Optional<PromptVersion> found = call.pinnedVersion() == null
+                ? promptStore.findActive(tenant.tenantId(), call.promptId())
+                : promptStore.findVersion(tenant.tenantId(), call.promptId(), call.pinnedVersion());
+        PromptVersion active = found
                 .orElseThrow(() -> new GatewayException(HttpStatus.NOT_FOUND, "PROMPT_NOT_FOUND",
-                        "No active version of this prompt.", null, null));
+                        call.pinnedVersion() == null ? "No active version of this prompt."
+                                : "That version of this prompt does not exist.", null, null));
         if (!active.contentIntact()) {
             log.error("Prompt {} v{} content does not match its stored checksum", active.promptId(), active.version());
             throw new GatewayException(HttpStatus.INTERNAL_SERVER_ERROR, "PROMPT_INTEGRITY_FAILURE",

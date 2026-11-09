@@ -3,8 +3,8 @@
 How to exercise every built feature by hand, what to send, what comes back, where the evidence
 lands, which automated test proves it, and how to explain it in an interview.
 
-**Updated at the end of every phase.** Covers Phases 1–3. Every response below was captured from a
-real local run on 2026-11-09 (stub provider unless stated). Ids, timestamps and checksums will differ
+**Updated at the end of every phase.** Covers Phases 1–6. Every response below was captured from a
+real local run on 2026-11-09 (stub provider unless stated; Phase 6 against the real provider). Ids, timestamps and checksums will differ
 on your machine; status codes, `code` values and ledger shapes will not.
 
 ---
@@ -41,7 +41,8 @@ Stop with `Ctrl+C` and `docker rm -f gw-pg`.
 key into that shell only: `set -a && . ./.env && set +a`. Never echo it.
 
 **Automated, all phases:** `./mvnw -B -ntp clean install` runs everything with no keys
-(core 103, adapters 23 + 41 IT, api 19 + 33 IT at the end of Phase 3).
+(core 228, adapters 27 + 88 IT with 3 skipped without a key, api 43 + 97 IT, gateway-eval 5, at the end of Phase 6).
+`gateway-eval` also runs alone, with no Docker and no key: `./mvnw -B -ntp -pl gateway-eval -am test`.
 
 ---
 
@@ -165,7 +166,7 @@ curl -s -X POST localhost:8080/api/v1/prompts -H "Content-Type: application/json
 ```json
 {"promptId":"recon-summary","version":1,"checksum":"c440f6e4…7124","status":"DRAFT","createdBy":"owner-1","createdAt":"…"}
 ```
-**Data:** `prompt_version` row. Try `UPDATE prompt_version SET user_template='x'` in psql: the
+**Data:** `prompt_template` row. Try `UPDATE prompt_template SET user_template='x'` in psql: the
 trigger raises. Content cannot change after creation; only `status`, `activated_at` and
 `activation_eval_run` can, inside promotion.
 
@@ -188,9 +189,12 @@ trigger raises. Content cannot change after creation; only `status`, `activated_
 curl -s -X POST localhost:8080/api/v1/prompts/recon-summary/versions/1/promote -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TA" -d '{"candidateChecksum":"000…000","expectedActiveVersion":null}'
 # -> 409 {"code":"PROMOTION_CHECKSUM_MISMATCH","message":"The checksum does not match this version. Promote the content you reviewed."}
-# right checksum
-# -> 200 {"promptId":"recon-summary","activeVersion":1,"action":"PROMOTED"}
+# right checksum, no evaluation run (since Phase 6)
+# -> 409 {"code":"PROMOTION_EVAL_REQUIRED", ...}   see Phase 6 for the dataset, the run and the promotion that succeeds
+# right checksum and a passing run: {"candidateChecksum":"…","expectedActiveVersion":null,"evalRunId":"<run id>"}
+# -> 200 {"promptId":"recon-summary","activeVersion":1,"action":"PROMOTED","evalRunId":"<run id>"}
 ```
+(Before Phase 6 the second call returned 200 with no run. That is no longer possible for a version that has never been active.)
 Then call it:
 ```bash
 curl -s -X POST localhost:8080/api/v1/chat -H "Content-Type: application/json" -H "Authorization: Bearer $T" \
@@ -655,6 +659,219 @@ replica, and I said so: a shared one would put Redis in the request path of ever
 
 ---
 
+## Phase 6 — Evaluation gate
+
+Everything below was captured on 2026-11-09 against the **real OpenAI provider** (`gpt-4o-mini`, profile
+`real-provider`), tenant `tenant-p6`, with the dataset file that ships in `gateway-eval`. The datasets are synthetic.
+The key was read by the application only; no request, response or log below contains it. The whole capture made 19
+provider calls and cost $0.00080610 by the ledger. Request and response bodies are shown in full; ids, timestamps and
+the run ids will differ on your machine, the shapes and codes will not.
+
+Setup for this section: Phase 0 setup, plus `--spring.profiles.active=real-provider` and the key loaded into that shell
+only. To run it without spending anything, use the stub provider and the dataset in 6.2's last block.
+
+```bash
+OWN=$(bash scripts/dev-token.sh tenant-p6 PROMPT_OWNER,GATEWAY_CONSUMER owner-1)
+ADM=$(bash scripts/dev-token.sh tenant-p6 PROMPT_ADMIN,PROMPT_OWNER,GATEWAY_CONSUMER admin-1)
+CON=$(bash scripts/dev-token.sh tenant-p6 GATEWAY_CONSUMER consumer-1)
+```
+
+### 6.1 A never-active version cannot be promoted without an evaluation run
+
+Register v1 (a system prompt, so a prompt admin does it), then try to promote it with the right checksum and no run.
+
+```bash
+curl -s -X POST localhost:8080/api/v1/prompts -H "Content-Type: application/json" -H "Authorization: Bearer $ADM" \
+  -d '{"promptId":"recon.break-class","systemPrompt":"You classify reconciliation breaks. Reply with exactly one label and nothing else. The labels are TIMING, AMOUNT, MISSING and DUPLICATE.","userTemplate":"Break note: {{note}}","variables":[{"name":"note","type":"STRING","required":true,"maxLength":300}],"settings":{"temperature":0,"maxOutputTokens":10}}'
+```
+**Response — 201**
+```json
+{"promptId":"recon.break-class","version":1,"checksum":"3820edaed7deaacb716c3cb8a12ce310334993e93f912e60458cb117e63f176b","status":"DRAFT","createdBy":"admin-1","createdAt":"2026-11-09T15:16:48.807081Z"}
+```
+```bash
+curl -s -X POST localhost:8080/api/v1/prompts/recon.break-class/versions/1/promote -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OWN" -d '{"candidateChecksum":"3820edae…176b","expectedActiveVersion":null}'
+```
+**Response — 409**
+```json
+{"code":"PROMOTION_EVAL_REQUIRED","message":"This version has never been active, so promotion needs an evaluation run. Evaluate it, then promote with the run's id.","timestamp":"2026-11-09T15:16:49.328364500Z"}
+```
+**Data:** `audit_event` gets `PROMPT_PROMOTION_REFUSED` with `refusalReason = EVAL_REQUIRED`. Nothing about the version changed.
+
+**Proved by:** `PromotionPolicyTest` (15), `EvalGateIT` (10, **blocking**).
+**Interview answer.** *"A prompt is behaviour, so a change to it is a release. In my gateway a version that has never been
+live cannot be promoted on its author's say-so: it needs a stored evaluation run for that exact version and checksum, and
+the run has to have scored at or above a configured threshold. The refusal is audited the same as a success."*
+
+### 6.2 Versioned datasets, and a run against the real model
+
+Datasets are immutable and versioned per prompt. The request body is the file `gateway-eval/src/main/resources/datasets/recon.break-class/v1.json`
+sent unchanged: 8 synthetic cases, seven that expect one exact label and one `MAX_LENGTH` case with weight 2.
+
+```bash
+curl -s -X PUT localhost:8080/api/v1/prompts/recon.break-class/eval-datasets/1 -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OWN" -d @gateway-eval/src/main/resources/datasets/recon.break-class/v1.json
+```
+**Response — 201**
+```json
+{"promptId":"recon.break-class","datasetVersion":1,"cases":8}
+```
+Sending the same dataset version again is a 409. A dataset in which a structured-identifier detector fires is refused
+(`DATASET_NOT_SYNTHETIC`), so a real card number cannot be pasted in as a test case.
+
+Run v1 against it:
+```bash
+curl -s -X POST localhost:8080/api/v1/prompts/recon.break-class/versions/1/evaluate -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OWN" -d '{"datasetVersion":1,"taskClass":"CLASSIFICATION"}'
+```
+**Response — 200**
+```json
+{"runId":"59600942-0c63-4732-84c5-40dc81ceab61","promptId":"recon.break-class","candidateVersion":1,"candidateChecksum":"3820edaed7deaacb716c3cb8a12ce310334993e93f912e60458cb117e63f176b","datasetVersion":1,"pinnedSettings":{"temperature":"0","topP":null,"maxOutputTokens":10,"seed":null,"temperaturePinnedToZero":true,"repeats":1,"passMode":"ALL_REPEATS_MUST_PASS"},"passed":8,"failed":0,"scorePct":100.00,"thresholdPct":90.00,"promotionAllowed":true,"failingCases":[],"ranBy":"owner-1","ranAt":"2026-11-09T15:17:04.306083600Z"}
+```
+Each case was a real, governed call. The ledger shows them, with no text:
+
+| case and repeat | status | model | v | in | out | estimated USD | actual USD | provider ms |
+|---|---|---|---|---|---|---|---|---|
+| amount-cent-1 | OK | openai-gpt-4o-mini | 1 | 64 | 2 | 0.00001560 | 0.00001080 | 4093 |
+| amount-fx-1 | OK | openai-gpt-4o-mini | 1 | 56 | 2 | 0.00001440 | 0.00000960 | 2061 |
+| duplicate-ref-1 | OK | openai-gpt-4o-mini | 1 | 55 | 4 | 0.00001425 | 0.00001065 | 1548 |
+| label-only-1 | OK | openai-gpt-4o-mini | 1 | 50 | 2 | 0.00001350 | 0.00000870 | 889 |
+| missing-bank-1 | OK | openai-gpt-4o-mini | 1 | 56 | 2 | 0.00001440 | 0.00000960 | 1139 |
+| missing-ledger-1 | OK | openai-gpt-4o-mini | 1 | 54 | 2 | 0.00001410 | 0.00000930 | 808 |
+| timing-cutoff-1 | OK | openai-gpt-4o-mini | 1 | 60 | 2 | 0.00001500 | 0.00001020 | 1051 |
+| timing-late-1 | OK | openai-gpt-4o-mini | 1 | 53 | 2 | 0.00001395 | 0.00000915 | 987 |
+
+(`substr(idempotency_key,43)` gives the case and repeat; the key is `eval-<runId>-<case>-<repeat>`. The latency column is one
+run on one machine and is shown only because it was captured, not as a claim about the provider.) Notes:
+
+- The candidate's own settings are the pinned settings. Temperature 0 means each case runs once (`repeats: 1`). Any other
+  setting needs at least 3 repeats (at most 5) and a case passes only if **every** repeat passes.
+- The score is the passed weight over the total weight, truncated to two places; the threshold is configuration
+  (`gateway.eval.threshold-pct`, 90.00 here), never a request field.
+- Evaluation calls are masked, budget-checked and ledgered like any call. They neither read nor write the caches, because
+  a cached answer would be a copy of an older measurement.
+- A provider outage or a budget block is not evidence: the run aborts with `503 EVAL_INCOMPLETE` and stores no score.
+- The stored run and its failing-case list hold codes only, never model output.
+
+Without a key, the same flow runs on the stub. Replace the `CONTAINS` value with what the stub says:
+`{"cases":[{"caseKey":"answers","variables":{"account":"ACC-7"},"assertion":{"type":"CONTAINS","value":"Stub response"}}]}`
+(this is exactly what `private/scratch/verify_guide.sh` does, 6 of its 52 checks).
+
+**Proved by:** `EvalPersistenceIT` (8), `AssertionEvaluatorTest` (11), `EvalScoringTest` (11), `EvalRunnerIT` (11),
+`DatasetContractTest` (5, in `gateway-eval`, run as its own CI job with no Docker and no key).
+**Interview answer.** *"I wanted evaluation to be a real call through the gateway, not a side script, so it goes through
+the same masking, budget and ledger. That means its spend is visible and capped. The assertions are deterministic
+properties: exact label, contains, length, regex with a cost budget. I pin the candidate's settings and say what a
+nondeterministic setting costs you: three to five repeats, every one must pass. If the provider is down I don't record a
+score, because an outage says nothing about the prompt."*
+
+### 6.3 Promotion verifies the run, and a degraded candidate is refused
+
+Promote v1 with its run:
+```bash
+curl -s -X POST localhost:8080/api/v1/prompts/recon.break-class/versions/1/promote -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OWN" -d '{"candidateChecksum":"3820edae…176b","expectedActiveVersion":null,"evalRunId":"59600942-0c63-4732-84c5-40dc81ceab61"}'
+```
+**Response — 200**
+```json
+{"promptId":"recon.break-class","activeVersion":1,"action":"PROMOTED","evalRunId":"59600942-0c63-4732-84c5-40dc81ceab61"}
+```
+A consumer calls the promoted prompt (real model output):
+```bash
+curl -s -X POST localhost:8080/api/v1/chat -H "Content-Type: application/json" -H "Authorization: Bearer $CON" -H "Idempotency-Key: p6-chat-1" \
+  -d '{"taskClass":"CLASSIFICATION","prompt":{"promptId":"recon.break-class","variables":{"note":"Payment settled one day after the ledger date."}}}'
+```
+**Response — 200**
+```json
+{"invocationId":"53bd2469-b269-4cc6-8fbb-37984fb8549f","correlationId":"fa6ac352-f897-4d1d-86c8-2b2104d446f0","status":"OK","output":"TIMING","usage":{"inputTokens":53,"outputTokens":2,"source":"PROVIDER_REPORTED"}}
+```
+Ledger row for that call: `OK | openai-gpt-4o-mini | recon.break-class | prompt_version 1 | resolved_hash c04ff707bae2 | 53 | 2 | 0.00000915`.
+
+**The demo: a deliberately degraded candidate.** v2 swaps the system prompt for "You are a friendly assistant. Explain each
+reconciliation break in a full paragraph and show your reasoning." with `maxOutputTokens` 120. One raw call shows what it
+says (illustration only, not part of the gate): a 120-token paragraph beginning "This reconciliation break occurs when a
+payment is recorded in the financial ledger on a specific date…". Then evaluate it:
+
+```bash
+curl -s -X POST localhost:8080/api/v1/prompts/recon.break-class/versions/2/evaluate -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OWN" -d '{"datasetVersion":1,"taskClass":"CLASSIFICATION"}'
+```
+**Response — 200** (a stored run, not an error: a failing score is a result)
+```json
+{"runId":"4aea8ea7-3584-437c-908a-eb3b40a7eee3","promptId":"recon.break-class","candidateVersion":2,"candidateChecksum":"82849d3f06ae97afc0cb0573534209ae65da472001cc039584deba6680d04307","datasetVersion":1,"pinnedSettings":{"temperature":"0","topP":null,"maxOutputTokens":120,"seed":null,"temperaturePinnedToZero":true,"repeats":1,"passMode":"ALL_REPEATS_MUST_PASS"},"passed":0,"failed":8,"scorePct":0.00,"thresholdPct":90.00,"promotionAllowed":false,"failingCases":[{"caseKey":"amount-cent","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"amount-fx","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"duplicate-ref","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"label-only","assertionType":"MAX_LENGTH","reason":"TOO_LONG"},{"caseKey":"missing-bank","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"missing-ledger","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"timing-cutoff","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"timing-late","assertionType":"EQUALS","reason":"NOT_EQUAL"}],"ranBy":"owner-1","ranAt":"2026-11-09T15:17:34.972453100Z"}
+```
+Now try to promote it three ways, each with the right checksum and `expectedActiveVersion: 1`:
+
+| Evidence sent | Response — all 409 | Code |
+|---|---|---|
+| its own failing run | the message below, and `details.failingCases` lists all 8 keys with assertion type and reason code | `PROMOTION_EVAL_NOT_PERMITTED` |
+| v1's passing run | "That evaluation run measured a different prompt or version." | `PROMOTION_EVAL_RUN_FOR_OTHER_VERSION` |
+| a run id that does not exist | "No evaluation run with that id exists for this tenant." | `PROMOTION_EVAL_RUN_NOT_FOUND` |
+
+```json
+{"code":"PROMOTION_EVAL_NOT_PERMITTED","message":"The evaluation run scored below the threshold, so promotion is refused.","timestamp":"2026-11-09T15:17:35.390414100Z","details":{"failingCases":[{"caseKey":"amount-cent","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"amount-fx","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"duplicate-ref","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"label-only","assertionType":"MAX_LENGTH","reason":"TOO_LONG"},{"caseKey":"missing-bank","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"missing-ledger","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"timing-cutoff","assertionType":"EQUALS","reason":"NOT_EQUAL"},{"caseKey":"timing-late","assertionType":"EQUALS","reason":"NOT_EQUAL"}]}}
+```
+A fourth refusal, `PROMOTION_EVAL_CHECKSUM_MISMATCH`, covers a run whose checksum is not the version's checksum (tested, not
+reachable by hand because versions are immutable). Traffic is still served by v1: a second consumer call returned
+`"output":"DUPLICATE"` (55 in, 4 out).
+
+The order of checks is: the caller's checksum, already active, the evaluation gate, then the active-version
+compare-and-set. The run is read inside the promotion transaction after the row lock, scoped to the caller's tenant, so a
+run from another tenant is "not found", never "forbidden". A rollback to a version that was active before skips the gate,
+so an emergency rollback cannot be blocked by a provider outage; the version keeps the run that first cleared it.
+
+**Data — the evidence, from psql:**
+```
+ v |  checksum  | passed | failed | score_pct | threshold_pct | promotion_allowed
+ 1 | 3820edaed7 |      8 |      0 |    100.00 |         90.00 | t
+ 2 | 82849d3f06 |      0 |      8 |      0.00 |         90.00 | f
+
+ version | status |  checksum  | has_evidence          (activation_eval_run IS NOT NULL)
+       1 | ACTIVE | 3820edaed7 | t
+       2 | DRAFT  | 82849d3f06 | f
+
+          action          |           reason           |  failing_keys
+ PROMPT_REGISTERED        |                            |
+ PROMPT_PROMOTION_REFUSED | EVAL_REQUIRED              |
+ EVAL_DATASET_REGISTERED  |                            |
+ EVAL_RUN_RECORDED        |                            |
+ PROMPT_PROMOTED          |                            |
+ PROMPT_REGISTERED        |                            |
+ EVAL_RUN_RECORDED        |                            |
+ PROMPT_PROMOTION_REFUSED | EVAL_NOT_PERMITTED         | ["amount-cent", "amount-fx", … "timing-late"]
+ PROMPT_PROMOTION_REFUSED | EVAL_RUN_FOR_OTHER_VERSION |
+ PROMPT_PROMOTION_REFUSED | EVAL_RUN_NOT_FOUND         |
+```
+`eval_run` and `eval_dataset` are insert-only (a trigger raises on UPDATE and DELETE) and `eval_run` has
+`CHECK (promotion_allowed = (score_pct >= threshold_pct))`, so a failing run cannot be edited into a passing one. Try
+`UPDATE eval_run SET promotion_allowed = true` in psql: it raises.
+
+**Spend for the whole capture, from the ledger:** 19 calls, 958 input tokens, 1104 output tokens, $0.00080610 actual.
+Cumulative across Phases 4 to 7: about $0.0045 of the $0.05 cap.
+
+**Proved by:** `EvalGateIT` (10, **blocking**, no shortcut around it), `PromotionPolicyTest` (15),
+`PayloadLeakageIT.evaluationDoesNotLeak` (no model output in logs, meters, events or error bodies).
+**Interview answer.** *"The gate is in the promotion transaction, not in a pipeline step someone can skip. It reads the
+run after taking the row lock, checks it belongs to that tenant, that prompt, that version and that checksum, and that it
+passed. I demonstrated it with a deliberately degraded prompt: it scored 0 of 8 and the refusal lists the failing cases by
+key and reason code. I'm clear about what this does not establish: it doesn't judge whether an answer is right, there is
+no baseline comparison, no drift handling and no human review. Those are a later phase and the README says so."*
+
+### 6.4 What evaluation does not cover
+
+The README section "What evaluation does not cover" is the honest statement: no answer-quality judgement, no frozen
+baseline, no drift handling, no human review for high-risk prompts, repeatability limits, a 50-case cap. A passing run says
+the candidate satisfied a few dozen assertions at one moment.
+
+### 6.5 Re-checking Phases 1–5 for this phase
+
+Phase 6 changed promotion, so the earlier hand-run flows were re-run against a fresh stack on the stub provider
+(`private/scratch/verify_guide.sh`): 52 claims across Phases 1 to 5 and the Phase 6 gate, **52 passed, 0 failed**. Two
+statements in this guide were stale and are corrected above: the table is `prompt_template`, not `prompt_version`, and §2.3
+now needs an evaluation run before the first promotion.
+
+---
+
 ## Defects found while writing this guide
 
 - **The packaged jar did not start** (snakeyaml missing from the runtime classpath).
@@ -666,3 +883,10 @@ replica, and I said so: a shared one would put Redis in the request path of ever
   Single-digit runs are now rejected (`PatternDetectorTest`).
 - **Phase 5, a weak test.** `PayloadLeakageIT` first asserted more than three captured log lines, which failed
   when exactly three were written. It now asserts the three known lines were captured.
+- **Phase 6, a stale guide.** Re-running the Phase 1 to 5 claims found two statements no longer true: the guide named
+  the table `prompt_version` (it is `prompt_template`), and §2.3 showed a first promotion with no evaluation run, which
+  Phase 6 now refuses. Both are corrected, and the re-check is a script, not memory.
+- **Phase 6, a test that proved nothing.** The first pathological-regex test used `(a+)+$`, which the JDK optimises, so
+  it never exceeded the read budget. A probe found a pattern that does, and the test now uses it.
+- **Phase 6, a policy assumption.** `EvalRunnerIT` expected 2 ledger rows and got 6: the prompt had no temperature, so
+  the nondeterminism policy rightly ran 3 repeats per case. The tests now pin temperature 0 where one run is intended.

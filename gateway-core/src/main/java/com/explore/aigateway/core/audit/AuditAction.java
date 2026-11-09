@@ -17,5 +17,9 @@ public enum AuditAction {
     /** An idempotency claim stuck in progress was marked unknown rather than released. */
     IDEMPOTENCY_CLAIM_STRANDED,
     /** An operator purged a tenant's cached responses. */
-    CACHE_PURGED
+    CACHE_PURGED,
+    /** A dataset version was registered for a prompt (Phase 6). Ids and counts only. */
+    EVAL_DATASET_REGISTERED,
+    /** An evaluation run finished and was stored as promotion evidence (Phase 6). Ids, scores and counts only. */
+    EVAL_RUN_RECORDED
 }

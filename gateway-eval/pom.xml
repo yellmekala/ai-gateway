@@ -13,7 +13,7 @@
 
     <artifactId>gateway-eval</artifactId>
     <name>gateway-eval</name>
-    <description>Datasets and deterministic evaluators. CI module, not a deployable.</description>
+    <description>Versioned datasets and CI checks for them. CI module, not a deployable.</description>
 
     <!--
       Depends on gateway-core CONTRACTS ONLY and has no production runtime
@@ -23,6 +23,15 @@
       with pinned settings. Not quality judgement, not model-graded scoring,
       not baseline comparison. Those are named as a future phase and must not
       be implied by the module name.
+
+      What lives here (Phase 6): the reference datasets (src/main/resources/datasets),
+      a loader that applies the same rules the API applies, and the CI tests that keep
+      the datasets honest. The evaluators and the scoring live in gateway-core, because the
+      running gateway's evaluate endpoint needs them and this module must not be a runtime
+      dependency.
+
+      Jackson is the one library added here: dataset files are JSON. It is test/CI
+      tooling in a module that is never packaged into the service.
     -->
 
     <dependencies>
@@ -30,6 +39,15 @@
             <groupId>com.explore.aigateway</groupId>
             <artifactId>gateway-core</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

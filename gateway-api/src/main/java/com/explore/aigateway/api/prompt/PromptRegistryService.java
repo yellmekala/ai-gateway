@@ -4,6 +4,8 @@ import com.explore.aigateway.api.error.GatewayException;
 import com.explore.aigateway.core.audit.AuditAction;
 import com.explore.aigateway.core.audit.AuditEvent;
 import com.explore.aigateway.core.audit.AuditStore;
+import com.explore.aigateway.core.eval.EvalRun;
+import com.explore.aigateway.core.eval.EvalStore;
 import com.explore.aigateway.core.outbox.OutboxEvents;
 import com.explore.aigateway.core.outbox.OutboxStore;
 import com.explore.aigateway.core.prompt.PromotionDecision;
@@ -46,14 +48,16 @@ public class PromptRegistryService {
     private static final String TARGET_TYPE = "prompt_version";
 
     private final PromptStore store;
+    private final EvalStore evals;
     private final AuditStore audit;
     private final OutboxStore outbox;
     private final TransactionOperations transactions;
     private final Clock clock;
 
-    public PromptRegistryService(PromptStore store, AuditStore audit, OutboxStore outbox,
+    public PromptRegistryService(PromptStore store, EvalStore evals, AuditStore audit, OutboxStore outbox,
                                  TransactionOperations transactions, Clock clock) {
         this.store = store;
+        this.evals = evals;
         this.audit = audit;
         this.outbox = outbox;
         this.transactions = transactions;
@@ -110,7 +114,8 @@ public class PromptRegistryService {
     }
 
     public PromptViews.Promotion promote(TenantContext caller, String promptId, int version,
-                                         String candidateChecksum, Integer expectedActiveVersion) {
+                                         String candidateChecksum, Integer expectedActiveVersion,
+                                         UUID evalRunId) {
         Instant now = clock.instant();
         Attempt attempt = transactions.execute(tx -> {
             List<PromptVersion> locked = store.lockVersions(caller.tenantId(), promptId);
@@ -118,7 +123,12 @@ public class PromptRegistryService {
                     .orElseThrow(() -> GatewayException.notFound("Prompt version"));
             Optional<PromptVersion> active = locked.stream().filter(v -> v.status() == PromptStatus.ACTIVE).findFirst();
 
-            PromotionDecision decision = PromotionPolicy.decide(target, active, candidateChecksum, expectedActiveVersion);
+            // The evidence is read inside the transaction, after the lock, scoped to the caller's tenant: another
+            // tenant's run id is simply absent.
+            Optional<EvalRun> evidence = evalRunId == null ? Optional.empty()
+                    : evals.findRun(caller.tenantId(), evalRunId);
+            PromotionDecision decision = PromotionPolicy.decide(target, active, candidateChecksum,
+                    expectedActiveVersion, evalRunId, evidence);
             if (decision instanceof PromotionDecision.Refused) {
                 tx.setRollbackOnly();
                 return new Attempt(target, decision);
@@ -128,11 +138,14 @@ public class PromptRegistryService {
             // Demote before activating. The partial unique index is checked per statement, so the
             // other order would fail with two ACTIVE rows for an instant.
             active.ifPresent(current -> store.changeStatus(caller.tenantId(), current.id(), PromptStatus.ROLLED_BACK, null));
-            store.changeStatus(caller.tenantId(), target.id(), PromptStatus.ACTIVE, now);
+            store.activate(caller.tenantId(), target.id(), now, allowed.evalRunId());
 
             Map<String, Object> details = new HashMap<>();
             details.put("toVersion", target.version());
             details.put("candidateChecksum", target.checksum());
+            if (allowed.evalRunId() != null) {
+                details.put("evalRunId", allowed.evalRunId().toString());
+            }
             if (allowed.fromVersion() != null) {
                 details.put("fromVersion", allowed.fromVersion());
             }
@@ -145,20 +158,28 @@ public class PromptRegistryService {
         });
 
         if (attempt.decision() instanceof PromotionDecision.Allowed allowed) {
-            return new PromptViews.Promotion(promptId, version, allowed.fromVersion(), allowed.kind());
+            return new PromptViews.Promotion(promptId, version, allowed.fromVersion(), allowed.kind(),
+                    allowed.evalRunId());
         }
         PromotionDecision.Refused refused = (PromotionDecision.Refused) attempt.decision();
-        recordRefusal(caller, attempt.target(), refused, now);
+        recordRefusal(caller, attempt.target(), refused, evalRunId, now);
         throw refusal(refused);
     }
 
     private void recordRefusal(TenantContext caller, PromptVersion target, PromotionDecision.Refused refused,
-                               Instant now) {
+                               UUID evalRunId, Instant now) {
         try {
             transactions.executeWithoutResult(tx -> {
                 Map<String, Object> details = new HashMap<>();
                 details.put("toVersion", target.version());
                 details.put("refusalReason", refused.reason().name());
+                if (evalRunId != null) {
+                    details.put("evalRunId", evalRunId.toString());
+                }
+                if (!refused.failingCases().isEmpty()) {
+                    details.put("failingCaseKeys", refused.failingCases().stream()
+                            .map(f -> f.caseKey()).toList());
+                }
                 if (refused.activeVersion() != null) {
                     details.put("activeVersion", refused.activeVersion());
                 }
@@ -180,8 +201,20 @@ public class PromptRegistryService {
                     + (refused.activeVersion() == null ? "none" : "v" + refused.activeVersion())
                     + ". Review again before promoting.";
             case ALREADY_ACTIVE -> "This version is already active.";
+            case EVAL_REQUIRED -> "This version has never been active, so promotion needs an evaluation run. "
+                    + "Evaluate it, then promote with the run's id.";
+            case EVAL_RUN_NOT_FOUND -> "No evaluation run with that id exists for this tenant.";
+            case EVAL_RUN_FOR_OTHER_VERSION -> "That evaluation run measured a different prompt or version.";
+            case EVAL_CHECKSUM_MISMATCH -> "That evaluation run measured different content than this version. "
+                    + "Evaluate this version and promote with the new run.";
+            case EVAL_NOT_PERMITTED -> "The evaluation run scored below the threshold, so promotion is refused.";
         };
-        return new GatewayException(HttpStatus.CONFLICT, "PROMOTION_" + refused.reason().name(), message, null, null);
+        GatewayException exception = new GatewayException(HttpStatus.CONFLICT, "PROMOTION_" + refused.reason().name(),
+                message, null, null);
+        if (refused.reason() == PromotionDecision.Refusal.EVAL_NOT_PERMITTED) {
+            exception.withDetails(java.util.Map.of("failingCases", refused.failingCases()));
+        }
+        return exception;
     }
 
     private static String targetId(PromptVersion v) {

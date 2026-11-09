@@ -120,11 +120,54 @@ public abstract class AbstractApiIT {
         return post("/api/v1/prompts", token, Map.of(), body);
     }
 
+    @Autowired
+    protected org.springframework.jdbc.core.JdbcTemplate evidenceJdbc;
+
+    /**
+     * Promotes with a passing evaluation run recorded directly in {@code eval_run}. For tests about promotion
+     * mechanics, the registry or other features that merely need a promoted prompt: it keeps their ledger and
+     * audit counts free of evaluation traffic. The gate itself is tested through the real endpoints in
+     * {@code EvalGateIT}, which uses {@link #promoteRaw} and no shortcut.
+     */
     protected Reply promote(String token, String promptId, int version, String checksum, Integer expectedActive) {
+        Reply current = get("/api/v1/prompts/" + promptId + "/versions/" + version, token);
+        boolean everActive = current.body() != null && current.body().has("activatedAt");
+        java.util.UUID runId = null;
+        if (!everActive) {
+            runId = recordPassingEvaluation(tenantOf(token), promptId, version, checksum);
+        }
+        return promoteRaw(token, promptId, version, checksum, expectedActive, runId);
+    }
+
+    protected Reply promoteRaw(String token, String promptId, int version, String checksum, Integer expectedActive,
+                               java.util.UUID evalRunId) {
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("candidateChecksum", checksum);
         body.put("expectedActiveVersion", expectedActive);
+        body.put("evalRunId", evalRunId == null ? null : evalRunId.toString());
         return post("/api/v1/prompts/" + promptId + "/versions/" + version + "/promote", token, Map.of(), body);
+    }
+
+    protected java.util.UUID recordPassingEvaluation(String tenantId, String promptId, int version, String checksum) {
+        java.util.UUID id = java.util.UUID.randomUUID();
+        evidenceJdbc.update("""
+                INSERT INTO eval_run (id, tenant_id, prompt_id, candidate_version, candidate_checksum, dataset_version,
+                    pinned_settings, passed, failed, score_pct, threshold_pct, promotion_allowed, failing_cases, ran_by,
+                    ran_at)
+                VALUES (?, ?, ?, ?, ?, 1, '{}'::jsonb, 1, 0, 100.00, 90.00, true, '[]'::jsonb, 'test-support', now())
+                """, id, tenantId, promptId, version, checksum);
+        return id;
+    }
+
+    /** The tenant_id claim of a test token (they are signed, not encrypted). */
+    protected static String tenantOf(String token) {
+        try {
+            String payload = new String(java.util.Base64.getUrlDecoder().decode(token.split("\\.")[1]),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload).get("tenant_id").asText();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** A one-variable prompt body; {@code template} must use {{account}}. */

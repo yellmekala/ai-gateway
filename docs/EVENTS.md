@@ -155,6 +155,11 @@ operators to ignore the topic.
 Also `gateway.prompt.rolled-back` and `gateway.prompt.promotion.refused` — the refusal is as much an
 audit fact as the promotion, and a topic that only carries successes is an incomplete record.
 
+**Built (Phase 6).** `evalRunId`, `scorePct` and `thresholdPct` are present on `gateway.prompt.promoted` when the
+promotion was cleared by a run. They are absent on `gateway.prompt.rolled-back`: a rollback to a version that was
+active before needs no run. The refusal event carries `refusalReason`, which now includes `EVAL_REQUIRED`,
+`EVAL_RUN_NOT_FOUND`, `EVAL_RUN_FOR_OTHER_VERSION`, `EVAL_CHECKSUM_MISMATCH` and `EVAL_NOT_PERMITTED`.
+
 ---
 
 ## 7. Schema evolution

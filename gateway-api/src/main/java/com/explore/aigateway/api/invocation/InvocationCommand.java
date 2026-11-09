@@ -17,10 +17,20 @@ import java.util.Map;
 public record InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings,
                                 PromptCall prompt) {
 
-    public record PromptCall(String promptId, Map<String, String> variables) {
+    /**
+     * {@code pinnedVersion} and {@code evaluation} are set only by the evaluation runner, never from a request
+     * body: a chat caller always gets the tenant's active version. An evaluation call renders the named
+     * candidate version and bypasses the response caches, because a cached answer is not a measurement.
+     */
+    public record PromptCall(String promptId, Map<String, String> variables, Integer pinnedVersion,
+                             boolean evaluation) {
 
         public PromptCall {
             variables = variables == null ? Map.of() : Map.copyOf(variables);
+        }
+
+        public PromptCall(String promptId, Map<String, String> variables) {
+            this(promptId, variables, null, false);
         }
 
         @Override
@@ -42,6 +52,11 @@ public record InvocationCommand(TaskClass taskClass, List<Message> messages, Gen
 
     public static InvocationCommand forPrompt(TaskClass taskClass, String promptId, Map<String, String> variables) {
         return new InvocationCommand(taskClass, null, null, new PromptCall(promptId, variables));
+    }
+
+    public static InvocationCommand forEvaluation(TaskClass taskClass, String promptId, int version,
+                                                  Map<String, String> variables) {
+        return new InvocationCommand(taskClass, null, null, new PromptCall(promptId, variables, version, true));
     }
 
     @Override

@@ -1,0 +1,10 @@
+{
+  "timing-late":    { "passes": "TIMING",    "fails": "This looks like a timing difference, because the payment settled a day late." },
+  "timing-cutoff":  { "passes": "timing",    "fails": "AMOUNT" },
+  "amount-cent":    { "passes": "AMOUNT",    "fails": "TIMING" },
+  "amount-fx":      { "passes": "  AMOUNT\n", "fails": "AMOUNT because of the exchange rate." },
+  "missing-bank":   { "passes": "MISSING",   "fails": "" },
+  "missing-ledger": { "passes": "MISSING",   "fails": "DUPLICATE" },
+  "duplicate-ref":  { "passes": "DUPLICATE", "fails": "MISSING" },
+  "label-only":     { "passes": "TIMING",    "fails": "I think this one is a timing difference between the two systems." }
+}

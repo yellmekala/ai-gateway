@@ -121,6 +121,11 @@ gateway:
     retention: 1h
     access-audit: false
 
+  eval:
+    # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
+    # this. Not a request field: a caller could otherwise lower it for their own run.
+    threshold-pct: 90.00
+
 management:
   endpoints:
     web:

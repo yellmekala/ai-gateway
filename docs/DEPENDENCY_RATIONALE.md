@@ -118,3 +118,14 @@ Maven Central at that moment rather than assumed.
 
 Not added: a Redis client library for the sweep (it needs only Postgres), and any embedding library.
 Embeddings come from the provider's API through the same client as chat.
+
+---
+
+## Phase 5 and 6 additions
+
+Phase 5 added no dependency: the detectors, masking, rate limiter and egress checks use the JDK, and the TLS
+hostname check is the JDK's own. Phase 6 added one, to one module.
+
+| Dependency | Version | Scope | Why this, and what was not chosen |
+|---|---|---|---|
+| Jackson databind | from the Boot BOM | compile, `gateway-eval` only | The reference datasets are JSON files, and the loader reads them into the same `gateway-core` records the API builds. The module is a CI module and is never packaged into the service, so this does not touch the "core has no library but JTokkit" rule: core's evaluators, scoring and gate are plain Java. A YAML or custom format was not chosen: a dataset file is exactly the body the API accepts, so it can be uploaded with `curl -d @file` |

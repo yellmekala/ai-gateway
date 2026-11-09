@@ -181,6 +181,26 @@ public class JdbcPromptStore implements PromptStore {
         }
     }
 
+    @Override
+    public void activate(String tenantId, UUID versionId, Instant activatedAt, UUID evalRunId) {
+        // activation_eval_run keeps its old value when a rollback passes null: it records the run that
+        // cleared this version the first time, which a rollback does not change.
+        int updated = jdbc.sql("""
+                        UPDATE prompt_template
+                           SET status = 'ACTIVE', activated_at = :activatedAt,
+                               activation_eval_run = COALESCE(CAST(:evalRunId AS uuid), activation_eval_run)
+                         WHERE tenant_id = :tenantId AND id = :id
+                        """)
+                .param("activatedAt", utc(activatedAt))
+                .param("evalRunId", evalRunId == null ? null : evalRunId.toString())
+                .param("tenantId", tenantId)
+                .param("id", versionId)
+                .update();
+        if (updated != 1) {
+            throw new IllegalStateException("Expected to activate one prompt version, updated " + updated);
+        }
+    }
+
     // ---- mapping -------------------------------------------------------------------------------
 
     private static final RowMapper<PromptVersion> ROW = JdbcPromptStore::map;

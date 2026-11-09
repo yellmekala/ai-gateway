@@ -196,4 +196,42 @@ class PayloadLeakageIT extends AbstractApiIT {
             assertFalse(rows.contains(marker), "table " + table + " carries a prompt variable value");
         }
     }
+
+    @Test
+    @DisplayName("an evaluation run leaves no dataset input or model output in logs, metrics, run rows or audit rows")
+    void evaluationDoesNotLeak() {
+        String tenant = "tenant-leak-e-" + UUID.randomUUID().toString().substring(0, 8);
+        String owner = TestTokens.token(tenant, "owner-1", List.of("PROMPT_OWNER"));
+        String promptId = "leak.e" + UUID.randomUUID().toString().substring(0, 6);
+        Map<String, Object> body = new java.util.HashMap<>(promptBody(promptId, "Summarise {{account}}."));
+        body.put("settings", Map.of("temperature", 0));
+        assertEquals(201, registerPrompt(owner, body).status());
+        String value = "acct-" + MARKER.substring(0, 20);
+        assertEquals(201, put("/api/v1/prompts/" + promptId + "/eval-datasets/1", owner, Map.of("cases", List.of(
+                Map.of("caseKey", "c1", "variables", Map.of("account", value),
+                        "assertion", Map.of("type", "CONTAINS", "value", "this is never produced"))))).status());
+
+        Reply run = post("/api/v1/prompts/" + promptId + "/versions/1/evaluate", owner, Map.of(),
+                Map.of("datasetVersion", 1, "taskClass", "SUMMARY"));
+        assertEquals(200, run.status());
+        assertEquals(1, run.body().get("failed").asInt(), "a failing case, so the failing-case list is populated");
+        assertFalse(run.body().toString().contains(value), "the response carries a dataset input");
+        assertFalse(run.body().toString().contains("Stub response"), "the response carries model output");
+
+        for (String line : everyLogLine()) {
+            assertFalse(line.contains(value), "a log line carries a dataset input");
+            assertFalse(line.contains("Stub response"), "a log line carries model output");
+        }
+        for (Meter m : meters.getMeters()) {
+            assertFalse(m.getId().toString().contains(value), "a metric carries a dataset input");
+        }
+        // eval_case holds the fixture by design (synthetic, replayed on every run) and is deliberately not searched.
+        for (String table : List.of("eval_run", "invocation_ledger", "outbox_event", "security_audit", "audit_event")) {
+            String rows = String.join("\n", jdbc.queryForList(
+                    "SELECT row_to_json(t)::text FROM " + table + " t WHERE tenant_id = ?", String.class, tenant));
+            assertFalse(rows.isEmpty() && table.equals("eval_run"), "the run was recorded");
+            assertFalse(rows.contains(value), "table " + table + " carries a dataset input");
+            assertFalse(rows.contains("Stub response"), "table " + table + " carries model output");
+        }
+    }
 }

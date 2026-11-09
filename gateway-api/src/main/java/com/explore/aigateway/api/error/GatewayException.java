@@ -27,6 +27,13 @@ public class GatewayException extends RuntimeException {
     }
 
     private Long retryAfterSeconds;
+    private java.util.Map<String, Object> details;
+
+    /** Structured, payload-free facts for the caller: ids, codes, counts. Never prompt or response text. */
+    public GatewayException withDetails(java.util.Map<String, Object> details) {
+        this.details = details;
+        return this;
+    }
 
     /** Sets a {@code Retry-After} header: a budget reset, an overload, a tenant cap. */
     public GatewayException retryAfter(long seconds) {
@@ -51,6 +58,6 @@ public class GatewayException extends RuntimeException {
     }
 
     public ApiError toApiError() {
-        return ApiError.of(code, getMessage(), correlationId, invocationId);
+        return ApiError.of(code, getMessage(), correlationId, invocationId, details);
     }
 }
