@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 final class StreamRunner {
 
     private static final Duration JOIN_WAIT = Duration.ofSeconds(2);
+    private static final Duration INTERRUPT_WAIT = Duration.ofMillis(500);
 
     /** What the settlement needs. The text is held once, here, bounded by the configured cap. */
     record Result(StreamLifecycle.Terminal terminal, String text, int chunks, UsageReport usage,
@@ -162,6 +163,9 @@ final class StreamRunner {
             producer.join(JOIN_WAIT);
             if (producer.isAlive()) {
                 producer.interrupt();
+                // Give the interrupted thread a bounded moment to unwind, so the call returns after it has stopped
+                // rather than while it is still running; a thread that still ignores this is abandoned (virtual).
+                producer.join(INTERRUPT_WAIT);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

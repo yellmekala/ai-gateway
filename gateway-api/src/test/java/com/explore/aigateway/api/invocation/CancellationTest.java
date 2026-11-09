@@ -201,6 +201,10 @@ class CancellationTest {
 
         assertEquals(StreamEnd.CLIENT_DISCONNECTED, result.terminal().end());
         assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 5);
+        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (!interrupted.get() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
         assertTrue(interrupted.get(), "the thread was interrupted rather than left to run for a minute");
     }
 

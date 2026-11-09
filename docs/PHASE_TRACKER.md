@@ -241,6 +241,9 @@ been stopped by its recorded PID.
 - The OpenAI idle watchdog was armed only after the first line, so a silent provider was never timed out (`OpenAiStreamingIT`).
 - The `routed` event was designed and not sent (`StreamingIT` failed two cases).
 - A wrong assertion in `DisconnectSettlementIT` (assumed 500 tokens per stream).
+- CI only: `CancellationTest.stubbornProviderIsInterrupted` failed on GitHub Actions (run #6). The runner interrupted the stuck
+  provider thread and returned at once, and the test read the flag before that thread had run its catch block. The runner now
+  waits up to 500 ms after the interrupt so the call returns after the thread has stopped, and the test waits for the flag.
 - The first stub demo and the first live demo did not disconnect (a buffered `curl | tr | head` pipe let the stream finish); the captures now use `curl --max-time`.
 
 **Spend.** 7 real `gpt-4o-mini` calls on the live run, $0.00051510 by the ledger (a full stream $0.00004170; a full 300-token
