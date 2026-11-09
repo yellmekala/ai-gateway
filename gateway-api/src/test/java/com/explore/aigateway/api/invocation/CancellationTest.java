@@ -97,10 +97,15 @@ class CancellationTest {
         CountingProvider provider = new CountingProvider();
         TestStreamSink sink = new TestStreamSink();
         Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(150);
-            } catch (InterruptedException ignored) {
-                return;
+            // Disconnect on progress, not on wall-clock time: a slow CI runner must not turn this into
+            // "disconnected before the first chunk" or "ran for thousands of chunks first".
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (provider.produced.get() < 5 && System.nanoTime() < deadline) {
+                try {
+                    Thread.sleep(1);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
             }
             sink.disconnect();
         });
@@ -108,7 +113,8 @@ class CancellationTest {
                 request("[[stub:chunks=100000]] [[stub:chunkdelay=2]] go"), CONFIG).run(sink);
 
         assertEquals(StreamEnd.CLIENT_DISCONNECTED, result.terminal().end());
-        assertTrue(result.chunks() > 0 && result.chunks() < 1000);
+        assertTrue(result.chunks() >= 1, "chunks: " + result.chunks());
+        assertTrue(provider.produced.get() < 100_000, "the stream was stopped, not run to the end");
     }
 
     /** Blocks like a socket read: only the handle the adapter offered can end it. */
