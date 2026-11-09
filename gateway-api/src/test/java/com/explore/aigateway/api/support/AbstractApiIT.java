@@ -26,10 +26,11 @@ import java.util.Map;
  * {@code @Testcontainers}, no {@code @Container}. Every subclass uses the same Spring context
  * configuration, so Spring's context cache starts the application once as well.
  * <p>
- * Redis is not started here: nothing in the api reads it before Phase 4. It joins this base when the
- * cache and budget projection arrive, rather than costing every Phase 1 run a container it never uses.
+ * Redis joined in Phase 4, for the budget projection and the L2 cache. Both point at the same
+ * container here; tests that need one of them broken override that URL in their own context.
  */
 @SpringBootTest(classes = GatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.test.context.ActiveProfiles("it")
 public abstract class AbstractApiIT {
 
     protected static final PostgreSQLContainer<?> POSTGRES =
@@ -39,8 +40,18 @@ public abstract class AbstractApiIT {
                     .withPassword("gateway")
                     .withStartupTimeout(Duration.ofMinutes(3));
 
+    protected static final org.testcontainers.containers.GenericContainer<?> REDIS =
+            new org.testcontainers.containers.GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+                    .withExposedPorts(6379)
+                    .withStartupTimeout(Duration.ofMinutes(2));
+
     static {
         POSTGRES.start();
+        REDIS.start();
+    }
+
+    protected static String redisUrl() {
+        return "redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379);
     }
 
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -60,6 +71,11 @@ public abstract class AbstractApiIT {
         registry.add("gateway.security.audience", () -> TestTokens.AUDIENCE);
         registry.add("gateway.security.public-key-location", TestTokens::publicKeyLocation);
         registry.add("gateway.security.jwk-set-uri", () -> "");
+        // Env-style names, which application.yml reads as placeholders: a subclass that registers
+        // gateway.redis.cache-url itself (to break the cache) then wins. Registering the same
+        // gateway.* name here would win over the subclass instead.
+        registry.add("GATEWAY_REDIS_BUDGET_URL", AbstractApiIT::redisUrl);
+        registry.add("GATEWAY_REDIS_CACHE_URL", AbstractApiIT::redisUrl);
     }
 
     protected record Reply(int status, JsonNode body, Map<String, java.util.List<String>> headers) {
@@ -76,6 +92,17 @@ public abstract class AbstractApiIT {
                     .POST(HttpRequest.BodyPublishers.ofString(
                             body instanceof String s ? s : objectMapper.writeValueAsString(body)));
             return send(builder, token, headers);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    protected Reply put(String path, String token, Object body) {
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path))
+                    .header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+            return send(builder, token, Map.of());
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

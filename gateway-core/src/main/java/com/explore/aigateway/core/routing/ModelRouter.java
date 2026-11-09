@@ -26,8 +26,8 @@ import java.util.Set;
  * required capabilities, its provider is wired in this deployment, a price is in force for its region,
  * and the estimated input fits its context window. The first eligible candidate wins.
  * <p>
- * Phase 3 scope, stated so nobody mistakes it for more: no cost-based ranking and no fallback
- * candidate. Failover to a second model arrives with the Phase 4 resilience work.
+ * No cost-based ranking. Failover candidates (Phase 4) come from {@link #fallbacksAfter}: later models in
+ * the same preference list that are marked fallback-eligible.
  */
 public final class ModelRouter {
 
@@ -53,24 +53,57 @@ public final class ModelRouter {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
         List<String> reasons = new ArrayList<>();
         for (String key : preference) {
-            Optional<Candidate> candidate = candidate(key, at, reasons);
-            if (candidate.isEmpty()) {
-                continue;
+            Optional<RoutedModel> routed = tryRoute(key, messages, s, at, reasons, false);
+            if (routed.isPresent()) {
+                return routed.get();
             }
-            ModelDescriptor model = candidate.get().model();
-            int input = estimator.estimateInput(messages, model.tokenEncoding());
-            int ceiling = s.maxOutputTokens() == null ? model.maxOutput() : Math.min(s.maxOutputTokens(), model.maxOutput());
-            if ((long) input + ceiling > model.contextWindow()) {
-                reasons.add(key + ": estimated input of " + input + " tokens plus output ceiling exceeds the context window");
-                continue;
-            }
-            Cost estimate = CostEngine.price(input, 0, ceiling, candidate.get().price());
-            String reason = reasons.isEmpty()
-                    ? "first configured model"
-                    : "first eligible configured model (" + String.join("; ", reasons) + ")";
-            return new RoutedModel(model, candidate.get().price(), input, ceiling, estimate, truncate(reason));
         }
         throw new NoEligibleModelException(reasons);
+    }
+
+    /**
+     * Candidates to fail over to after {@code primary}, in preference order. Only models marked
+     * {@code fallback_eligible} qualify. The caller decides whether a failure permits failover at
+     * all: only NOT_SENT and RETRYABLE_FAILURE do, never an unknown outcome (ADR-12).
+     */
+    public List<RoutedModel> fallbacksAfter(RoutedModel primary, List<Message> messages, GenerationSettings settings,
+                                            Instant at) {
+        GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
+        List<RoutedModel> fallbacks = new ArrayList<>();
+        boolean afterPrimary = false;
+        for (String key : preference) {
+            if (key.equals(primary.model().modelKey())) {
+                afterPrimary = true;
+                continue;
+            }
+            if (afterPrimary) {
+                tryRoute(key, messages, s, at, new ArrayList<>(), true).ifPresent(fallbacks::add);
+            }
+        }
+        return fallbacks;
+    }
+
+    private Optional<RoutedModel> tryRoute(String key, List<Message> messages, GenerationSettings s, Instant at,
+                                           List<String> reasons, boolean asFallback) {
+        Optional<Candidate> candidate = candidate(key, at, reasons);
+        if (candidate.isEmpty()) {
+            return Optional.empty();
+        }
+        ModelDescriptor model = candidate.get().model();
+        if (asFallback && !model.fallbackEligible()) {
+            return Optional.empty();
+        }
+        int input = estimator.estimateInput(messages, model.tokenEncoding());
+        int ceiling = s.maxOutputTokens() == null ? model.maxOutput() : Math.min(s.maxOutputTokens(), model.maxOutput());
+        if ((long) input + ceiling > model.contextWindow()) {
+            reasons.add(key + ": estimated input of " + input + " tokens plus output ceiling exceeds the context window");
+            return Optional.empty();
+        }
+        Cost estimate = CostEngine.price(input, 0, ceiling, candidate.get().price());
+        String reason = asFallback ? "fallback candidate"
+                : reasons.isEmpty() ? "first configured model"
+                : "first eligible configured model (" + String.join("; ", reasons) + ")";
+        return Optional.of(new RoutedModel(model, candidate.get().price(), input, ceiling, estimate, truncate(reason)));
     }
 
     /** Models that could take a minimal call now. Readiness uses this: at least one, never all (ADR-14). */

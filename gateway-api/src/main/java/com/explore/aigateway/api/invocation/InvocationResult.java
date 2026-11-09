@@ -9,16 +9,17 @@ import java.util.UUID;
  * Successful outcome returned to the controller.
  * <p>
  * For an {@code IDEMPOTENT_REPLAY}, {@code output} is null and {@code replayOf} names the original
- * invocation. The gateway does not keep response text (no-payload rule), so a replay confirms the
- * original call and its usage rather than resending its words. Callers that need the text again
- * keep it on their side; this is stated in the API docs, not discovered in production.
+ * invocation. The gateway does not keep response text outside its caches (no-payload rule), so a
+ * replay confirms the original call and its usage rather than resending its words.
+ * {@code cacheTier} is L1, L2 or SEMANTIC on a hit, DEGRADED when the cache failed open, else null.
  */
 public record InvocationResult(UUID invocationId,
                                UUID correlationId,
                                InvocationStatus status,
                                String output,
                                UsageReport usage,
-                               UUID replayOf) {
+                               UUID replayOf,
+                               String cacheTier) {
 
     @Override
     public String toString() {

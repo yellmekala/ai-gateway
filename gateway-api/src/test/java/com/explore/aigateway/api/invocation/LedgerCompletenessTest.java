@@ -88,12 +88,6 @@ class LedgerCompletenessTest {
 
     /** Statuses that exist in the model but cannot occur until a later phase builds their path. */
     private static final Map<InvocationStatus, Integer> DEFERRED = new EnumMap<>(Map.of(
-            InvocationStatus.FALLBACK_OK, 4,
-            InvocationStatus.CACHE_HIT_EXACT, 4,
-            InvocationStatus.CACHE_HIT_SEMANTIC, 4,
-            InvocationStatus.BUDGET_BLOCKED, 4,
-            InvocationStatus.GOVERNANCE_UNAVAILABLE, 4,
-            InvocationStatus.CACHE_DEGRADED, 4,
             InvocationStatus.RISK_BLOCKED, 5,
             InvocationStatus.PARTIAL_STREAM, 7));
 
@@ -103,7 +97,18 @@ class LedgerCompletenessTest {
             InvocationStatus.NOT_SENT,
             InvocationStatus.RETRYABLE_FAILURE,
             InvocationStatus.PROVIDER_CONTRACT_FAILURE,
-            InvocationStatus.UNKNOWN_OUTCOME);
+            InvocationStatus.UNKNOWN_OUTCOME,
+            InvocationStatus.FALLBACK_OK,
+            InvocationStatus.CACHE_HIT_EXACT,
+            InvocationStatus.CACHE_HIT_SEMANTIC,
+            InvocationStatus.BUDGET_BLOCKED,
+            InvocationStatus.GOVERNANCE_UNAVAILABLE);
+
+    /**
+     * FLOWS.md section 10: CACHE_DEGRADED is an annotation on another status, recorded in the row's
+     * cache_tier, never a row status of its own. Asserted by degradedCacheAnnotatesTheRow.
+     */
+    private static final Set<InvocationStatus> ANNOTATIONS = EnumSet.of(InvocationStatus.CACHE_DEGRADED);
 
     private static final TenantContext TENANT = new TenantContext("tenant-ledger", "user-1", Set.of());
 
@@ -118,16 +123,177 @@ class LedgerCompletenessTest {
     }
 
     @Test
-    @DisplayName("every status is either reachable and tested, or deferred to a named phase")
+    @DisplayName("every status is reachable and tested, an annotation, or deferred to a named phase")
     void everyStatusIsAccountedFor() {
         for (InvocationStatus status : InvocationStatus.values()) {
-            boolean reachable = REACHABLE.contains(status);
-            boolean deferred = DEFERRED.containsKey(status);
-            if (reachable == deferred) {
-                fail(status + " must be in exactly one of REACHABLE or DEFERRED");
+            int homes = (REACHABLE.contains(status) ? 1 : 0) + (DEFERRED.containsKey(status) ? 1 : 0)
+                    + (ANNOTATIONS.contains(status) ? 1 : 0);
+            if (homes != 1) {
+                fail(status + " must be in exactly one of REACHABLE, ANNOTATIONS or DEFERRED");
             }
         }
     }
+
+    @Test
+    @DisplayName("FALLBACK_OK: the primary is not sent, the fallback answers, one row naming the fallback")
+    void fallbackWritesOneRow() {
+        Fixture f = new Fixture(List.of("stub-echo", "stub-echo-b"));
+        InvocationResult r = f.service.invoke(TENANT, "key-fb", command("[[stub:fail=NOT_SENT:stub-echo]] x"));
+
+        assertEquals(InvocationStatus.FALLBACK_OK, r.status());
+        assertEquals(1, f.ledger.rows.size());
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(InvocationStatus.FALLBACK_OK, row.status());
+        assertEquals("stub-echo-b", row.modelKey());
+        assertTrue(row.fallback());
+        assertTrue(row.routingReason().startsWith("fallback from stub-echo"));
+        assertEquals(List.of("eligibility", "cache", "reserve", "settle"), f.gov.calls);
+    }
+
+    @Test
+    @DisplayName("an unknown outcome on the primary is never failed over (ADR-12)")
+    void unknownIsNeverFailedOver() {
+        Fixture f = new Fixture(List.of("stub-echo", "stub-echo-b"));
+        assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-unk-fb", command("[[stub:fail=UNKNOWN:stub-echo]] x")));
+        assertEquals(1, f.provider.calls, "one send, no failover");
+        assertEquals(InvocationStatus.UNKNOWN_OUTCOME, f.ledger.rows.get(0).status());
+        assertEquals("hold", f.gov.calls.get(f.gov.calls.size() - 1), "the reservation is held, not released");
+    }
+
+    @Test
+    @DisplayName("CACHE_HIT_EXACT: a second identical call is answered from cache, no reservation, no charge")
+    void exactCacheHitWritesOneRow() {
+        Fixture f = new Fixture();
+        f.service.invoke(TENANT, "key-c1", command("cache me"));
+        f.gov.calls.clear();
+        InvocationResult hit = f.service.invoke(TENANT, "key-c2", command("cache me"));
+
+        assertEquals(InvocationStatus.CACHE_HIT_EXACT, hit.status());
+        assertEquals(1, f.provider.calls, "the provider ran once");
+        LedgerEntry row = f.ledger.rows.get(1);
+        assertEquals(InvocationStatus.CACHE_HIT_EXACT, row.status());
+        assertEquals("L2", row.cacheTier());
+        assertEquals(0, row.actualCostUsd().signum());
+        assertEquals("test-prices", row.pricingVersion(), "the zero is zero under a named price list");
+        assertEquals(null, row.estimatedCostUsd(), "no estimate: it would read as spend that never happened");
+        assertEquals(null, row.reservationId());
+        assertEquals(List.of("eligibility", "cache"), f.gov.calls, "no reservation on the hit path");
+    }
+
+    @Test
+    @DisplayName("CACHE_HIT_SEMANTIC: an opted-in SUMMARY call matches a near-identical earlier question")
+    void semanticHitWritesOneRow() {
+        Fixture f = new Fixture(List.of("stub-echo"), Set.of(TaskClass.SUMMARY), 1_000_000);
+        f.service.invoke(TENANT, "key-s1", command("summarise the open breaks for account seven"));
+        InvocationResult hit = f.service.invoke(TENANT, "key-s2",
+                command("Summarise the open breaks for account seven!"));
+
+        assertEquals(InvocationStatus.CACHE_HIT_SEMANTIC, hit.status());
+        assertEquals(InvocationStatus.CACHE_HIT_SEMANTIC, f.ledger.rows.get(1).status());
+        assertEquals("SEMANTIC", f.ledger.rows.get(1).cacheTier());
+        assertEquals(1, f.provider.calls);
+    }
+
+    @Test
+    @DisplayName("a registry prompt never consults the semantic cache, even for an opted-in tenant and class")
+    void registryPromptsSkipTheSemanticCache() {
+        Fixture f = new Fixture(List.of("stub-echo"), Set.of(TaskClass.SUMMARY), 1_000_000);
+        f.prompts.activate("recon.summary", 1, "Summarise the open breaks on {{account}} for March.");
+        InvocationCommand first = InvocationCommand.forPrompt(TaskClass.SUMMARY, "recon.summary",
+                Map.of("account", "ACC-1001"));
+        InvocationCommand other = InvocationCommand.forPrompt(TaskClass.SUMMARY, "recon.summary",
+                Map.of("account", "ACC-1002"));
+
+        f.service.invoke(TENANT, "key-reg-1", first);
+        InvocationResult second = f.service.invoke(TENANT, "key-reg-2", other);
+
+        assertEquals(InvocationStatus.OK, second.status(), "a different account is a new call, not a similar one");
+        assertEquals(2, f.provider.calls);
+        assertTrue(f.gov.semantic.entries.isEmpty(), "nothing was stored in the semantic cache");
+        assertTrue(!f.gov.calls.contains("semantic"), "and it was never asked: " + f.gov.calls);
+    }
+
+    @Test
+    @DisplayName("BUDGET_BLOCKED: an exhausted window refuses before the cache, with a reset time, one row")
+    void budgetBlockedWritesOneRow() {
+        Fixture f = new Fixture(List.of("stub-echo"), Set.of(), 1_000_000);
+        f.gov.store.settledTokens = 1_000_000;
+        GatewayException e = assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-bb", command("anything")));
+
+        assertEquals(429, e.status().value());
+        assertTrue(e.retryAfterSeconds() > 0);
+        assertEquals(InvocationStatus.BUDGET_BLOCKED, f.ledger.rows.get(0).status());
+        assertEquals(0, f.provider.calls);
+        assertEquals(List.of("eligibility"), f.gov.calls, "refused before the cache lookup");
+        assertTrue(f.idempotency.records.isEmpty(), "released: the client may retry after the reset");
+    }
+
+    @Test
+    @DisplayName("BUDGET_BLOCKED at admission: the estimate does not fit, refused under the lock")
+    void admissionBlockedWritesOneRow() {
+        Fixture f = new Fixture(List.of("stub-echo"), Set.of(), 100);
+        assertThrows(GatewayException.class, () -> f.service.invoke(TENANT, "key-ab", command("anything")));
+        assertEquals(InvocationStatus.BUDGET_BLOCKED, f.ledger.rows.get(0).status());
+        assertEquals(0, f.provider.calls);
+    }
+
+    @Test
+    @DisplayName("GOVERNANCE_UNAVAILABLE: projection down means no provider call, one row, key released")
+    void governanceUnavailableWritesOneRow() {
+        Fixture f = new Fixture();
+        f.gov.projection.down = true;
+        GatewayException e = assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-gu", command("anything")));
+
+        assertEquals(503, e.status().value());
+        assertEquals(InvocationStatus.GOVERNANCE_UNAVAILABLE, f.ledger.rows.get(0).status());
+        assertEquals(0, f.provider.calls);
+        assertTrue(f.idempotency.records.isEmpty());
+    }
+
+    @Test
+    @DisplayName("GOVERNANCE_UNAVAILABLE after commit: the row names the reservation the reconciler releases")
+    void projectionFailureAfterCommitNamesReservation() {
+        Fixture f = new Fixture();
+        f.service.invoke(TENANT, "key-warm", command("warm the projection"));
+        f.gov.projection.failWrites = true;
+        assertThrows(GatewayException.class, () -> f.service.invoke(TENANT, "key-gu2", command("another")));
+
+        LedgerEntry row = f.ledger.rows.get(1);
+        assertEquals(InvocationStatus.GOVERNANCE_UNAVAILABLE, row.status());
+        assertTrue(f.gov.store.reservations.containsKey(row.reservationId()));
+        assertEquals(1, f.provider.calls, "only the warm-up call reached the provider");
+    }
+
+    @Test
+    @DisplayName("CACHE_DEGRADED annotates an OK row: the cache failed open and the call went ahead")
+    void degradedCacheAnnotatesTheRow() {
+        Fixture f = new Fixture();
+        f.gov.cache.down = true;
+        InvocationResult r = f.service.invoke(TENANT, "key-deg", command("cache is down"));
+
+        assertEquals(InvocationStatus.OK, r.status());
+        assertEquals("DEGRADED", f.ledger.rows.get(0).cacheTier());
+        assertEquals(1, f.provider.calls);
+    }
+
+    @Test
+    @DisplayName("tenant concurrency cap: refused before reserving, NOT_SENT row, 429")
+    void tenantCapWritesOneRow() {
+        Fixture f = new Fixture(List.of("stub-echo"), Set.of(), 1_000_000, 1);
+        var held = f.gov.limiter.tryAcquire(TENANT.tenantId()).orElseThrow();
+        GatewayException e = assertThrows(GatewayException.class,
+                () -> f.service.invoke(TENANT, "key-cap", command("one too many")));
+        held.close();
+
+        assertEquals(429, e.status().value());
+        assertEquals("TENANT_CONCURRENCY_LIMIT", e.code());
+        assertEquals(InvocationStatus.NOT_SENT, f.ledger.rows.get(0).status());
+        assertEquals(0, f.provider.calls);
+    }
+
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = InvocationStatus.class,
@@ -297,7 +463,7 @@ class LedgerCompletenessTest {
         assertEquals(before, f.ledger.rows.size());
     }
 
-    private static InvocationCommand command(String content) {
+    static InvocationCommand command(String content) {
         return new InvocationCommand(TaskClass.SUMMARY, List.of(new Message(MessageRole.USER, content)), null);
     }
 
@@ -341,7 +507,7 @@ class LedgerCompletenessTest {
     }
 
     /** Real service, real stub, real router and executor, in-memory stores. */
-    private static final class Fixture {
+    static final class Fixture {
         static final PriceEntry PRICE = new PriceEntry(UUID.randomUUID(), "stub-echo", "test-prices", "local",
                 new BigDecimal("0.00100000"), new BigDecimal("0.00200000"), null, Instant.EPOCH);
 
@@ -350,6 +516,7 @@ class LedgerCompletenessTest {
         final MemoryOutbox outbox = new MemoryOutbox();
         final ActivePrompts prompts = new ActivePrompts();
         final CountingStub provider = new CountingStub();
+        final GovernanceDoubles gov;
         final InvocationService service;
 
         Fixture() {
@@ -357,17 +524,26 @@ class LedgerCompletenessTest {
         }
 
         Fixture(List<String> preference) {
+            this(preference, Set.of(), 1_000_000);
+        }
+
+        Fixture(List<String> preference, Set<TaskClass> semanticOptIn, long tokenLimit) {
+            this(preference, semanticOptIn, tokenLimit, 8);
+        }
+
+        Fixture(List<String> preference, Set<TaskClass> semanticOptIn, long tokenLimit, int tenantCap) {
+            gov = new GovernanceDoubles(tokenLimit, semanticOptIn, tenantCap);
             TokenEstimator estimator = new TokenEstimator();
             ModelRouter router = new ModelRouter(new OneModelCatalogue(), preference, Set.of(ProviderId.STUB),
                     estimator);
             service = new InvocationService(idempotency, new IdempotencyPolicy(Duration.ofHours(1)), ledger, outbox,
                     prompts, router, new ProviderRegistry(List.of(provider)),
                     new ProviderExecutor(new ProviderExecutor.RetryPolicy(2, Duration.ZERO), d -> { }),
-                    estimator, TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1");
+                    estimator, TransactionOperations.withoutTransaction(), Clock.systemUTC(), "p1", gov.governance);
         }
     }
 
-    private static final class CountingStub extends StubModelProvider {
+    static final class CountingStub extends StubModelProvider {
         int calls;
 
         @Override
@@ -377,22 +553,25 @@ class LedgerCompletenessTest {
         }
     }
 
-    private static final class OneModelCatalogue implements ModelCatalogue {
-        private static final ModelDescriptor STUB = new ModelDescriptor("stub-echo", ProviderId.STUB, "stub-echo",
-                Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, false, "o200k_base");
+    static final class OneModelCatalogue implements ModelCatalogue {
+        private static final Map<String, ModelDescriptor> MODELS = Map.of(
+                "stub-echo", new ModelDescriptor("stub-echo", ProviderId.STUB, "stub-echo",
+                        Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, false, "o200k_base"),
+                "stub-echo-b", new ModelDescriptor("stub-echo-b", ProviderId.STUB, "stub-echo-b",
+                        Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, true, "o200k_base"));
 
         @Override
         public Optional<ModelDescriptor> findModel(String modelKey) {
-            return STUB.modelKey().equals(modelKey) ? Optional.of(STUB) : Optional.empty();
+            return Optional.ofNullable(MODELS.get(modelKey));
         }
 
         @Override
         public Optional<PriceEntry> priceInForce(String modelKey, String region, Instant at) {
-            return STUB.modelKey().equals(modelKey) ? Optional.of(Fixture.PRICE) : Optional.empty();
+            return MODELS.containsKey(modelKey) ? Optional.of(Fixture.PRICE) : Optional.empty();
         }
     }
 
-    private static final class MemoryOutbox implements OutboxStore {
+    static final class MemoryOutbox implements OutboxStore {
         final List<OutboxEvent> events = new ArrayList<>();
 
         @Override
@@ -402,7 +581,7 @@ class LedgerCompletenessTest {
     }
 
     /** Only what the invocation path reads: the active version per prompt id, for one tenant. */
-    private static final class ActivePrompts implements PromptStore {
+    static final class ActivePrompts implements PromptStore {
         final Map<String, PromptVersion> active = new HashMap<>();
 
         PromptVersion activate(String promptId, int version, String template) {
@@ -450,7 +629,7 @@ class LedgerCompletenessTest {
         }
     }
 
-    private static final class MemoryLedger implements LedgerStore {
+    static final class MemoryLedger implements LedgerStore {
         final List<LedgerEntry> rows = new ArrayList<>();
 
         @Override
@@ -470,7 +649,7 @@ class LedgerCompletenessTest {
         }
     }
 
-    private static final class MemoryIdempotency implements IdempotencyStore {
+    static final class MemoryIdempotency implements IdempotencyStore {
         final Map<String, IdempotencyRecord> records = new HashMap<>();
 
         private static String k(String tenant, String key) {
@@ -501,6 +680,11 @@ class LedgerCompletenessTest {
         @Override
         public void release(String tenantId, String key) {
             records.remove(k(tenantId, key));
+        }
+
+        @Override
+        public List<IdempotencyRecord> markStaleInProgressUnknown(Instant claimedBefore, Instant at) {
+            return List.of();
         }
 
         private void transition(String tenantId, String key, IdempotencyState state, UUID ledgerId) {

@@ -12,7 +12,8 @@ public record ChatResponse(UUID invocationId,
                            InvocationStatus status,
                            String output,
                            Usage usage,
-                           UUID replayOf) {
+                           UUID replayOf,
+                           String cache) {
 
     public record Usage(int inputTokens, int outputTokens, String source) {
     }
@@ -20,7 +21,8 @@ public record ChatResponse(UUID invocationId,
     static ChatResponse from(InvocationResult r) {
         Usage usage = r.usage() == null ? null
                 : new Usage(r.usage().inputTokens(), r.usage().outputTokens(), r.usage().source().name());
-        return new ChatResponse(r.invocationId(), r.correlationId(), r.status(), r.output(), usage, r.replayOf());
+        return new ChatResponse(r.invocationId(), r.correlationId(), r.status(), r.output(), usage, r.replayOf(),
+                r.cacheTier());
     }
 
     @Override

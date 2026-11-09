@@ -55,6 +55,11 @@ public class OpenAiModelProvider implements ModelProvider {
     private final OpenAiApi api;
 
     public OpenAiModelProvider(OpenAiSettings settings) {
+        this.api = buildApi(settings);
+    }
+
+    /** Shared with the embedding client: same timeouts, same error handler, never the app's mapper. */
+    static OpenAiApi buildApi(OpenAiSettings settings) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(settings.connectTimeout())
                 // HTTP/1.1 keeps the failure modes simple: one request per connection, no stream resets.
@@ -64,7 +69,7 @@ public class OpenAiModelProvider implements ModelProvider {
         requestFactory.setReadTimeout(settings.readTimeout());
         // A fresh builder, not the application's: the app's ObjectMapper refuses unknown JSON fields,
         // and providers add response fields without notice.
-        this.api = OpenAiApi.builder()
+        return OpenAiApi.builder()
                 .baseUrl(settings.baseUrl())
                 .apiKey(settings.apiKey())
                 .restClientBuilder(RestClient.builder().requestFactory(requestFactory))

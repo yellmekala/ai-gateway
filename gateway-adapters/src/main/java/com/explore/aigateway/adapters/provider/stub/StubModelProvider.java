@@ -38,6 +38,8 @@ public class StubModelProvider implements ModelProvider {
 
     public static final String MODEL_KEY = "stub-echo";
     static final String FAIL_DIRECTIVE = "[[stub:fail=";
+    /** {@code [[stub:delay=MS]]} anywhere in a user message holds the call for MS milliseconds (max 10s). */
+    static final String DELAY_DIRECTIVE = "[[stub:delay=";
 
     public enum FailureMode {
         /** Connection refused before any bytes left: safe to retry. */
@@ -76,6 +78,7 @@ public class StubModelProvider implements ModelProvider {
 
     @Override
     public CompletionResult complete(NormalizedCompletionRequest request) {
+        injectedDelay(request);
         injectedFailure(request).ifPresent(mode -> {
             throw new StubProviderException(mode);
         });
@@ -137,6 +140,25 @@ public class StubModelProvider implements ModelProvider {
             }
         }
         return Optional.empty();
+    }
+
+    private static void injectedDelay(NormalizedCompletionRequest request) {
+        for (Message message : request.messages()) {
+            int at = message.role() == MessageRole.USER ? message.content().indexOf(DELAY_DIRECTIVE) : -1;
+            if (at < 0) {
+                continue;
+            }
+            int end = message.content().indexOf("]]", at);
+            try {
+                long ms = Math.min(10_000, Long.parseLong(message.content().substring(at + DELAY_DIRECTIVE.length(), end)));
+                Thread.sleep(ms);
+            } catch (NumberFormatException | IndexOutOfBoundsException ignored) {
+                // A malformed directive is ignored, like an unknown failure mode.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return;
+        }
     }
 
     private static int words(String text) {

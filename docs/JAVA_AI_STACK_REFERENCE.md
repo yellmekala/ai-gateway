@@ -132,7 +132,24 @@ your own corpus, pick an operating point, and be able to defend it. Published nu
 people's corpora are not evidence about yours.
 
 `SET LOCAL hnsw.ef_search = ?;` within the query transaction makes this tunable per query class
-rather than per index. `[TO-VERIFY]`
+rather than per index. `[VERIFIED-CODE]` (Phase 4, pgvector 0.8.6).
+
+### 3.4 What the Phase 4 sweep found `[VERIFIED-CODE]`
+
+Full tables and method in `docs/HNSW_SWEEP.md`. On 10,000 real 1,536-dimension embeddings:
+
+- **`ef_construction` mattered, `m` did not.** Recall on hit-eligible queries reached 0.99 at `ef_search` 10
+  with `ef_construction = 200`, against 40 to 80 at 64. `m` of 8, 16 and 32 gave no better recall.
+- **Index size did not depend on `m`.** A 6,144-byte vector fills an 8 KB page, so every parameter set was
+  81.9 MB.
+- **A filter inside an HNSW query needs `hnsw.iterative_scan`** (pgvector 0.8 or later). Without it a
+  query returned 4.2 of 10 rows at 10% selectivity and 0.6 at 1%. `SET LOCAL` outside a transaction block
+  only warns, so read the setting back: `current_setting('hnsw.iterative_scan', true)` returns NULL, not an
+  error, for a setting the session has not seen, where `SHOW` raises.
+- **The planner prefers a b-tree and an exact sort for selective filters**, so HNSW matters only for
+  partitions large enough that it picks the index.
+- **Similarity is not identity.** For requests that differ only in an identifier, an amount or a month, the
+  nearest neighbour was a different question for 489 of 500 queries, at every threshold from 0.80 to 0.99.
 
 ---
 
@@ -166,6 +183,25 @@ exception type, which cannot distinguish a pre-send connection failure from a po
 the exact distinction ADR-12 turns on. Retry logic lives in the executor, driven by
 `FailureClassification`, not in an annotation.
 
+### 5.1 What Phase 4 built `[VERIFIED-CODE]`
+
+The breaker and the bulkhead are used through the **programmatic API** (`resilience4j-circuitbreaker`,
+`resilience4j-bulkhead`), wrapped around the provider as a decorator. The annotations and the Spring
+Boot starter stay test-scope, for the Phase 0 aspect-order spike.
+
+- **Accounting follows the classification, not the exception type.** A timeout or a rate limit counts
+  as a failure against the model's breaker. A contract failure does not: the model answered, badly,
+  and opening the circuit would not fix that. An annotation cannot make this distinction.
+- **A refusal is NOT_SENT.** A full bulkhead or an open circuit throws an exception the decorator itself
+  classifies as `NOT_SENT`: nothing left the gateway, so retry and failover are safe.
+- **Per model, not per provider.** The registry is keyed by model key. One degrading model does not open
+  the circuit for a healthy sibling on the same provider.
+- **`FORCED_OPEN` is not `OPEN`.** Resilience4j has both states. A circuit forced open by an operator
+  reports `FORCED_OPEN`, so a readiness check that only excludes `OPEN` counts it as healthy. Found by
+  `ConcurrencyIsolationIT`; `ModelGuards.accepting` treats both as not accepting.
+- **Ordering:** the bulkhead permit is taken first and held only for the call. Retry backoff happens
+  outside both, in the executor, so no slot is held while sleeping.
+
 ---
 
 ## 6. Redis
@@ -181,8 +217,29 @@ The projection update is a Lua script for atomicity **within Redis**. That is al
 does not extend to Postgres, and any description implying otherwise is the error ADR-16 exists to
 correct.
 
-Verify in Phase 0: Lua support in the deployment target (ElastiCache configurations vary), and
-behaviour under connection loss mid-script. `[TO-VERIFY]`
+Verified in Phase 0 (`RedisLuaProjectionIT`): Lua runs on Redis 7, and a client timeout does **not**
+undo a script the server already applied. Still to check in a deployment target: Lua support
+(ElastiCache configurations vary). `[VERIFIED-CODE]` for the local container only.
+
+### 6.1 What Phase 4 built `[VERIFIED-CODE]`
+
+Lettuce is used directly, configured so Redis failing means "fail", not "wait":
+
+| Setting | Why |
+|---|---|
+| `DisconnectedBehavior.REJECT_COMMANDS` | The default queues commands while disconnected. An outage then becomes a pile of threads waiting on timeouts with outcomes nobody can reason about |
+| An explicit timeout on every command | A command with no timeout is a thread held for as long as Redis is slow |
+| Lazy connection | The application starts with Redis down, reports not ready, and answers `GOVERNANCE_UNAVAILABLE`. It does not crash-loop |
+| Separate connectors for budget and cache | The two namespaces have opposite failure semantics (ADR-3) and may point at different instances, so a cache problem never looks like a governance outage |
+
+The budget projection is a **versioned write**: a Lua script applies a snapshot only if it is for a
+later window or a higher version of the same window. Two replicas projecting out of order, or a
+retried write whose first attempt timed out but landed (Phase 0), cannot move it backwards.
+
+The cache Redis should run with `save ""` and `appendonly no`, because the cache controls say cached
+content is excluded from backups. Code cannot enforce a deployment setting, so a startup check reads
+it and warns (`CachePersistenceCheck`). It is advisory, and returns "unknown" where `CONFIG` is
+restricted, as on many managed services.
 
 ---
 
@@ -210,6 +267,17 @@ class and turns a three-minute suite into twenty.
 Use the pgvector image from Phase 1 even though vectors do not arrive until Phase 4 — swapping the
 image later means re-verifying every migration.
 
+Phase 4 added Redis to the api test base. Both Redis endpoints point at the one container; a test that
+needs one of them broken registers its own `gateway.redis.*-url`.
+
+**Two `@DynamicPropertySource` methods that register the same name do not compose: the base class's
+wins.** Found the hard way: `CacheFailOpenIT` overrode `gateway.redis.cache-url` to a dead port, and its
+calls kept going to the live Redis, so a fail-open test passed against a healthy cache. Two rules came
+out of it. The base class registers the env-style names that `application.yml` reads as placeholders
+(`GATEWAY_REDIS_CACHE_URL`), so a subclass's explicit property always wins. Test defaults live in a
+profile file (`application-it.yml`), which dynamic properties outrank. And a fail-open test asserts its
+own precondition: that the configuration really is the broken one.
+
 ---
 
 ## 8. Traps worth writing down
@@ -224,6 +292,12 @@ image later means re-verifying every migration.
 | Logging a request object that holds the prompt | Payload leak through an innocuous `toString()` | `PayloadLeakageTest`; no `toString()` on payload-bearing records |
 | Metric labelled with `tenantId` | Cardinality explosion as tenants grow | `MetricCardinalityTest` |
 | Assuming streaming advisor symmetry | Compile failure late in Phase 7 | Verify in Phase 0 |
+| A tenant filter in the `WHERE` of an HNSW query | The graph search returns `ef_search` candidates first and the filter then removes the other tenants' rows: a crowded neighbourhood gives a false miss, or fewer rows than asked for | `SET LOCAL hnsw.iterative_scan = strict_order` (pgvector 0.8+); `VectorTenantIsolationIT` fails without it, and `docs/HNSW_SWEEP.md` measures the effect |
+| Reading Resilience4j `OPEN` as "the circuit is shut" | `FORCED_OPEN` is a separate state; a circuit held open by an operator still counts as healthy | `ModelGuards.accepting` excludes both |
+| Overriding a base class's `@DynamicPropertySource` property in a subclass | The base class's value wins and the override silently does nothing; a fail-open test then passes against a healthy dependency | Env-style placeholders in the base, defaults in a profile file, and an assertion on the precondition |
+| Caffeine's default asynchronous maintenance | The size bound is not true when `put` returns, so a bounded-size test is flaky | `executor(Runnable::run)`: maintenance on the calling thread |
+| Lettuce's default of queueing commands while disconnected | A Redis outage turns into blocked threads, not a fast failure | `REJECT_COMMANDS` plus a per-command timeout |
+| Assuming an `UNLOGGED` table is absent from every backup | It stays out of the WAL, replicas and physical backups, but `pg_dump` includes its rows | `pg_dump --no-unlogged-table-data` for logical dumps |
 
 ---
 

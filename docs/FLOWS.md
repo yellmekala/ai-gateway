@@ -296,22 +296,32 @@ window, so a consumer that failed after acknowledgement can still be replayed.
 ```mermaid
 flowchart TD
     start[Scheduled reconciler] --> q1[Find RESERVED · not projected · past grace]
-    q1 --> r1[RELEASED — the call never happened]
-    start --> q2[Find RESERVED past expires_at]
-    q2 --> r2[RELEASED + variance event]
-    start --> q3[Find UNKNOWN_OUTCOME past policy window]
-    q3 --> r3{Policy}
-    r3 -- conservative --> s1[SETTLE at estimate + audit record]
-    r3 -- provider reconciliation available --> s2[SETTLE at actual + audit record]
-    start --> q4[Compare Redis projection to budget_window_usage]
-    q4 --> r4[Rebuild projection from authoritative rows]
-    start --> q5[Find stale IN_PROGRESS idempotency rows]
-    q5 --> r5[Expire + release any held reservation]
+    q1 --> r1[RELEASED · the gate refused before any provider call · audit]
+    start --> q2[Find RESERVED · projected · past expires_at · never settled]
+    q2 --> r2[HELD as UNKNOWN_OUTCOME · idempotency claim marked unknown · audit]
+    start --> q3[Find UNKNOWN_OUTCOME past the policy window]
+    q3 --> s1[SETTLE at the estimate · audit]
+    start --> q4[Rebuild the Redis projection from budget_window_usage<br/>for every recently active tenant]
+    start --> q5[Find IN_PROGRESS idempotency claims past the stale window]
+    q5 --> r5[Mark UNKNOWN_OUTCOME · audit]
 ```
 
 Every terminal decision writes an audit record. An `UNKNOWN_OUTCOME` is **never silently deleted** —
 it is resolved by an explicit, recorded policy decision, because that row represents real money
 whose fate nobody observed.
+
+**Changed from the first draft, deliberately (Phase 4, ADR-15).**
+
+- A reservation that was projected and then outlived its expiry is **held**, not released. It belongs
+  to a call that passed the gate and never settled: the process most likely died mid-call, and the
+  provider may have run it. Releasing the capacity would let the tenant spend it a second time. Only
+  a reservation that was *never projected* is released, because the gate refuses before any provider
+  call in that case and the call provably did not run.
+- A claim stuck in progress is marked unknown, not released, for the same reason: releasing the key
+  invites a blind retry of a call that may have been billed.
+- "Settle at actual when provider reconciliation is available" is not built. No provider billing API is
+  integrated, so only the conservative policy exists: settle at the estimate once the policy window
+  passes. The tenant may be charged for a call that never ran, never the reverse.
 
 ---
 
@@ -332,6 +342,13 @@ whose fate nobody observed.
 | `PARTIAL_STREAM` | Flow 7 | `SETTLED` at reported or estimated | Yes |
 | `CACHE_DEGRADED` | annotation on another status | per that status | per that status |
 | `GOVERNANCE_UNAVAILABLE` | Flow 3 | `RELEASED` by reconciler | No |
+
+`NOT_SENT` is written on four built paths: a connection that never opened (retried, then released); a
+model whose bulkhead is full or whose circuit is open with no fallback able to serve (reservation
+released); a tenant at its concurrency cap (refused before any reservation is taken); and, after
+failover, the last candidate failing the same way. `BUDGET_BLOCKED` has two refusal points: eligibility
+before the cache, and admission under the row lock after a miss, when the estimate does not fit what
+is left.
 
 This table is the specification `LedgerCompletenessTest` asserts against. If a new status is added
 anywhere in the codebase without a row here and a test case, the build fails.

@@ -21,8 +21,17 @@ import java.util.Objects;
  */
 public final class ProviderExecutor {
 
-    /** {@code maxAttempts} counts the first call. 1 means never retry. */
-    public record RetryPolicy(int maxAttempts, Duration backoff) {
+    /**
+     * {@code maxAttempts} counts the first call; 1 means never retry. {@code callDeadline}, when set,
+     * is the timeout budget for the whole logical call: no new attempt starts if its backoff would end
+     * past it. Each attempt is bounded separately by the adapter's own connect and read timeouts.
+     */
+    public record RetryPolicy(int maxAttempts, Duration backoff, Duration callDeadline) {
+
+        public RetryPolicy(int maxAttempts, Duration backoff) {
+            this(maxAttempts, backoff, null);
+        }
+
         public RetryPolicy {
             if (maxAttempts < 1 || maxAttempts > 5) {
                 throw new IllegalArgumentException("maxAttempts must be between 1 and 5");
@@ -63,6 +72,7 @@ public final class ProviderExecutor {
     }
 
     public Outcome execute(ModelProvider provider, NormalizedCompletionRequest request) {
+        long callStart = System.nanoTime();
         int attempt = 0;
         while (true) {
             attempt++;
@@ -79,8 +89,13 @@ public final class ProviderExecutor {
             if (!classification.retryPermitted() || attempt >= policy.maxAttempts()) {
                 return new Outcome.Failed(classification, attempt, elapsed);
             }
+            Duration backoff = policy.backoff().multipliedBy(attempt);
+            if (policy.callDeadline() != null
+                    && Duration.ofNanos(System.nanoTime() - callStart).plus(backoff).compareTo(policy.callDeadline()) >= 0) {
+                return new Outcome.Failed(classification, attempt, elapsed);
+            }
             try {
-                sleeper.sleep(policy.backoff().multipliedBy(attempt));
+                sleeper.sleep(backoff);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return new Outcome.Failed(classification, attempt, elapsed);

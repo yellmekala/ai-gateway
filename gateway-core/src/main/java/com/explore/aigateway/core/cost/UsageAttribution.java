@@ -42,6 +42,16 @@ public record UsageAttribution(Integer inputTokens,
         return new UsageAttribution(null, null, null, UsageSource.ESTIMATED, null, CostEngine.zero(), null, null);
     }
 
+    /**
+     * Nothing was charged, but a model was chosen, so the row still says which price list was in force:
+     * a cache hit answered as that model, and its zero cost is zero under that version. No estimate is
+     * recorded; an estimate here would read as spend that never happened.
+     */
+    public static UsageAttribution notChargedAt(String pricingVersion, String region) {
+        return new UsageAttribution(null, null, null, UsageSource.ESTIMATED, null, CostEngine.zero(), pricingVersion,
+                region);
+    }
+
     public static UsageAttribution forOutcome(RoutedModel routed, ExecutionCertainty certainty,
                                               UsageReport reported, String outputText, TokenEstimator estimator) {
         Objects.requireNonNull(routed, "routed");

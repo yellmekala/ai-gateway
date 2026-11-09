@@ -76,7 +76,8 @@ public class CoreWiring {
     @Bean
     ProviderExecutor providerExecutor(GatewayProperties properties) {
         return new ProviderExecutor(new ProviderExecutor.RetryPolicy(properties.provider().maxAttempts(),
-                properties.provider().retryBackoff()), ProviderExecutor.Sleeper.THREAD);
+                properties.provider().retryBackoff(), properties.provider().callDeadline()),
+                ProviderExecutor.Sleeper.THREAD);
     }
 
     @Bean

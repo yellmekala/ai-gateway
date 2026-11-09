@@ -48,6 +48,50 @@ gateway:
     # timeout is attempted exactly once whatever this says (ADR-12).
     max-attempts: 2
     retry-backoff: 250ms
+    # Timeout budget for one logical call across retries and failover. Each attempt is also bounded
+    # by the adapter's connect and read timeouts.
+    call-deadline: 90s
+  budget:
+    # Applies to every tenant without its own budget_limit row. Governed by default, never unlimited.
+    default-token-limit: 200000
+    default-cost-ceiling-usd: 5.00
+    window-seconds: 86400
+    default-enforcement: HARD_STOP
+    # Longer than the slowest call can take (call-deadline plus margin). A projected reservation
+    # still open past this is treated as stranded mid-call.
+    reservation-ttl: 5m
+    # An unprojected reservation older than this was refused at the gate; the call never ran.
+    projection-grace: 30s
+    # How long an unknown outcome is held before it is settled at its estimate.
+    unknown-policy-window: 24h
+    stale-claim-after: 15m
+    reconcile-interval: 60s
+  redis:
+    budget-url: ${GATEWAY_REDIS_BUDGET_URL:redis://localhost:6379}
+    cache-url: ${GATEWAY_REDIS_CACHE_URL:redis://localhost:6379}
+    command-timeout: 500ms
+  cache:
+    # Base64, 32 bytes, from the environment. Blank: a random key per process (local runs only).
+    encryption-key: ${GATEWAY_CACHE_KEY:}
+    l1-ttl: 60s
+    l1-max-entries: 10000
+    l2-ttl: 10m
+    semantic:
+      # Off by default. Opt in per tenant and task class, e.g.  tenant-a: [SUMMARY]
+      # Decision-bearing task classes are refused in code whatever is configured here (ADR-5).
+      opt-ins: {}
+      default-threshold: 0.95
+      thresholds: {}
+      ttl: 10m
+      ef-search: 40
+  resilience:
+    breaker-failure-rate-percent: 50
+    breaker-window-calls: 20
+    breaker-minimum-calls: 10
+    breaker-open-duration: 30s
+    bulkhead-max-concurrent: 32
+    bulkhead-max-wait: 100ms
+    tenant-max-concurrent: 8
 
 management:
   endpoints:
@@ -64,9 +108,10 @@ management:
         # Liveness: is the process alive. Nothing external, or a database blip restarts every pod.
         liveness:
           include: livenessState
-        # Readiness: can this replica serve. Database and at least one provider.
+        # Readiness: can this replica serve. Database, at least one model, and the budget projection
+        # (budget fails closed, ADR-3). The cache is deliberately absent: it fails open.
         readiness:
-          include: readinessState,db,providers
+          include: readinessState,db,providers,budget
   health:
     defaults:
       enabled: true

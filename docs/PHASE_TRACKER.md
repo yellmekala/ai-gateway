@@ -1,0 +1,159 @@
+# Phase Tracker
+
+Status of every plan item: what was built, how, which test proves it, and whether it has been
+exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
+
+Last updated: 2026-11-09, end of Phase 4. Test counts are from the last full
+`./mvnw -B -ntp clean install` on that date.
+
+**Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
+**Manual** is ✅ when the guide has a real captured request and response for the item, or 🧪 when
+it is covered by automated tests only. Ids are from the codebase. Where the plan's test name differs
+from the real one, the real one is listed.
+
+## Summary
+
+| Phase | Tag | Items | Automated | Manual (guide) | Phase gate |
+|---|---|---|---|---|---|
+| 0 Day-0 spike | per-item commits `Phase 0.1`–`0.9` | 9/9 verified, one partly (Bedrock deferred) | green | n/a: spikes | ✅ |
+| 1 Modules, stub, ledger, idempotency | `phase1` | 8/8 | green | ✅ §1.1–1.4 | ✅ |
+| 2 Prompt registry, outbox | `phase2` | 7/7 | green | ✅ §2.1–2.3 | ✅ |
+| 3 Real provider, cost | `phase3` (to tag) | 8/8, 3.8 run with go-ahead | green | ✅ §3.1–3.4 | ✅ pending your commit |
+| 4 Cache, budget, resilience | `phase4` (to tag) | 11/11, with recorded deviations | green | ✅ §4.1–4.10 | ✅ pending your commit |
+| 5–11 | — | — | — | — | ⬜ Phase 5 next, on your go |
+
+**Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
+deliberately exercised · explainable for three minutes without notes. That last one is yours: the
+interview answers in the guide are the rehearsal script.
+
+---
+
+## Phase 0 — Day-0 spike
+
+Built as nine small verification commits, each pinning one assumption before any design depended on
+it. The commit numbers differ from the plan's item numbers; the mapping is below.
+
+| Plan | What was verified | How | Evidence (tests) | Status |
+|---|---|---|---|---|
+| 0.1 | Module skeleton; core framework-free | Maven multi-module with BOM imports; ArchUnit forbidden-import rules | `CoreIsFrameworkFreeTest` (8) | ✅ |
+| 0.2 | Providers return usage metadata | Real OpenAI call: prompt 15 + completion 3 = total 18 | `OpenAiUsageMetadataIT` (3, run only with a key) | ⚠ OpenAI only; Bedrock deferred to Phase 11 |
+| 0.3 | Postgres + pgvector + Redis under Testcontainers | Singleton container base, no `@Container` | `ContainersStartIT` (4) | ✅ |
+| 0.4 | JWT validation into tenant context | Built for real in Phase 1, not as a spike | see 1.4, 1.5 | ✅ (in Phase 1) |
+| 0.5 | `FOR UPDATE` correct under concurrency | Parallel reservations, plus a negative control without the lock | `BudgetReservationConcurrencyIT` (2) | ✅ |
+| 0.6 | Redis projection and its failure path | Lua script runs whole within Redis; client timeout; fail closed | `RedisLuaProjectionIT` (5) | ✅ |
+| 0.7 | `CLAUDE.md` invariants before code | Written first | the file | ✅ |
+| 0.8 | Suite runs on 4 cores | Singleton containers | full suite runs without stalling the IDE | ✅ |
+| extra | Spring AI advisor shapes (1.1.8) | Compiled against the real API | `AdvisorShapeVerificationTest` (6) | ✅ |
+| extra | Resilience4j aspect order | Measured, not assumed | `ResilienceAspectOrderTest` (3) | ✅ |
+| extra | JTokkit encodings per model | Encodings are not interchangeable | `TokenEncodingVerificationTest` (5) | ✅ |
+
+## Phase 1 — Modules, stub, ledger, idempotency
+
+| Plan | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 1.1 | Normalized contracts, ports | Java records in core; no `toString()` that prints payload | `ContractShapeTest` (6) | 🧪 |
+| 1.2 | Partitioned append-only ledger | V1 migration, monthly range partitions, rules that make `UPDATE`/`DELETE` no-ops, partition job | `LedgerPersistenceIT` (1), `PartitionMaintenanceIT` (3) | ✅ §1.1 |
+| 1.3 | Stub provider | Deterministic output and usage; failure directive `[[stub:fail=MODE]]` | `StubAdapterTest` (6), `StubProviderContractTest` (8) | ✅ §3.1 |
+| 1.4 | `POST /api/v1/chat`, JWT + RBAC | Spring Security resource server; issuer, audience, expiry, skew; `GATEWAY_CONSUMER` role | `ChatEndpointIT` (8) | ✅ §1.1, §1.3 |
+| 1.5 | Tenant isolation, cross-tenant 404 | Tenant only from the token; tenant in every repository signature; unknown body fields rejected | `TenantIsolationIT` (4) **blocking**, `RepositoryRulesTest` (2) | ✅ §1.3 |
+| 1.6 | Idempotency claims | Unique-constraint claim; states `IN_PROGRESS`/`COMPLETED`/`UNKNOWN_OUTCOME`; replay, 409, 422 | `IdempotencyRaceIT` (3) **blocking**, `IdempotencyPolicyTest` (3) | ✅ §1.2 |
+| 1.7 | One ledger row per terminal path | Every terminal status enumerated; the build fails on a new status with no row | `LedgerCompletenessTest` (16) **blocking** | ✅ §1.1 |
+| 1.8 | One error shape; separate probes | `ApiError` from controllers and security filters; liveness checks nothing external | `ErrorShapeIT` (2), `ProbeSeparationIT` (2) | ✅ §1.4 |
+
+## Phase 2 — Prompt registry, template safety, outbox
+
+| Plan | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 2.1 | Immutable checksummed versions | V2 migration; a trigger raises on content `UPDATE` | `PromptImmutabilityIT` (5) | ✅ §2.1 |
+| 2.2 | One `ACTIVE` per tenant per prompt | Partial unique index | inside `PromptImmutabilityIT` (no separate `PromptUniquenessIT`) | 🧪 |
+| 2.3 | Template safety | `{{name}}` substitution only; schema-checked variables; unknown variables rejected; system prompt only for `PROMPT_ADMIN` | `TemplateSafetyTest` (37) **blocking** | ✅ §2.2 |
+| 2.4 | Register / list / diff, roles | `PROMPT_OWNER` / `PROMPT_ADMIN` | `PromptRegistryIT` (5) | ✅ §2.1 |
+| 2.5 | Promotion transaction | Row lock, checksum check, optimistic expected-active version, audit event | `PromotionTransactionIT` (4), `PromotionPolicyTest` (7) | ✅ §2.3 |
+| 2.6 | Transactional outbox | Event written in the same transaction as the ledger row; payload text-free | `OutboxTransactionalIT` (2), `OutboxPayloadPrivacyTest` (2) | ✅ §2.3 |
+| 2.7 | Ledger carries prompt id, version, hash | Resolved-prompt hash on the row | `LedgerCompletenessTest`, `PromotionTransactionIT` | ✅ §2.3 |
+
+## Phase 3 — First real provider and cost
+
+| Plan | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 3.1 | OpenAI adapter and contract suite | Spring AI's low-level `OpenAiApi` on the JDK HttpClient with explicit timeouts; a custom error handler that reads status and error code, never the body. `OpenAiChatModel` is not used, because its default retry re-sends after a timeout | `ProviderAContractIT` (15, local fake server), `SpringAiDefaultRetryHazardTest` (1) | ✅ §3.4 |
+| 3.2 | Catalogue and versioned prices | V3 migration; `token_encoding` column; a trigger blocks price edits; seeded list price `openai-list-2024-07` | `CatalogueTest` (6), `CatalogueIT` (4) | ✅ §3.3 |
+| 3.3 | `BigDecimal` cost engine | Input, cached and output priced per 1k tokens, rounded once (scale 8, HALF_EVEN); ArchUnit bans `double`/`float` in money packages | `CostArithmeticTest` (6), `CoreIsFrameworkFreeTest` | ✅ §3.2 |
+| 3.4 | Usage provenance | `PROVIDER_REPORTED` or `ESTIMATED`; unknown outcome means a null actual cost; pricing version on every row | `UsageProvenanceTest` (5) | ✅ §3.2 |
+| 3.5 | Failure classification | `ProviderFailure` sealed type plus `FailureClassifier`; the executor retries only failures that provably did not run | `FailureClassificationTest` (18) | ✅ §3.1 |
+| 3.6 | Post-send timeout never retried | Whole app against a fake OpenAI that answers late, 3 attempts allowed: one request seen; the key is held, so a resubmission gets 409 | `UnknownOutcomeIT` (2) **blocking** | ✅ §3.1 |
+| 3.7 | CI with no keys | Local fake HTTP servers; key-dependent tests are skipped or tag-excluded | full build green without a key | ✅ |
+| 3.8 | Live run (PROPOSED, run with your go-ahead) | `LiveRunIT`, tagged `openai`, excluded by default; 6 calls; figures from the ledger | `LiveRunIT` (1, opt-in); `LIVE_RUN_REPORT.md` | ✅ §3.4 |
+
+**Deviations in Phase 3 (recorded in ADR-15 / `SCHEMA_DESIGN.md`):**
+- `providerModelId` was added to the normalized request.
+- The `supports_*` booleans were replaced by `capabilities[]`.
+- Failover to a second model moved to Phase 4.
+- A request with no eligible model returns 503 and writes a ledger row.
+
+**Defect found and fixed during manual testing:** the packaged jar could not start (snakeyaml was
+missing at runtime) because a test-scoped `spring-boot-starter` in `gateway-api/pom.xml` overrode the
+compile-scope one. The tests had masked it.
+
+---
+
+## Phase 4 — Cache, budget reservation, resilience, semantic cache, HNSW sweep
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 4.1 | Exact cache, L1 and L2 | Caffeine L1 plus encrypted Redis L2 (AES-256-GCM, cache key as AAD, TTL); key covers every request field | `CacheKeyCompletenessTest` (6), `CacheControlsIT` (11), `L1CacheIT` (3) | ✅ §4.1 |
+| 4.2 | Budget gate and reservation | Postgres `FOR UPDATE`, commit, versioned Redis projection, then the provider; eligibility before the cache, reservation after a miss | `BudgetArithmeticTest` (11), `BudgetStoreIT` (7), `ReservationOrderingTest` (4), `ReservationSequenceIT` (4) | ✅ §4.2 |
+| 4.3 | Budget fails closed | Projection failure gives 503 `GOVERNANCE_UNAVAILABLE`, provider never called; budget is a readiness dependency | `ProjectionFailureIT` (3), `RedisConnectorTest` (2) | ✅ §4.3 |
+| 4.4 | Cache fails open | Cache errors degrade to a miss, ledger `cache_tier = DEGRADED`; L1 still serves | `CacheFailOpenIT` (3) | ✅ §4.4 |
+| 4.5 | Reconciler | Releases unprojected reservations, holds stranded ones as unknown, settles at the estimate after a window, marks stale claims unknown, rebuilds the snapshot | `ReconciliationIT` (4) | ✅ §4.5 |
+| 4.6 | Breaker, bulkhead, failover, tenant cap | Resilience4j used programmatically per model; failover only for not-sent and retryable | `ConcurrencyIsolationIT` (3), `OverloadResponseTest` (3) | ✅ §4.6 |
+| 4.7 | Semantic cache | pgvector, UNLOGGED, tenant filter inside the SQL, opt-in per tenant and class, prohibited classes in code | `SemanticCacheIT` (5), `VectorTenantIsolationIT` (3) **blocking**, `SemanticCacheProhibitionTest` (6), `SemanticCacheEndpointIT` (4) | ✅ §4.7 |
+| 4.8 | HNSW sweep | Real `text-embedding-3-small` embeddings, 10,000 vectors; result in `docs/HNSW_SWEEP.md` | `HnswSweepSmokeIT` (1), `SweepCorpusTest` (2); full sweep opt-in | ✅ §4.8 |
+| 4.9 | Operator endpoints | `PUT/GET /api/v1/admin/budgets/{tenant}`, `DELETE /api/v1/admin/cache/{tenant}`, role `GATEWAY_OPERATOR`, audited | `ReservationSequenceIT`, `CacheControlsIT` | ✅ §4.2, §4.9 |
+| 4.10 | Ledger completeness | 27 cases; new statuses need a `FLOWS.md` §10 row | `LedgerCompletenessTest` (27) **blocking** | ✅ §4.10 |
+| 4.11 | Config default budget | A tenant with no `budget_limit` row gets the application.yml HARD_STOP default | `BudgetStoreIT` | 🧪 |
+
+**Deviations in Phase 4 (recorded in `FLOWS.md`, `SYSTEM_DESIGN.md`, `SCHEMA_DESIGN.md`):**
+- The reconciler **holds** a projected-but-expired, never-settled reservation as `UNKNOWN_OUTCOME` instead of
+  releasing it, because release would return capacity for a call that may have run. Settles at the estimate
+  after a policy window.
+- The semantic cache is never consulted for a registry prompt, on top of the task-class prohibition, because the
+  sweep measured that similarity does not separate a different question from a paraphrase.
+- A limit change commits first and then refreshes the projection; the Lua script applies a snapshot only if it
+  is newer by (window, usage version, limit updated-at).
+- The Redis connector connects lazily, rejects commands when disconnected, has a 1 s connect timeout and a 1 s
+  back-off after a failed connect.
+- Every vector lookup sets `hnsw.iterative_scan` and reads it back (`COALESCE(current_setting(..., true), '(unset)')`)
+  and refuses to run without it.
+- A cache hit carries pricing provenance and a not-charged attribution.
+- Chosen HNSW parameters: `m = 16`, `ef_construction = 200`, `ef_search = 40`.
+
+**Defects found and fixed:**
+- `ModelGuards.accepting()`: readiness treated a `FORCED_OPEN` breaker as healthy (found by `ConcurrencyIsolationIT`).
+- Two `@DynamicPropertySource` methods registering the same property do not compose; the base class now registers
+  env-style names and `application-it.yml` supplies defaults.
+- A semantic-cache lookup could silently run without `iterative_scan` outside a transaction; now verified per lookup.
+
+**Manual-testing note.** The kill-mid-call capture (§4.5) was interrupted once and resumed; the reservation had
+already passed its policy window when inspected, so the hold and the settlement appear together.
+
+**Spend.** Corpus embedding 182,984 tokens, about $0.0037 at list price, against the $0.05 cap for Phases 4 to 7.
+
+---
+
+## Totals at the end of Phase 4
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 126 | — |
+| gateway-adapters | 27 | 71 (3 skipped without a key) |
+| gateway-api | 37 | 54 (+1 opt-in `LiveRunIT`) |
+
+## How to update this file at the end of a phase
+
+1. Run `./mvnw -B -ntp clean install`, then copy the per-class counts from the
+   `target/*-reports/*.txt` files.
+2. Fill in the phase's table: plan item, how it was built, real test names, and manual status.
+3. Capture real requests and responses for the new features in `FEATURE_TESTING_GUIDE.md`, then mark
+   Manual ✅.
+4. Record deviations and any defect found.

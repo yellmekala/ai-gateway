@@ -3,10 +3,14 @@ package com.explore.aigateway.adapters.persistence.idempotency;
 import com.explore.aigateway.core.idempotency.IdempotencyRecord;
 import com.explore.aigateway.core.idempotency.IdempotencyState;
 import com.explore.aigateway.core.idempotency.IdempotencyStore;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,9 +18,11 @@ import java.util.UUID;
 public class JpaIdempotencyStore implements IdempotencyStore {
 
     private final IdempotencyJpaRepository repository;
+    private final JdbcClient jdbc;
 
-    public JpaIdempotencyStore(IdempotencyJpaRepository repository) {
+    public JpaIdempotencyStore(IdempotencyJpaRepository repository, DataSource dataSource) {
         this.repository = repository;
+        this.jdbc = JdbcClient.create(dataSource);
     }
 
     /**
@@ -51,5 +57,23 @@ public class JpaIdempotencyStore implements IdempotencyStore {
     @Transactional
     public void release(String tenantId, String key) {
         repository.deleteInProgress(tenantId, key);
+    }
+
+    /** Reconciler-only scan, deliberately outside the tenant-scoped repository. */
+    @Override
+    @Transactional
+    public List<IdempotencyRecord> markStaleInProgressUnknown(Instant claimedBefore, Instant at) {
+        return jdbc.sql("""
+                        UPDATE idempotency_record
+                           SET state = 'UNKNOWN_OUTCOME', completed_at = :at
+                         WHERE state = 'IN_PROGRESS' AND claimed_at < :before
+                     RETURNING tenant_id, idempotency_key, request_fingerprint, claimed_at, expires_at
+                        """)
+                .param("at", at.atOffset(ZoneOffset.UTC))
+                .param("before", claimedBefore.atOffset(ZoneOffset.UTC))
+                .query((rs, n) -> new IdempotencyRecord(rs.getString("tenant_id"), rs.getString("idempotency_key"),
+                        rs.getString("request_fingerprint"), IdempotencyState.UNKNOWN_OUTCOME, null,
+                        rs.getTimestamp("claimed_at").toInstant(), rs.getTimestamp("expires_at").toInstant()))
+                .list();
     }
 }

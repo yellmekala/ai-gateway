@@ -61,7 +61,21 @@
         </dependency>
 
         <dependency>
-            <!-- Required: Resilience4j annotations are implemented as aspects
+            <!-- Phase 4: breaker and bulkhead per provider-model, used programmatically from
+                 the invocation flow. Not the annotations: retry and breaker accounting are
+                 driven by FailureClassification, which an annotation cannot see (ADR-12). -->
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+            <version>${resilience4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-bulkhead</artifactId>
+            <version>${resilience4j.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Test scope: only the Phase 0 aspect-order spike uses the annotations.
+                 Resilience4j annotations are implemented as aspects
                  and silently do nothing without AOP on the classpath. -->
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-aop</artifactId>

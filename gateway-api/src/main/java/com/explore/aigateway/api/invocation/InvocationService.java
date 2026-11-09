@@ -2,6 +2,19 @@ package com.explore.aigateway.api.invocation;
 
 import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.error.GatewayException;
+import com.explore.aigateway.api.resilience.ModelGuards;
+import com.explore.aigateway.core.budget.BudgetGate;
+import com.explore.aigateway.core.budget.BudgetUsage;
+import com.explore.aigateway.core.budget.GovernanceUnavailableException;
+import com.explore.aigateway.core.budget.Reservation;
+import com.explore.aigateway.core.budget.ReservationState;
+import com.explore.aigateway.core.cache.CacheIdentity;
+import com.explore.aigateway.core.cache.CacheKeys;
+import com.explore.aigateway.core.cache.CacheTier;
+import com.explore.aigateway.core.cache.CachedResponse;
+import com.explore.aigateway.core.cache.ResponseCache;
+import com.explore.aigateway.core.cache.SemanticCache;
+import com.explore.aigateway.core.concurrency.TenantConcurrencyLimiter;
 import com.explore.aigateway.core.cost.UsageAttribution;
 import com.explore.aigateway.core.idempotency.ClaimOutcome;
 import com.explore.aigateway.core.idempotency.IdempotencyPolicy;
@@ -12,6 +25,7 @@ import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.Message;
+import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
 import com.explore.aigateway.core.invocation.RequestFingerprint;
 import com.explore.aigateway.core.invocation.UsageReport;
@@ -40,35 +54,35 @@ import org.springframework.transaction.support.TransactionOperations;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Runs one governed invocation: idempotency, prompt resolution (Phase 2), model selection from the
- * catalogue, the provider call with classification-driven retry, cost attribution (Phase 3), and the
- * ledger with its outbox event.
- * <p>
- * The order is the design, so it is worth stating:
+ * Runs one governed invocation. The order is the design (FLOWS.md flows 1 to 5), so it is stated:
  * <ol>
- *   <li>Claim the idempotency key, in its own committed transaction. Nothing chargeable happens
- *       before this, and a concurrent duplicate sees the claim at once.</li>
- *   <li>Select the model from the catalogue and estimate the call. No eligible model is a terminal
- *       outcome with its own ledger row.</li>
- *   <li>Call the provider with no database transaction open. Holding a connection or a row lock
- *       across a network call is how a slow provider becomes a pool outage.</li>
- *   <li>Write the ledger row, its outbox event, and the key's terminal state in one transaction.</li>
+ *   <li>Claim the idempotency key in its own committed transaction.</li>
+ *   <li>Select the model from the catalogue. Routing comes before the cache because the model is
+ *       part of the cache key; it reads only the catalogue.</li>
+ *   <li><b>Budget eligibility, before the cache.</b> A tenant over a hard limit is told so even when
+ *       the answer would have been free.</li>
+ *   <li>Exact cache (L1, then L2), then the semantic cache if this tenant and task class opted in. A
+ *       hit takes no reservation. A cache failure is a miss marked DEGRADED: the cache fails open.</li>
+ *   <li>Tenant concurrency cap.</li>
+ *   <li><b>Reservation, after the miss and immediately before the call:</b> Postgres
+ *       {@code FOR UPDATE}, commit, synchronous projection to Redis. If the projection fails the
+ *       provider is never called (GOVERNANCE_UNAVAILABLE): budget fails closed.</li>
+ *   <li>The provider call, behind the per-model bulkhead and breaker, with classification-driven
+ *       retry; then failover to a fallback-eligible model, only after NOT_SENT or an exhausted
+ *       RETRYABLE_FAILURE. Never after an unknown outcome (ADR-12).</li>
+ *   <li>One transaction: ledger row, outbox event, reservation settled, released or held, and the
+ *       key's terminal state. Then, best effort, the budget projection and the cache write.</li>
  * </ol>
- * A prompt call is resolved before step 1. An unknown prompt or a bad variable is a client error,
- * like a malformed body: nothing was attempted, so it claims no key and writes no ledger row.
- * Every path that reaches step 3 writes exactly one ledger row. The two that never reach it, a
- * concurrent duplicate (409) and a key reused with a different body (422), are not invocations: no
- * work was attempted and nothing was charged, which is what {@code FLOWS.md} section 5 specifies.
- * <p>
- * Retry belongs to {@link ProviderExecutor} and is decided per failure from its
- * {@link FailureClassification}: only NOT_SENT and RETRYABLE_FAILURE are repeated. An unknown outcome
- * is attempted once, recorded with a null actual cost, and holds its key so nobody retries blind
- * (ADR-12). There is no failover to a second model yet; that arrives with Phase 4.
+ * No database transaction is open during the provider call. Every path that claims a key writes
+ * exactly one ledger row.
  */
 @Service
 public class InvocationService {
@@ -87,36 +101,22 @@ public class InvocationService {
     private final TransactionOperations transactions;
     private final Clock clock;
     private final String policyVersion;
+    private final Governance g;
 
     @Autowired
-    public InvocationService(IdempotencyStore idempotencyStore,
-                             IdempotencyPolicy idempotencyPolicy,
-                             LedgerStore ledgerStore,
-                             OutboxStore outboxStore,
-                             PromptStore promptStore,
-                             ModelRouter router,
-                             ProviderRegistry providers,
-                             ProviderExecutor executor,
-                             TokenEstimator estimator,
-                             TransactionOperations transactions,
-                             Clock clock,
-                             GatewayProperties properties) {
+    public InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy,
+                             LedgerStore ledgerStore, OutboxStore outboxStore, PromptStore promptStore,
+                             ModelRouter router, ProviderRegistry providers, ProviderExecutor executor,
+                             TokenEstimator estimator, TransactionOperations transactions, Clock clock,
+                             GatewayProperties properties, Governance governance) {
         this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
-                estimator, transactions, clock, properties.policyVersion());
+                estimator, transactions, clock, properties.policyVersion(), governance);
     }
 
-    InvocationService(IdempotencyStore idempotencyStore,
-                      IdempotencyPolicy idempotencyPolicy,
-                      LedgerStore ledgerStore,
-                      OutboxStore outboxStore,
-                      PromptStore promptStore,
-                      ModelRouter router,
-                      ProviderRegistry providers,
-                      ProviderExecutor executor,
-                      TokenEstimator estimator,
-                      TransactionOperations transactions,
-                      Clock clock,
-                      String policyVersion) {
+    InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy, LedgerStore ledgerStore,
+                      OutboxStore outboxStore, PromptStore promptStore, ModelRouter router, ProviderRegistry providers,
+                      ProviderExecutor executor, TokenEstimator estimator, TransactionOperations transactions,
+                      Clock clock, String policyVersion, Governance governance) {
         this.idempotencyStore = idempotencyStore;
         this.idempotencyPolicy = idempotencyPolicy;
         this.ledgerStore = ledgerStore;
@@ -129,6 +129,12 @@ public class InvocationService {
         this.transactions = transactions;
         this.clock = clock;
         this.policyVersion = policyVersion;
+        this.g = governance;
+    }
+
+    /** The per-request facts every ledger row needs. */
+    private record Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
+                        UUID correlationId, Instant started) {
     }
 
     public InvocationResult invoke(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
@@ -145,6 +151,7 @@ public class InvocationService {
         if (conflict.isPresent()) {
             return resolveConflict(tenant, idempotencyKey, command, conflict.get(), correlationId, started);
         }
+        Call call = new Call(tenant, idempotencyKey, command, promptRef, correlationId, started);
 
         List<Message> messages = resolved == null ? command.messages() : resolved.messages();
         GenerationSettings settings = resolved == null ? command.settings() : resolved.settings();
@@ -152,55 +159,227 @@ public class InvocationService {
         try {
             routed = router.route(messages, settings, clock.instant());
         } catch (NoEligibleModelException noModel) {
-            // Nothing was sent and nothing is owed; the row records that the call was refused here.
-            UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId,
-                    InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
-                    Route.unrouted(noModel), UsageAttribution.notCharged(), started, null);
+            UUID ledgerId = finish(call, InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
+                    Route.unrouted(noModel), UsageAttribution.notCharged(), null, null, null);
             log.warn("Invocation {} found no eligible model: {}", correlationId, noModel.reasons());
             throw new GatewayException(HttpStatus.SERVICE_UNAVAILABLE, "NO_ELIGIBLE_MODEL",
                     "No configured model can take this request: " + String.join("; ", noModel.reasons()),
                     correlationId, ledgerId);
         }
+        Route route = Route.of(routed, 1, false);
+        UsageAttribution unspent = UsageAttribution.forOutcome(routed, ExecutionCertainty.NOT_EXECUTED, null, null,
+                estimator);
 
-        NormalizedCompletionRequest request = new NormalizedCompletionRequest(command.taskClass(),
-                routed.model().modelKey(), routed.model().providerModelId(), promptRef.id(), promptRef.version(),
-                promptRef.hash(), messages, settings);
-        ProviderExecutor.Outcome outcome = executor.execute(providers.get(routed.model().provider()), request);
-        Route route = Route.of(routed, outcome.attempts());
+        // Budget eligibility comes before the cache: quota is never silently elastic for cached traffic.
+        BudgetGate.Eligibility eligibility;
+        try {
+            eligibility = g.budget().eligibility(tenant.tenantId(), clock.instant());
+        } catch (GovernanceUnavailableException e) {
+            throw governanceUnavailable(call, route, unspent, null, null, e);
+        }
+        if (eligibility instanceof BudgetGate.Eligibility.Blocked blocked) {
+            throw budgetBlocked(call, route, unspent, null, blocked.resetsAt());
+        }
 
-        return switch (outcome) {
+        NormalizedCompletionRequest request = request(command, routed, promptRef, messages, settings);
+        String cacheKey = CacheKeys.exact(CacheIdentity.of(tenant.tenantId(), request, policyVersion));
+        boolean degraded = false;
+        try {
+            Optional<ResponseCache.Hit> hit = g.cache().get(tenant.tenantId(), cacheKey);
+            if (hit.isPresent()) {
+                return cacheHit(call, route, unspent, hit.get().response(), hit.get().tier(),
+                        InvocationStatus.CACHE_HIT_EXACT);
+            }
+        } catch (RuntimeException e) {
+            degraded = true;
+            log.warn("Invocation {}: exact cache unavailable, continuing without it ({})", correlationId,
+                    e.getClass().getSimpleName());
+        }
+
+        SemanticProbe probe = null;
+        // Never for a registry prompt. A template with variables is the case similarity gets wrong: the
+        // template dominates the embedding, so the nearest stored request is almost always the same
+        // template with a different account, amount or month. Measured in docs/HNSW_SWEEP.md: at no
+        // threshold from 0.80 to 0.99 was more than 2.2 percent of hits the same question. The exact
+        // cache, keyed by the resolved prompt checksum, still serves a genuine repeat.
+        if (command.prompt() == null && g.semanticPolicy().appliesTo(tenant.tenantId(), command.taskClass())) {
+            try {
+                probe = SemanticProbe.of(g, tenant, request, policyVersion);
+                Optional<SemanticCache.Hit> hit = g.semanticCache().lookup(probe.query(routed.model().modelKey(),
+                        g.semanticPolicy().thresholdFor(tenant.tenantId()), command));
+                if (hit.isPresent()) {
+                    return cacheHit(call, route, unspent, hit.get().response(), CacheTier.SEMANTIC,
+                            InvocationStatus.CACHE_HIT_SEMANTIC);
+                }
+            } catch (RuntimeException e) {
+                degraded = true;
+                probe = null;
+                log.warn("Invocation {}: semantic cache unavailable, continuing without it ({})", correlationId,
+                        e.getClass().getSimpleName());
+            }
+        }
+        String cacheTier = degraded ? CacheTier.DEGRADED.name() : null;
+
+        Optional<TenantConcurrencyLimiter.Permit> permit = g.tenantLimiter().tryAcquire(tenant.tenantId());
+        if (permit.isEmpty()) {
+            UUID ledgerId = finish(call, InvocationStatus.NOT_SENT, ExecutionCertainty.NOT_EXECUTED,
+                    route.withReason("tenant concurrency cap"), unspent, cacheTier, null, null);
+            throw new GatewayException(HttpStatus.TOO_MANY_REQUESTS, "TENANT_CONCURRENCY_LIMIT",
+                    "Too many calls in flight for this tenant. Nothing was sent; retry with the same Idempotency-Key.",
+                    correlationId, ledgerId).retryAfter(1);
+        }
+        try (TenantConcurrencyLimiter.Permit held = permit.get()) {
+            return reserveAndCall(call, routed, request, messages, settings, unspent, cacheTier, cacheKey, probe);
+        }
+    }
+
+    private InvocationResult reserveAndCall(Call call, RoutedModel routed, NormalizedCompletionRequest request,
+                                            List<Message> messages, GenerationSettings settings,
+                                            UsageAttribution unspent, String cacheTier, String cacheKey,
+                                            SemanticProbe probe) {
+        List<RoutedModel> fallbacks = router.fallbacksAfter(routed, messages, settings, clock.instant());
+        // Hold enough for the most expensive model the call may end up on.
+        List<RoutedModel> candidates = new ArrayList<>(fallbacks);
+        candidates.add(routed);
+        RoutedModel costliest = candidates.stream()
+                .max(Comparator.comparing(r -> r.estimatedCost().amountUsd())).orElse(routed);
+        Route route = Route.of(routed, 1, false);
+
+        Reservation reservation;
+        try {
+            BudgetGate.Admission admission = g.budget().admit(call.tenant().tenantId(), call.key(),
+                    routed.model().modelKey(), (long) costliest.estimatedInputTokens() + costliest.outputCeiling(),
+                    costliest.estimatedCost().amountUsd(), clock.instant());
+            if (admission instanceof BudgetGate.Admission.Blocked blocked) {
+                throw budgetBlocked(call, route, unspent, cacheTier, blocked.resetsAt());
+            }
+            reservation = ((BudgetGate.Admission.Admitted) admission).reservation();
+        } catch (GovernanceUnavailableException e) {
+            throw governanceUnavailable(call, route, unspent, cacheTier, e.reservationId(), e);
+        }
+
+        // Provider call; failover only on outcomes that provably did not run.
+        RoutedModel used = routed;
+        NormalizedCompletionRequest usedRequest = request;
+        ProviderExecutor.Outcome outcome = executor.execute(guarded(routed), request);
+        String failoverFrom = null;
+        if (outcome instanceof ProviderExecutor.Outcome.Failed first && first.classification().retryPermitted()) {
+            for (RoutedModel fallback : fallbacks) {
+                if (Duration.between(call.started(), clock.instant()).compareTo(g.callDeadline()) >= 0) {
+                    break;
+                }
+                failoverFrom = routed.model().modelKey() + " (" + first.classification().status() + ": "
+                        + first.classification().reason() + ")";
+                used = fallback;
+                usedRequest = request(call.command(), fallback, call.prompt(), messages, settings);
+                outcome = executor.execute(guarded(fallback), usedRequest);
+                if (!(outcome instanceof ProviderExecutor.Outcome.Failed f) || !f.classification().retryPermitted()) {
+                    break;
+                }
+            }
+        }
+        boolean fallback = failoverFrom != null;
+        Route usedRoute = fallback
+                ? Route.of(used, outcome.attempts(), true).withReason("fallback from " + failoverFrom)
+                : Route.of(used, outcome.attempts(), false);
+
+        switch (outcome) {
             case ProviderExecutor.Outcome.Succeeded ok -> {
                 CompletionResult result = ok.result();
-                UsageAttribution usage = UsageAttribution.forOutcome(routed, result.certainty(), result.usage(),
+                UsageAttribution usage = UsageAttribution.forOutcome(used, result.certainty(), result.usage(),
                         result.output(), estimator);
-                UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId, InvocationStatus.OK,
-                        result.certainty(), route, usage, started, ok.lastAttemptMs());
-                yield new InvocationResult(ledgerId, correlationId, InvocationStatus.OK, result.output(),
-                        usage.asReport(), null);
+                InvocationStatus status = fallback ? InvocationStatus.FALLBACK_OK : InvocationStatus.OK;
+                UUID ledgerId = finish(call, status, result.certainty(), usedRoute, usage, cacheTier, reservation,
+                        ok.lastAttemptMs());
+                remember(call, usedRequest, used, result.output(), fallback ? null : cacheKey, fallback ? null : probe);
+                return new InvocationResult(ledgerId, call.correlationId(), status, result.output(), usage.asReport(),
+                        null, cacheTier);
             }
             case ProviderExecutor.Outcome.Failed failed -> {
                 FailureClassification c = failed.classification();
-                UsageAttribution usage = UsageAttribution.forOutcome(routed, c.certainty(), null, null, estimator);
-                UUID ledgerId = finish(tenant, idempotencyKey, command, promptRef, correlationId, c.status(),
-                        c.certainty(), route, usage, started, failed.lastAttemptMs());
-                log.warn("Invocation {} ended {} after {} attempt(s) on {} ({})", correlationId, c.status(),
-                        failed.attempts(), routed.model().modelKey(), c.reason());
-                throw failureResponse(c, correlationId, ledgerId);
+                UsageAttribution usage = UsageAttribution.forOutcome(used, c.certainty(), null, null, estimator);
+                UUID ledgerId = finish(call, c.status(), c.certainty(), usedRoute, usage, cacheTier, reservation,
+                        failed.lastAttemptMs());
+                log.warn("Invocation {} ended {} after {} attempt(s) on {} ({})", call.correlationId(), c.status(),
+                        failed.attempts(), used.model().modelKey(), c.reason());
+                throw failureResponse(c, call.correlationId(), ledgerId);
             }
-        };
+        }
     }
 
-    /**
-     * The tenant's active version, rendered. A prompt that does not exist, exists only for another
-     * tenant, or has no active version all get the same 404.
-     */
+    private com.explore.aigateway.core.provider.ModelProvider guarded(RoutedModel model) {
+        return g.guards().guard(providers.get(model.model().provider()), model.model().modelKey());
+    }
+
+    private static NormalizedCompletionRequest request(InvocationCommand command, RoutedModel routed, PromptRef prompt,
+                                                       List<Message> messages, GenerationSettings settings) {
+        return new NormalizedCompletionRequest(command.taskClass(), routed.model().modelKey(),
+                routed.model().providerModelId(), prompt.id(), prompt.version(), prompt.hash(), messages, settings);
+    }
+
+    /** Best effort, after the ledger commit: a cache write failure never fails a call that succeeded. */
+    private void remember(Call call, NormalizedCompletionRequest request, RoutedModel used, String output,
+                          String cacheKey, SemanticProbe probe) {
+        if (output == null) {
+            return;
+        }
+        CachedResponse response = new CachedResponse(output, used.model().modelKey(), clock.instant());
+        String key = cacheKey != null ? cacheKey
+                : CacheKeys.exact(CacheIdentity.of(call.tenant().tenantId(), request, policyVersion));
+        try {
+            g.cache().put(call.tenant().tenantId(), key, response);
+        } catch (RuntimeException e) {
+            log.warn("Invocation {}: cache write skipped ({})", call.correlationId(), e.getClass().getSimpleName());
+        }
+        if (probe != null) {
+            try {
+                g.semanticCache().store(probe.entry(used.model().modelKey(),
+                        g.semanticPolicy().thresholdFor(call.tenant().tenantId()), call.command(), response,
+                        clock.instant().plus(g.semanticTtl())));
+            } catch (RuntimeException e) {
+                log.warn("Invocation {}: semantic cache write skipped ({})", call.correlationId(),
+                        e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private InvocationResult cacheHit(Call call, Route route, UsageAttribution unspent, CachedResponse response,
+                                      CacheTier tier, InvocationStatus status) {
+        // No reservation, no provider tokens, no charge. The row says which tier answered, and under
+        // which price list the zero was zero.
+        UUID ledgerId = finish(call, status, ExecutionCertainty.NOT_EXECUTED,
+                new Route(response.modelKey(), route.provider(), "cache " + tier.name().toLowerCase(), false),
+                UsageAttribution.notChargedAt(unspent.pricingVersion(), unspent.region()), tier.name(), null, null);
+        return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name());
+    }
+
+    private GatewayException budgetBlocked(Call call, Route route, UsageAttribution unspent, String cacheTier,
+                                           Instant resetsAt) {
+        UUID ledgerId = finish(call, InvocationStatus.BUDGET_BLOCKED, ExecutionCertainty.NOT_EXECUTED, route, unspent,
+                cacheTier, null, null);
+        long seconds = Math.max(1, Duration.between(clock.instant(), resetsAt).toSeconds());
+        return new GatewayException(HttpStatus.TOO_MANY_REQUESTS, "BUDGET_BLOCKED",
+                "This tenant's budget for the current window is used up. It resets at " + resetsAt + ".",
+                call.correlationId(), ledgerId).retryAfter(seconds);
+    }
+
+    private GatewayException governanceUnavailable(Call call, Route route, UsageAttribution unspent, String cacheTier,
+                                                   UUID reservationId, GovernanceUnavailableException cause) {
+        UUID ledgerId = finish(call, InvocationStatus.GOVERNANCE_UNAVAILABLE, ExecutionCertainty.NOT_EXECUTED,
+                route.withReason("governance unavailable: " + cause.getMessage()), unspent, cacheTier, null, null,
+                reservationId);
+        log.warn("Invocation {}: budget control unavailable, provider not called ({})", call.correlationId(),
+                cause.getMessage());
+        return new GatewayException(HttpStatus.SERVICE_UNAVAILABLE, "GOVERNANCE_UNAVAILABLE",
+                "The budget control is unavailable, so the call was not made. Nothing was sent; retry later with "
+                        + "the same Idempotency-Key.", call.correlationId(), ledgerId).retryAfter(5);
+    }
+
     private ResolvedPrompt resolvePrompt(TenantContext tenant, InvocationCommand.PromptCall call) {
         PromptVersion active = promptStore.findActive(tenant.tenantId(), call.promptId())
                 .orElseThrow(() -> new GatewayException(HttpStatus.NOT_FOUND, "PROMPT_NOT_FOUND",
                         "No active version of this prompt.", null, null));
         if (!active.contentIntact()) {
-            // The database forbids content edits, so this means someone went around it. Refuse
-            // rather than bill a call against content nobody reviewed.
             log.error("Prompt {} v{} content does not match its stored checksum", active.promptId(), active.version());
             throw new GatewayException(HttpStatus.INTERNAL_SERVER_ERROR, "PROMPT_INTEGRITY_FAILURE",
                     "The active prompt version failed its integrity check.", null, null);
@@ -208,10 +387,7 @@ public class InvocationService {
         return active.resolve(call.variables());
     }
 
-    /** Empty when this request now owns the key; otherwise the outcome decided by the row that won. */
     private Optional<ClaimOutcome> claim(TenantContext tenant, String key, String fingerprint, Instant now) {
-        // Two attempts: between our failed insert and our read, the winner may have released the key
-        // (a NOT_SENT failure). The second insert then succeeds or finds the new winner.
         for (int attempt = 0; attempt < 2; attempt++) {
             if (idempotencyStore.tryInsert(tenant.tenantId(), key, fingerprint, now, idempotencyPolicy.expiryFor(now))) {
                 return Optional.empty();
@@ -254,63 +430,100 @@ public class InvocationService {
                 .map(entry -> new UsageReport(entry.inputTokens(), entry.outputTokens(),
                         entry.cachedInputTokens() == null ? 0 : entry.cachedInputTokens(), entry.usageSource()))
                 .orElse(null);
-        // The replay row names the prompt version the original call used, not whatever is active now.
         PromptRef originalPrompt = originalRow
                 .map(e -> new PromptRef(e.promptId(), e.promptVersion(), e.resolvedPromptHash()))
                 .orElse(PromptRef.NONE);
-
-        // It names the model the original call used. Nothing ran now, so nothing is charged now.
-        Route originalRoute = originalRow.map(e -> new Route(e.modelKey(), e.provider(), null)).orElse(Route.NONE);
+        Route originalRoute = originalRow.map(e -> new Route(e.modelKey(), e.provider(), null, false)).orElse(Route.NONE);
 
         UUID ledgerId = UUID.randomUUID();
-        LedgerEntry row = entry(ledgerId, tenant, key, command, originalPrompt, correlationId,
-                InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED, originalRoute,
-                UsageAttribution.notCharged(), started, null);
+        Call call = new Call(tenant, key, command, originalPrompt, correlationId, started);
+        LedgerEntry row = entry(ledgerId, call, InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED,
+                originalRoute, UsageAttribution.notCharged(), null, null, null);
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
         });
         return new InvocationResult(ledgerId, correlationId, InvocationStatus.IDEMPOTENT_REPLAY, null,
-                originalUsage, original.ledgerId());
+                originalUsage, original.ledgerId(), null);
     }
 
-    private UUID finish(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
-                        UUID correlationId, InvocationStatus status, ExecutionCertainty certainty,
-                        Route route, UsageAttribution usage, Instant started, Integer providerMs) {
+    private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
+                        UsageAttribution usage, String cacheTier, Reservation reservation, Integer providerMs) {
+        return finish(call, status, certainty, route, usage, cacheTier, reservation, providerMs,
+                reservation == null ? null : reservation.id());
+    }
+
+    /**
+     * The ledger row, its outbox event, the reservation's fate and the key's terminal state, in one
+     * transaction. The reservation follows execution certainty: executed is settled at the attributed
+     * cost, not executed is released, unknown is held (ADR-12). The projection follows after commit.
+     */
+    private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
+                        UsageAttribution usage, String cacheTier, Reservation reservation, Integer providerMs,
+                        UUID reservationIdOnRow) {
         UUID ledgerId = UUID.randomUUID();
-        LedgerEntry row = entry(ledgerId, tenant, key, command, prompt, correlationId, status, certainty, route,
-                usage, started, providerMs);
+        LedgerEntry row = entry(ledgerId, call, status, certainty, route, usage, cacheTier, providerMs,
+                reservationIdOnRow);
         Instant now = clock.instant();
+        AtomicReference<BudgetUsage> after = new AtomicReference<>();
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
+            if (reservation != null) {
+                switch (certainty) {
+                    case EXECUTED -> after.set(g.budgetStore().settle(reservation.id(), tokens(usage),
+                            usage.actualCostUsd() == null ? reservation.estimatedCostUsd() : usage.actualCostUsd(),
+                            ledgerId, now));
+                    case NOT_EXECUTED -> after.set(g.budgetStore().release(reservation.id(), ReservationState.RELEASED,
+                            now));
+                    case UNKNOWN -> g.budgetStore().holdUnknown(reservation.id(), ledgerId);
+                }
+            }
             switch (idempotencyPolicy.actionFor(status, certainty)) {
-                case COMPLETE -> idempotencyStore.markCompleted(tenant.tenantId(), key, ledgerId, now);
-                case MARK_UNKNOWN -> idempotencyStore.markUnknown(tenant.tenantId(), key, ledgerId, now);
-                case RELEASE -> idempotencyStore.release(tenant.tenantId(), key);
+                case COMPLETE -> idempotencyStore.markCompleted(call.tenant().tenantId(), call.key(), ledgerId, now);
+                case MARK_UNKNOWN -> idempotencyStore.markUnknown(call.tenant().tenantId(), call.key(), ledgerId, now);
+                case RELEASE -> idempotencyStore.release(call.tenant().tenantId(), call.key());
             }
         });
+        if (after.get() != null && !g.budget().projectQuietly(call.tenant().tenantId(), reservation.windowStart(),
+                after.get())) {
+            log.warn("Invocation {}: budget projection after settlement missed; the reconciler will repair it",
+                    call.correlationId());
+        }
         return ledgerId;
     }
 
-    private LedgerEntry entry(UUID ledgerId, TenantContext tenant, String key, InvocationCommand command,
-                              PromptRef prompt, UUID correlationId, InvocationStatus status,
-                              ExecutionCertainty certainty, Route route, UsageAttribution usage, Instant started,
-                              Integer providerMs) {
-        return new LedgerEntry(ledgerId, tenant.tenantId(), tenant.subject(), correlationId, key,
-                command.taskClass(), status,
-                route.modelKey(), route.provider(), route.reason(), false,
-                prompt.id(), prompt.version(), prompt.hash(), policyVersion,
+    private static long tokens(UsageAttribution usage) {
+        return (usage.inputTokens() == null ? 0 : usage.inputTokens())
+                + (long) (usage.outputTokens() == null ? 0 : usage.outputTokens());
+    }
+
+    private LedgerEntry entry(UUID ledgerId, Call call, InvocationStatus status, ExecutionCertainty certainty,
+                              Route route, UsageAttribution usage, String cacheTier, Integer providerMs,
+                              UUID reservationId) {
+        return new LedgerEntry(ledgerId, call.tenant().tenantId(), call.tenant().subject(), call.correlationId(),
+                call.key(), call.command().taskClass(), status,
+                route.modelKey(), route.provider(), route.reason(), route.fallback(),
+                call.prompt().id(), call.prompt().version(), call.prompt().hash(), policyVersion,
                 usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(), usage.source(),
                 usage.estimatedCostUsd(), usage.actualCostUsd(), usage.pricingVersion(), usage.region(),
-                millisSince(started), providerMs, null, certainty, null, RetentionClass.STANDARD, clock.instant());
+                millisSince(call.started()), providerMs, cacheTier, certainty, reservationId, RetentionClass.STANDARD,
+                clock.instant());
     }
 
     private static GatewayException failureResponse(FailureClassification c, UUID correlationId, UUID ledgerId) {
         return switch (c.status()) {
-            case NOT_SENT, RETRYABLE_FAILURE -> new GatewayException(HttpStatus.SERVICE_UNAVAILABLE,
-                    c.status().name(), "The model provider could not be reached. Nothing was processed; "
-                    + "it is safe to retry with the same Idempotency-Key.", correlationId, ledgerId);
+            case NOT_SENT, RETRYABLE_FAILURE -> {
+                boolean overload = ModelGuards.OVERLOADED.equals(c.reason());
+                boolean open = ModelGuards.CIRCUIT_OPEN.equals(c.reason());
+                String code = overload ? ModelGuards.OVERLOADED : open ? "MODEL_UNAVAILABLE" : c.status().name();
+                yield new GatewayException(HttpStatus.SERVICE_UNAVAILABLE, code,
+                        (overload ? "The gateway is at capacity for this model. "
+                                : open ? "The model is temporarily unavailable. "
+                                : "The model provider could not be reached. ")
+                                + "Nothing was processed; it is safe to retry with the same Idempotency-Key.",
+                        correlationId, ledgerId).retryAfter(overload ? 1 : 5);
+            }
             case PROVIDER_CONTRACT_FAILURE -> new GatewayException(HttpStatus.BAD_GATEWAY, c.status().name(),
                     "The model provider returned a response that does not match the contract.", correlationId,
                     ledgerId);
@@ -322,18 +535,54 @@ public class InvocationService {
         };
     }
 
+    /** The embedded final user message and its context digest, computed once and reused for the write. */
+    private record SemanticProbe(String text, float[] vector, String context, String embeddingModel, String tenantId) {
+
+        static SemanticProbe of(Governance g, TenantContext tenant, NormalizedCompletionRequest request,
+                                String policyVersion) {
+            List<Message> messages = request.messages();
+            Message last = messages.get(messages.size() - 1);
+            if (last.role() != MessageRole.USER) {
+                throw new IllegalStateException("semantic cache needs a final user message");
+            }
+            String context = CacheKeys.digest(CacheIdentity.semanticContext(tenant.tenantId(), request, policyVersion));
+            return new SemanticProbe(last.content(), g.embeddings().embed(last.content()), context,
+                    g.embeddings().model(), tenant.tenantId());
+        }
+
+        SemanticCache.Query query(String modelKey, java.math.BigDecimal threshold, InvocationCommand command) {
+            return new SemanticCache.Query(tenantId, command.taskClass(), modelKey, context, embeddingModel, vector,
+                    threshold);
+        }
+
+        SemanticCache.Entry entry(String modelKey, java.math.BigDecimal threshold, InvocationCommand command,
+                                  CachedResponse response, Instant expiresAt) {
+            return new SemanticCache.Entry(tenantId, command.taskClass(), modelKey, context, embeddingModel, threshold,
+                    text, response, vector, expiresAt);
+        }
+
+        @Override
+        public String toString() {
+            return "SemanticProbe[text=<redacted>]";
+        }
+    }
+
     /** Which model the row is about, and why. All null when no model was involved. */
-    private record Route(String modelKey, String provider, String reason) {
+    private record Route(String modelKey, String provider, String reason, boolean fallback) {
 
-        static final Route NONE = new Route(null, null, null);
+        static final Route NONE = new Route(null, null, null, false);
 
-        static Route of(RoutedModel routed, int attempts) {
+        static Route of(RoutedModel routed, int attempts, boolean fallback) {
             String reason = attempts > 1 ? routed.reason() + "; attempts=" + attempts : routed.reason();
-            return new Route(routed.model().modelKey(), routed.model().provider().name(), bounded(reason));
+            return new Route(routed.model().modelKey(), routed.model().provider().name(), bounded(reason), fallback);
         }
 
         static Route unrouted(NoEligibleModelException e) {
-            return new Route(null, null, bounded("no eligible model: " + String.join("; ", e.reasons())));
+            return new Route(null, null, bounded("no eligible model: " + String.join("; ", e.reasons())), false);
+        }
+
+        Route withReason(String why) {
+            return new Route(modelKey, provider, bounded(why), fallback);
         }
 
         private static String bounded(String reason) {
@@ -341,7 +590,6 @@ public class InvocationService {
         }
     }
 
-    /** Prompt identity as the ledger records it; all null for a call that sent raw messages. */
     private record PromptRef(String id, Integer version, String hash) {
 
         static final PromptRef NONE = new PromptRef(null, null, null);

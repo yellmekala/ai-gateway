@@ -65,10 +65,11 @@
         <maven-failsafe-plugin.version>3.2.5</maven-failsafe-plugin.version>
         <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
 
-        <!-- Tests tagged openai call the real provider and cost money (plan 3.8). Excluded by
-             default; run with -Dit.excludedGroups=none -Dit.test=LiveRunIT and the key in the
-             environment. -->
-        <it.excludedGroups>openai</it.excludedGroups>
+        <!-- Tests tagged openai call the real provider and cost money (plan 3.8). Tests tagged
+             sweep run for minutes and, on their first run, embed a corpus with the real model
+             (plan 4.11). Both are excluded by default; run one with -Dit.excludedGroups=none
+             -Dit.test=LiveRunIT (or HnswRecallEvalIT) and the key in the environment. -->
+        <it.excludedGroups>openai,sweep</it.excludedGroups>
     </properties>
 
     <dependencyManagement>

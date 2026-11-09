@@ -26,6 +26,18 @@ public class GatewayException extends RuntimeException {
         this.invocationId = invocationId;
     }
 
+    private Long retryAfterSeconds;
+
+    /** Sets a {@code Retry-After} header: a budget reset, an overload, a tenant cap. */
+    public GatewayException retryAfter(long seconds) {
+        this.retryAfterSeconds = Math.max(1, seconds);
+        return this;
+    }
+
+    public Long retryAfterSeconds() {
+        return retryAfterSeconds;
+    }
+
     public static GatewayException notFound(String what) {
         return new GatewayException(HttpStatus.NOT_FOUND, "NOT_FOUND", what + " not found.", null, null);
     }

@@ -245,10 +245,29 @@ estimate and the actual on the row.
 
 | Condition | Action |
 |---|---|
-| `RESERVED`, `projected_to_cache = FALSE`, older than the grace period | Release; the call never happened |
-| `RESERVED` past `expires_at` | Release; log a variance event |
-| `UNKNOWN_OUTCOME` past the policy window | Terminal decision per policy (settle at estimate, or release with an audit record) — **never silently deleted** |
-| Redis projection drift detected | Rebuild the counter from `budget_window_usage` |
+| `RESERVED`, `projected_to_cache = FALSE`, older than the grace period | Release. The gate refuses before any provider call when the projection fails, so the call never ran. Audited |
+| `RESERVED`, `projected_to_cache = TRUE`, past `expires_at`, never settled | **Hold as `UNKNOWN_OUTCOME`**, mark the idempotency claim unknown, audit. Not released: the process stopped between the gate and settlement, and the provider may have run the call. The first draft released these (ADR-15) |
+| `UNKNOWN_OUTCOME` past the policy window | Settle at the estimate, audited. **Never silently deleted** |
+| Redis projection drift | Rebuild the snapshot from `budget_window_usage` for every tenant with window activity in the last day |
+
+### 4.4 Changes from the first draft (V4)
+
+- **Constraints added:** `ck_budget_bound` (a limit needs a token limit, a cost ceiling, or both),
+  `ck_budget_enforcement`, `ck_budget_window` (60 seconds to 31 days) and `ck_res_state`.
+- **Indexes:** `idx_res_expiry` is partial on `state = 'RESERVED' AND projected_to_cache = TRUE`, the
+  reconciler's stranded-call query. `idx_res_unknown` serves the policy-window query. `idx_window_updated`
+  on `budget_window_usage(updated_at)` serves the "recently active tenants" scan.
+- **The window row may not exist** for the first call in a window, so the reservation transaction does
+  `INSERT ... ON CONFLICT DO NOTHING`, then `SELECT ... FOR UPDATE`, in one transaction.
+- **Lock order** is always the reservation row, then the window row. `reserve` only inserts a new
+  reservation, so it never waits on one: no cycle, no deadlock.
+- **Windows are fixed and epoch-aligned:** `floor(epoch / window_seconds) * window_seconds`, so every
+  replica computes the same window with no coordination. Fixed, not sliding: a burst either side of a
+  boundary can spend close to two windows' worth in a short span. Stated, not hidden.
+- **A reservation holds the worst case:** estimated input plus the output ceiling, which is the
+  model's maximum output unless the caller sets `maxOutputTokens`. In the Phase 3 live run the
+  pre-call estimate was about 4.5 times the settled cost. A caller that sets a realistic
+  `maxOutputTokens` reserves, and so blocks, proportionally less.
 
 ---
 
@@ -470,8 +489,14 @@ SELECT id, response_ciphertext, 1 - (embedding <=> :q) AS similarity
 A negative test asserts that a query in tenant A's context cannot return tenant B's entry even when
 B's entry is the nearest neighbour by a wide margin. That test is release-blocking.
 
-The `m` and `ef_construction` values above are **starting points**, replaced by the Phase 4 sweep
-results and the published recall-versus-latency table.
+**Built as (V4).** The table is `UNLOGGED`: not written to the WAL, so not shipped to streaming replicas or
+included in physical backups, and truncated after a crash. That is the "excluded from backups" control for
+this tier; a logical `pg_dump` still includes its rows, so use `--no-unlogged-table-data`. The extension is
+installed into `public` and referenced schema-qualified (`public.vector`, `OPERATOR(public.<=>)`), so the
+table works whatever schema a migration runs in. The index is `hnsw (embedding vector_cosine_ops) WITH
+(m = 16, ef_construction = 200)`, chosen from the Phase 4 sweep with `hnsw.ef_search = 40` set per lookup:
+see `docs/HNSW_SWEEP.md`. Every lookup also sets `hnsw.iterative_scan = strict_order`, reads it back, and
+refuses to run without it.
 
 **Controls on both cache tiers** (BRD §7): short TTL, encryption at rest, excluded from backups by
 default, per-tenant purge, never an audit source.

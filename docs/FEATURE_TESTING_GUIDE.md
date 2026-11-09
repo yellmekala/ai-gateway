@@ -317,6 +317,184 @@ floor and not a quality judge: a correct paraphrase failed it."*
 
 ---
 
+## Phase 4 — Cache, budget reservation, resilience, semantic cache
+
+Start the app as in section 0, plus two Redis containers (separate, so the two outages are separate)
+and the semantic opt-in for one tenant:
+`--gateway.redis.budget-url=redis://localhost:56379 --gateway.redis.cache-url=redis://localhost:56380
+--gateway.cache.semantic.opt-ins[tenant-a]=SUMMARY,CLASSIFICATION --gateway.cache.semantic.thresholds[tenant-a]=0.90`.
+Captures below are real output from the stub provider. Scripts: `private/scratch/demo4a.sh`, `demo4b.sh`,
+`demo4c.sh` (git-ignored).
+
+### 4.1 Exact cache: miss, hit, and a different setting is a different key
+
+Same body twice, then the same body with `temperature 0.7`:
+
+```json
+{"status":"OK","output":"Stub response …","usage":{"inputTokens":3,"outputTokens":9,"source":"PROVIDER_REPORTED"}}
+{"status":"CACHE_HIT_EXACT","output":"Stub response …","cache":"L1"}
+{"status":"OK", …}
+```
+```sql
+SELECT status, cache_tier, actual_cost_usd, reservation_id IS NOT NULL AS reserved FROM invocation_ledger …;
+-- OK              |    | 0.00000000 | t
+-- CACHE_HIT_EXACT | L1 | 0.00000000 | f      <- no reservation, no provider call
+-- OK              |    | 0.00000000 | t      <- different temperature, different key
+SELECT count(*) FROM budget_reservation …;     -- 2, not 3
+```
+**Proved by:** `CacheKeyCompletenessTest` (6, fails if a request field is missing from the key),
+`CacheControlsIT`, `L1CacheIT`, `ReservationSequenceIT`.
+
+**Interview answer.** *"The cache key is a hash of everything that changes the answer: tenant, model,
+prompt version, messages and settings. A test enumerates the request fields so a new field that is not
+in the key fails the build. A hit writes a ledger row with no reservation, because no capacity was
+used. Caches are the one place I store raw payload, so they are encrypted with AES-256-GCM using the
+cache key as additional authenticated data, short-lived, tenant-namespaced and purgeable."*
+
+### 4.2 Budget: eligibility, reservation, exhaustion
+
+Operator sets a 60-token limit, then the tenant calls until it runs out:
+
+```bash
+curl -s -X PUT localhost:8080/api/v1/admin/budgets/tenant-b -H "Authorization: Bearer $OP" \
+  -H "Content-Type: application/json" -d '{"tokenLimit":60,"windowSeconds":86400,"enforcement":"HARD_STOP"}'
+```
+Calls 0 to 3 returned 200. Call 4:
+```
+HTTP 429   Retry-After: 56337
+{"code":"BUDGET_BLOCKED","message":"This tenant's budget for the current window is used up. It resets at 2026-11-10T00:00:00Z.", …}
+```
+Operator view afterwards: `settledTokens 44, reservedTokens 0, availableTokens 16`. A consumer token on
+the admin endpoint gets **403**. The change is audited: `BUDGET_LIMIT_CHANGED | tenant-b | {"tokenLimit": 60 …}`.
+
+**Proved by:** `BudgetArithmeticTest` (11), `BudgetStoreIT` (7), `ReservationOrderingTest` (4),
+`ReservationSequenceIT` (4).
+
+**Interview answer.** *"Availability is limit minus settled minus active reservations. Reservations
+protect capacity; they are not billed usage, so they are separate columns. Eligibility is checked
+before the cache, so an exhausted tenant is refused even for something cached. The reservation is taken
+only after a cache miss, immediately before the provider call. The refusal carries `Retry-After` and
+the reset time."*
+
+### 4.3 The recoverable dual write, and why it fails closed
+
+Sequence: Postgres `FOR UPDATE` and commit, then a synchronous Redis projection, and only then the
+provider call. There is no transaction across the two stores, so the design is built to recover rather
+than to pretend. Stop the budget Redis and call:
+
+```
+HTTP 503  {"code":"GOVERNANCE_UNAVAILABLE","message":"The budget control is unavailable, so the call was not made. Nothing was sent; retry later with the same Idempotency-Key.", …}
+readiness: {"status":"DOWN","components":{"budget":{"status":"DOWN"}, …}}   HTTP 503
+```
+```sql
+-- GOVERNANCE_UNAVAILABLE | NOT_EXECUTED | (no latency) | 0.00000000 | governance unavailable: budget projection unreachable
+SELECT count(*) FROM budget_reservation WHERE idempotency_key = 'g1-…';    -- 0 (released, none left behind)
+```
+After restarting Redis, readiness returns to 200 and **the same Idempotency-Key is accepted**: it returned
+`OK`. **Proved by:** `ProjectionFailureIT` (3), `RedisConnectorTest` (2).
+
+**Interview answer.** *"Postgres is authoritative, Redis is a fast projection. Redis cannot be in the
+same transaction, so I commit first and project second, and I call the provider only after the
+projection succeeded. If the projection fails the provider is never called and the tenant gets a typed
+503 that is safe to retry. Budget fails closed because the alternative is unbounded spend."*
+
+### 4.4 Cache Redis down fails open
+
+With the cache Redis stopped, three calls all succeeded. The ledger shows `cache_tier = DEGRADED` for the
+two provider calls. The repeat was a `CACHE_HIT_EXACT` from `L1`, the in-process cache, so a Redis outage
+costs the shared tier but not the local one. Readiness stayed `UP`: the cache is not a readiness
+dependency.
+
+**Proved by:** `CacheFailOpenIT` (3). **Interview answer.** *"Redis down is handled opposite ways for the two roles.
+The cache is an optimisation, so it fails open and the response says `DEGRADED`. The budget is control,
+so it fails closed. I kept them deliberately inconsistent, because they are different kinds of thing."*
+
+### 4.5 Reservation stranded by a crash: held, never guessed
+
+Start a 15-second call, kill the app mid-flight, restart with short reconciler timings:
+
+```sql
+-- while in flight:  RESERVED | projected_to_cache = t | estimated_tokens 4114 ; idempotency IN_PROGRESS ; ledger rows 0
+-- after restart:
+SELECT action, actor, details->>'reason' FROM audit_event WHERE tenant_id = 'tenant-crash' ORDER BY created_at;
+-- BUDGET_RESERVATION_STRANDED        | system:reconciler | expired after the gate with no settlement; outcome unknown, capacity held
+-- BUDGET_UNKNOWN_SETTLED_AT_ESTIMATE | system:reconciler | unknown outcome past its policy window; settled at the estimate
+SELECT state FROM idempotency_record …;   -- UNKNOWN_OUTCOME
+```
+Resubmitting the same key gives **409** `IDEMPOTENCY_UNKNOWN_OUTCOME`. After the policy window the
+reservation is `SETTLED` at the estimate (4114 tokens), and the budget view shows `reservedTokens 0,
+settledTokens 4114`. In this capture the window had already elapsed before I looked, so both audit rows
+are visible together.
+
+**Proved by:** `ReconciliationIT` (4). **Interview answer.** *"If the process dies after the gate and
+before settlement, I do not know whether the provider ran. Releasing the reservation would give the
+capacity back for a call that may have been billed. So the reconciler holds it, marks the idempotency
+claim unknown, writes an audit row, and refuses a resubmission with 409. Only after a configured policy
+window does it settle at the estimate, and the audit trail says so."*
+
+### 4.6 Resilience: breaker, failover, bulkhead, per-tenant cap
+
+Six calls that fail on `stub-echo` with a retryable error all returned `FALLBACK_OK` from `stub-echo-b`.
+After five failures the circuit opened, and the next calls are routed with reason
+`fallback from stub-echo (NOT_SENT: CIRCUIT_OPEN)`. Readiness stays `UP`, because one eligible model is
+enough. **Proved by:** `ConcurrencyIsolationIT` (3), `OverloadResponseTest` (3). It exposed a real bug:
+readiness treated `FORCED_OPEN` as healthy, and the fix was `ModelGuards.accepting()`.
+
+**Interview answer.** *"Retry and failover are driven by the failure classification, only for not-sent
+and explicitly retryable failures. A post-send timeout is never failed over. Resilience4j is used
+programmatically, per model, so one slow model cannot take the others down, and a per-tenant concurrency
+cap stops one tenant using every slot."*
+
+### 4.7 Semantic cache: opt-in, tenant-filtered, class-restricted
+
+Tenant A is opted in for SUMMARY. A near-duplicate of an earlier request returned
+`CACHE_HIT_SEMANTIC`. The same shape for CLASSIFICATION returned `OK` twice: it is never served
+semantically. Tenant C asked the identical text and got `OK`, so there is no cross-tenant hit. In
+`semantic_cache_entry` the request bytes begin with `01` plus the IV, which is ciphertext, not text.
+
+**Proved by:** `SemanticCacheIT` (5), `VectorTenantIsolationIT` (3, release-blocking),
+`SemanticCacheProhibitionTest` (6), `SemanticCacheEndpointIT` (4).
+
+**Interview answer.** *"Embeddings weigh wording over identity, so I made the semantic cache opt-in per
+tenant and task class, and prohibited it in code for classification, extraction and reasoning. The
+tenant filter is inside the vector SQL before the ORDER BY, never a post-filter. The table is UNLOGGED,
+so it is not in the WAL or physical backups. Registry prompts never consult it, because a template with
+variables is exactly the case where near-identical requests are different questions."*
+
+### 4.8 HNSW sweep: a measured choice, and a measured reason for opt-in
+
+Full method and tables: `docs/HNSW_SWEEP.md`. On 10,000 real 1,536-dimension embeddings,
+`ef_construction` mattered and `m` did not, so the index is `m = 16, ef_construction = 200` with
+`hnsw.ef_search = 40` per lookup. A filter inside an HNSW query needs `hnsw.iterative_scan`: without it a
+query returned 4.2 of 10 rows at 10% selectivity. Every lookup sets it and reads it back. On templated
+requests the nearest stored request was a different question for 489 of 500 queries, at every threshold
+from 0.80 to 0.99. The corpus is synthetic and templated, so this shows why the cache is opt-in, not how
+free-text traffic behaves. Embedding cost: 182,984 tokens, about $0.0037 at list price.
+
+**Proved by:** `HnswSweepSmokeIT` (1, in CI), `SweepCorpusTest` (2); the full sweep is opt-in
+(`-Dit.excludedGroups=none`).
+
+**Interview answer.** *"I closed my own HNSW tuning gap with a measurement. The result I am proudest of is
+the negative one: no similarity threshold separates a paraphrase from a different question when requests
+differ by an identifier or an amount. So I kept the cache opt-in and measured why."*
+
+### 4.9 Purge
+
+```bash
+curl -s -X DELETE localhost:8080/api/v1/admin/cache/tenant-a -H "Authorization: Bearer $OP"
+# {"tenantId":"tenant-a","exactEntriesRemoved":5,"semanticEntriesRemoved":3}
+```
+The next identical call was a miss (`OK`), and the audit row is `CACHE_PURGED | tenant-a`.
+**Proved by:** `CacheControlsIT` (11). **Interview answer.** *"Purgeable is one of the cache controls, and it
+is audited. It is per tenant and covers both tiers."*
+
+### 4.10 Ledger completeness
+
+`LedgerCompletenessTest` now has 27 cases, including cache hits, governance-unavailable and the budget
+block. Adding a status without a row in `FLOWS.md` §10 and a case here fails the build.
+
+---
+
 ## Defects found while writing this guide
 
 - **The packaged jar did not start** (snakeyaml missing from the runtime classpath).

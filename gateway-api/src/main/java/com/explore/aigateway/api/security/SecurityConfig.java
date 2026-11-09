@@ -57,6 +57,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.GET, "/api/v1/invocations/**")
                         .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
+                        // Platform operator actions: budgets and cache purge (Phase 4).
+                        .requestMatchers("/api/v1/admin/**").hasRole(ROLE_OPERATOR)
                         // Prompt text is readable by the people who author it, not by operators.
                         .requestMatchers("/api/v1/prompts", "/api/v1/prompts/**")
                         .hasAnyRole(PromptAuthoringPolicy.ROLE_OWNER, PromptAuthoringPolicy.ROLE_ADMIN)

@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–3 built; Phases 4–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–4 built; Phases 5–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -45,8 +45,17 @@ catalogue with versioned, immutable prices, a `BigDecimal` cost engine, usage pr
 classification that retries only calls which provably never ran. A timeout after the request was
 sent is recorded as `UNKNOWN_OUTCOME` with no actual cost and is never re-sent; a release-blocking
 test proves one send for one call. Promotion does not yet require an evaluation run (Phase 6),
-nothing publishes the outbox yet (Phase 8), and there is no failover to a second model, budget or
-cache yet (Phase 4). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+nothing publishes the outbox yet (Phase 8). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
+(`FOR UPDATE`, then commit, then a synchronous projection to Redis, which is a recoverable dual write,
+not one transaction across two stores); if the projection fails, the provider is never called. An
+exact cache (in-process, then encrypted in Redis) fails open; the budget fails closed. A reconciler
+resolves reservations that a dead process left behind, holding rather than releasing any that may
+have reached the provider. Per-model circuit breakers and bulkheads, a per-tenant concurrency cap and
+failover that never follows an unknown outcome come with it. An opt-in semantic cache on pgvector,
+refused in code for classification, extraction and reasoning and never consulted for a registry prompt,
+has its tenant filter inside the vector query. The HNSW parameters were chosen from a measured sweep, and
+the same document measures why the cache is opt-in: on templated requests the nearest stored request was a
+different question for 489 of 500 queries (`docs/HNSW_SWEEP.md`, on a synthetic corpus). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.

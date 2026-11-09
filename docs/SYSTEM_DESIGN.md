@@ -88,6 +88,16 @@ Summarisation tolerates approximate reuse; a decision does not.
 
 **Cost.** Lower hit rates than a permissive design would show. The honest number is the useful one.
 
+**Evidence (Phase 4, measured in `docs/HNSW_SWEEP.md`).** On 10,000 real embeddings of templated banking
+requests, the nearest stored request was a different question for 489 of 500 queries, and at no
+similarity threshold from 0.80 to 0.99 were more than 2.2% of hits the same question. A paraphrase scored
+a median of 0.852 against its own source; the same wording about a different account, amount or month
+scored a median of 0.968. Embeddings weigh the wording over the identity of what is asked about, so no
+threshold separates the two. Built in code as a result: the semantic cache is never consulted for a
+registry prompt, which is a template with variables, on top of the task-class prohibition. The corpus is
+synthetic and templated, so this shows why the cache is opt-in. It does not measure behaviour on
+free-text traffic.
+
 ---
 
 ## ADR-6 — Consumers declare capabilities, not models
@@ -239,6 +249,23 @@ roles screen for.
 | "Input tokens" means the same thing everywhere | OpenAI reports cached prompt tokens as a subset of prompt tokens | `UsageReport.inputTokens` is defined as inclusive of cached tokens; the cost engine prices the difference |
 | Every 5xx is retryable | 502, 504 and other 5xx usually come from an intermediary that gave up waiting; the model behind it may have run | Only 408, 429, 500 and 503 are retryable; other 5xx are `UNKNOWN_OUTCOME`. A 429 with `insufficient_quota` is not retryable |
 
+**Phase 4 entries (budget, caches, resilience, vectors):**
+
+| Assumption | What happened | Workaround |
+|---|---|---|
+| A tenant filter inside the vector query gives both isolation and correct results | pgvector's HNSW scan collects `ef_search` candidates and applies the filter afterwards. A tenant whose neighbourhood is crowded with other tenants' entries gets a false miss, or fewer rows than it asked for. With iterative scan off, `VectorTenantIsolationIT` fails: the tenant's own entry is not found | `SET LOCAL hnsw.iterative_scan = strict_order` on every lookup (pgvector 0.8 or later). The lookup reads the setting back on the same connection and refuses to run without it, because `SET LOCAL` outside a transaction block only warns. `docs/HNSW_SWEEP.md` measures the effect |
+| A reservation that outlives its expiry can be released | A projected reservation that was never settled belongs to a call that passed the gate and then stopped. The provider may have run it. Releasing the capacity lets the tenant spend it a second time | The reconciler holds it as `UNKNOWN_OUTCOME`, marks the idempotency claim unknown, and settles at the estimate after the policy window. Only a reservation that was never projected is released. FLOWS.md section 9 records the change from the first draft |
+| Resilience4j annotations give classification-aware accounting | They count exception types. A contract failure and a timeout are both exceptions, and only one means the model is unhealthy | The programmatic API behind a decorator that classifies each failure first. A full bulkhead or an open circuit is classified `NOT_SENT`, so retry and failover are safe |
+| `OPEN` is the only open circuit state | `FORCED_OPEN` is a separate state, and readiness treated a circuit forced open by an operator as healthy. Found by `ConcurrencyIsolationIT` | `ModelGuards.accepting` excludes both |
+| A cache hit needs no budget check | Without one, a tenant over its limit still gets free answers: quota becomes elastic for cached traffic | Eligibility before the cache, the reservation only after a miss (`ReservationOrderingTest`). A hit takes no reservation and writes no budget row |
+| Holding the worst case is cheap | A reservation covers estimated input plus the model's maximum output unless the caller bounds it. In the Phase 3 live run the estimate was about 4.5 times the settled cost, so a tenant is under-served before it is over-spent | The intended direction (ADR-3). A caller that sets `maxOutputTokens` reserves less |
+| A Redis client that times out commands fails fast | Its connect timeout defaults to ten seconds, and a lazy connect behind a lock makes every request thread queue behind one attempt after another when Redis is silent rather than refusing. A refused port fails instantly and hid it | The connector bounds the connect to one second and does not retry for one second after a failure, so a thread fails at once and one thread per interval probes. `RedisConnectorTest` uses a socket that accepts and never answers |
+| A limit change can refresh Redis in the same transaction | An unreachable cache would roll back a durable operator decision, and a refresh at an unchanged usage version was refused as stale | Save and audit, commit, then refresh. A snapshot carrying a later limit change replaces an older one at the same version, and the reconciler rebuilds every tenant whose limit changed recently |
+| The embedding call for a semantic lookup is covered by the ledger | It is not: the lookup embedding is a provider call with no ledger row and no budget charge | A known gap. Semantic caching is opt-in and the cost is small beside a completion. Revisit if it is ever on by default |
+| "Excluded from backups" is a property of the code | For Redis it is a deployment setting. For the semantic table, `UNLOGGED` keeps it out of the WAL, replicas and physical backups, but `pg_dump` includes its rows | A startup check on the cache Redis (advisory, and unknown where `CONFIG` is restricted); `--no-unlogged-table-data` for logical dumps. Both are deployment requirements, not enforced by this repository |
+| A similarity threshold separates a paraphrase from a different question | It does not, for requests that differ by an identifier, an amount or a month: a paraphrase scored a median 0.852 against its own source and a lookalike about another entity 0.968, so at no threshold from 0.80 to 0.99 were more than 2.2% of hits the same question | Registry prompts never consult the semantic cache; opt-in per tenant and class stays; the measurement is in `docs/HNSW_SWEEP.md` (ADR-5) |
+| A fail-open test proves fail-open | One passed against a healthy cache, because its subclass property lost to the base class's. Found because a different assertion in the same test failed | A guard assertion on the precondition; test defaults in a profile file (JAVA_AI_STACK_REFERENCE section 7) |
+
 *(Entries expected in Phases 7 and 11.)*
 
 ---
@@ -326,6 +353,9 @@ Written here so no reader, and no interview answer, overstates the system.
 | "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |
 | "High availability" | Three local replicas share one machine. The cloud deployment is a reference deployment; an HA claim would need multi-AZ topology, RPO/RTO, rollback procedure and regional failure behaviour. |
 | "Microservices platform" | One deployable with enforced internal seams, plus one genuine second process from Phase 8. |
+| "A budget can never be exceeded" | Under `HARD_STOP` a reservation is granted only if the worst case fits, so completed calls stay within the limit. An unknown outcome is held and later settled at its estimate; what the provider really billed for it is never learned. Windows are fixed, so spend can approach two windows' worth across a boundary. `ALERT_ONLY` does not block at all |
+| "The semantic cache saves N%" or any hit rate | No hit rate is measured on real traffic. The HNSW sweep uses a synthetic corpus embedded by the real model; it measures index recall and latency, not business savings |
+| "Tenant-isolated cache, so safe for any task" | The tenant filter is inside the query and tested, but similarity is not identity. Classification, extraction and reasoning are refused in code (ADR-5) |
 | Any cost or latency figure | Nothing published until measured in this repository, from its own ledger rows, on stated hardware. |
 | The sibling project's measured savings | Attributed to that project, and left there. |
 

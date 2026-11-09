@@ -100,12 +100,17 @@
             </exclusions>
         </dependency>
         <dependency>
-            <!-- Lettuce, not Jedis: Spring Data Redis uses Lettuce by default,
-                 so the Lua behaviour verified in this spike is the behaviour
-                 the Phase 4 adapter will actually get. Version from the Boot BOM. -->
+            <!-- Phase 4: compile scope for the budget projection and the L2 cache.
+                 Lettuce directly, not Spring Data Redis: the Lua behaviour verified
+                 in the Phase 0 spike is exactly what the adapter runs, with no
+                 template abstraction in between. Version from the Boot BOM. -->
             <groupId>io.lettuce</groupId>
             <artifactId>lettuce-core</artifactId>
-            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Phase 4: L1 in-process cache. Version from the Boot BOM. -->
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
         </dependency>
     </dependencies>
 

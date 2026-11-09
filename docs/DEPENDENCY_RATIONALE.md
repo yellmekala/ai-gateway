@@ -83,24 +83,38 @@ drop to 3.5.15 and record it here.
 
 ---
 
-## To verify in the Phase 0 spike
+## Phase 0 verification checklist: status
 
-These are assumed, not confirmed. Nothing in the design may depend on them
-until they are checked, and each resolves to a dated row above.
+Assumptions the design depended on, and where each was resolved. Rows are dated when the evidence was
+committed; the test named is the evidence.
 
 | Item | Status |
 |---|---|
-| `CallAdvisor` interface shape compiles as written | `[TO-VERIFY]` |
-| Streaming advisor interface shape | `[TO-VERIFY]` |
-| Both providers return usage metadata | `[TO-VERIFY]` — **stop condition** |
-| `SELECT … FOR UPDATE` correct under concurrency | `[TO-VERIFY]` — **stop condition** |
-| pgvector image starts under Testcontainers | `[TO-VERIFY]` |
-| `SET LOCAL hnsw.ef_search` works | `[TO-VERIFY]` |
-| Redis Lua executes; behaviour under mid-script connection loss | `[TO-VERIFY]` |
-| Resilience4j aspect order, asserted by a test | `[TO-VERIFY]` |
-| JTokkit encodings exist for the initial catalogue | `[TO-VERIFY]` |
-| Singleton Testcontainers suite completes without stalling the IDE | `[TO-VERIFY]` |
+| `CallAdvisor` interface shape compiles as written | Verified 2026-11-09, `AdvisorShapeVerificationTest` |
+| Streaming advisor interface shape | Verified 2026-11-09, `AdvisorShapeVerificationTest` |
+| Both providers return usage metadata | **Partly.** OpenAI verified 2026-11-09 (`OpenAiUsageMetadataIT`, prompt 15 + completion 3 = total 18). Bedrock is not verified and moves to Phase 11. **Stop condition** stays open for it |
+| `SELECT ... FOR UPDATE` correct under concurrency | Verified 2026-11-09, `BudgetReservationConcurrencyIT`, with a control that fails without the lock. Built on in Phase 4 (`BudgetStoreIT`) |
+| pgvector image starts under Testcontainers | Verified 2026-11-09, `ContainersStartIT` |
+| `SET LOCAL hnsw.ef_search` works | Verified 2026-11-09 (Phase 4), `SemanticCacheIT` and `VectorTenantIsolationIT`, on pgvector 0.8.6 |
+| Redis Lua executes; behaviour under mid-script connection loss | Verified 2026-11-09, `RedisLuaProjectionIT`: a client timeout does not undo a script the server applied, which is why the projection is versioned |
+| Resilience4j aspect order, asserted by a test | Verified 2026-11-09, `ResilienceAspectOrderTest`. Phase 4 does not use the aspects at all (below) |
+| JTokkit encodings exist for the initial catalogue | Verified 2026-11-09, `TokenEncodingVerificationTest` |
+| Singleton Testcontainers suite completes without stalling the IDE | Verified 2026-11-09: the full suite runs on one Postgres and one Redis container |
 
-Versions for ArchUnit, jqwik, JTokkit and Resilience4j are not pinned yet.
-They arrive with the increment that first needs them, each verified against
-Maven Central at that moment rather than assumed now.
+Versions for ArchUnit, jqwik, JTokkit and Resilience4j were not pinned at the baseline.
+They arrived with the increment that first needed them, each verified against
+Maven Central at that moment rather than assumed.
+
+---
+
+## Phase 4 additions: verified 2026-11-09
+
+| Dependency | Version | Scope | Why this, and what was not chosen |
+|---|---|---|---|
+| Lettuce (`io.lettuce:lettuce-core`) | 6.6.0.RELEASE, from the Boot BOM | compile, adapters | The budget projection and the L2 cache talk to Redis through Lettuce directly. Phase 0 verified Lua and timeout behaviour on exactly this client, so the adapter runs what was verified. Spring Data Redis was not added: its defaults (commands queue while disconnected) are the opposite of what a fail-closed control needs. The connector rejects commands while disconnected, sets an explicit timeout on every command, and connects lazily so an unreachable Redis never stops the application starting |
+| Caffeine | 3.2.4, from the Boot BOM | compile, adapters | The L1 cache: bounded, with a TTL. Maintenance runs on the calling thread, so the size bound holds when `put` returns and no background pool is used |
+| Resilience4j `circuitbreaker` and `bulkhead` | 2.4.0, pinned in the root pom as before | compile, api | Used through the programmatic API, not annotations and not the Spring Boot starter. An annotation sees an exception type. The breaker here must count by failure classification: a contract failure means the model answered, a timeout means it did not. The starter and AOP stay test-scope, for the Phase 0 aspect-order spike only |
+| pgvector (database extension) | 0.8.6, observed in `pgvector/pgvector:pg16` | runtime | Needs 0.8.0 or later for `hnsw.iterative_scan`. Without it a tenant filter inside the vector query loses recall on a crowded neighbourhood (ADR-15, `VectorTenantIsolationIT`) |
+
+Not added: a Redis client library for the sweep (it needs only Postgres), and any embedding library.
+Embeddings come from the provider's API through the same client as chat.

@@ -9,8 +9,13 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
+import com.explore.aigateway.core.budget.Enforcement;
+import com.explore.aigateway.core.invocation.TaskClass;
+
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Everything the gateway reads from configuration, validated at startup.
@@ -26,7 +31,11 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Security security,
                                 @Valid @NotNull Routing routing,
                                 @Valid @NotNull Provider provider,
-                                @Valid Openai openai) {
+                                @Valid Openai openai,
+                                @Valid @NotNull Budget budget,
+                                @Valid @NotNull Redis redis,
+                                @Valid @NotNull Cache cache,
+                                @Valid @NotNull Resilience resilience) {
 
     public record Idempotency(@NotNull Duration claimTtl) {
     }
@@ -39,7 +48,65 @@ public record GatewayProperties(@NotBlank String policyVersion,
     }
 
     /** {@code maxAttempts} includes the first call; only NOT_SENT and RETRYABLE_FAILURE are ever repeated. */
-    public record Provider(@Min(1) @Max(5) int maxAttempts, @NotNull Duration retryBackoff) {
+    /** {@code callDeadline}: the timeout budget for one logical call, across retries and failover. */
+    public record Provider(@Min(1) @Max(5) int maxAttempts, @NotNull Duration retryBackoff,
+                           @NotNull Duration callDeadline) {
+    }
+
+    /**
+     * The default limit applies to any tenant without its own {@code budget_limit} row: governed by
+     * default, never unlimited by omission.
+     */
+    public record Budget(Long defaultTokenLimit,
+                         BigDecimal defaultCostCeilingUsd,
+                         @Min(60) int windowSeconds,
+                         @NotNull Enforcement defaultEnforcement,
+                         @NotNull Duration reservationTtl,
+                         @NotNull Duration projectionGrace,
+                         @NotNull Duration unknownPolicyWindow,
+                         @NotNull Duration staleClaimAfter,
+                         @NotNull Duration reconcileInterval) {
+    }
+
+    /**
+     * Two endpoints, which may be the same Redis: the budget projection fails closed, the cache fails
+     * open (ADR-3). Pointing them at separate instances keeps a cache problem from looking like a
+     * governance outage.
+     */
+    public record Redis(@NotBlank String budgetUrl, @NotBlank String cacheUrl, @NotNull Duration commandTimeout) {
+    }
+
+    /** {@code encryptionKey}: base64, 32 bytes, from the environment. Blank means an ephemeral key. */
+    public record Cache(String encryptionKey,
+                        @NotNull Duration l1Ttl,
+                        @Min(1) long l1MaxEntries,
+                        @NotNull Duration l2Ttl,
+                        @Valid @NotNull Semantic semantic) {
+
+        @Override
+        public String toString() {
+            return "Cache[l1Ttl=" + l1Ttl + ", l2Ttl=" + l2Ttl + ", encryptionKey=<redacted>]";
+        }
+    }
+
+    public record Semantic(Map<String, List<TaskClass>> optIns,
+                           @NotNull BigDecimal defaultThreshold,
+                           Map<String, BigDecimal> thresholds,
+                           @NotNull Duration ttl,
+                           @Min(1) @Max(1000) int efSearch) {
+    }
+
+    /**
+     * Breaker and bulkhead per provider-model; the tenant cap per replica. {@code bulkheadMaxWait} is
+     * the explicit queue limit: how long a call may wait for a slot before it is refused.
+     */
+    public record Resilience(@Min(1) @Max(100) int breakerFailureRatePercent,
+                             @Min(2) int breakerWindowCalls,
+                             @Min(1) int breakerMinimumCalls,
+                             @NotNull Duration breakerOpenDuration,
+                             @Min(1) int bulkheadMaxConcurrent,
+                             @NotNull Duration bulkheadMaxWait,
+                             @Min(1) int tenantMaxConcurrent) {
     }
 
     /** Read only under the {@code real-provider} profile. The key comes from the environment, never a file in the repo. */

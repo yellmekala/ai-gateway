@@ -35,7 +35,11 @@ public class GatewayExceptionHandler {
 
     @ExceptionHandler(GatewayException.class)
     ResponseEntity<ApiError> gateway(GatewayException ex) {
-        return ResponseEntity.status(ex.status()).body(ex.toApiError());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status());
+        if (ex.retryAfterSeconds() != null) {
+            response.header("Retry-After", Long.toString(ex.retryAfterSeconds()));
+        }
+        return response.body(ex.toApiError());
     }
 
     /** Registry and template rules. Core builds these messages without echoing submitted values. */
