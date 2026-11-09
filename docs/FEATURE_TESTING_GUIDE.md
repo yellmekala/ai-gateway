@@ -1387,7 +1387,15 @@ deletes only rows with `published_at` set and older than the replay window (7 da
 
 Phase 8 added the relay (off by default), two endpoints and a 400 for a malformed `@RequestParam`; it did not change the
 invocation path. The earlier flows are covered by the full automated build, `./mvnw -B -ntp clean install`: **631 tests run, 3
-skipped** (the live ones that need a key). `private/scratch/verify_guide.sh` was **not** re-run for this phase.
+skipped** (the live ones that need a key; they were then run with a key, see 8.10). `private/scratch/verify_guide.sh` was **not** re-run for this phase.
+
+
+### 8.10 The key-gated tests, with the real key
+
+`OpenAiUsageMetadataIT` (3) and `LiveRunIT` (1, through `POST /api/v1/chat`) were run with the key in the process environment only. All pass.
+`LiveRunIT`: 6 calls, 178 input and 19 output tokens, $0.00003810 by the ledger, 5/6 property checks (q5 is a correct paraphrase without the
+expected word, as in `LIVE_RUN_REPORT.md`). Command: `set -a; . ./.env; set +a; ./mvnw -pl gateway-adapters,gateway-api verify -Dtest=NONE
+-Dsurefire.failIfNoSpecifiedTests=false -Dit.test='OpenAiUsageMetadataIT,LiveRunIT' -Dit.excludedGroups=`.
 
 ---
 

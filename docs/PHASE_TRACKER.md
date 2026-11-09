@@ -301,7 +301,7 @@ three containers I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`) were r
 **Spend.** 11 real `gpt-4o-mini` calls in total: the 6 shown, $0.00011925 by the ledger, plus 5 in the discarded first run, $0.00010605. Cumulative about
 $0.0052 of the $0.05 cap for Phases 4 to 8. Tests used no key.
 
-**Not done, said plainly.** `private/scratch/verify_guide.sh` was not re-run for Phase 8 (the invocation path did not change; the automated build covers it).
+**Not done, said plainly.** (Key-gated tests: see the last section of this file.) `private/scratch/verify_guide.sh` was not re-run for Phase 8 (the invocation path did not change; the automated build covers it).
 The full build was run once at default CPU, not on a CPU-limited JVM; see the Phase 7 lesson.
 
 **Disclosure.** No process was stopped by a name pattern. The gateway and the two aggregators were stopped by their recorded PIDs, and only the four containers
@@ -365,3 +365,13 @@ Total 563 run, 3 skipped.
 3. Capture real requests and responses for the new features in `FEATURE_TESTING_GUIDE.md`, then mark
    Manual ✅.
 4. Record deviations and any defect found.
+
+## Phase 8 — key-gated tests, run with the real key (2026-11-10)
+
+After the green key-less build, the opt-in tests were run with `OPENAI_API_KEY` in the process environment only (never printed):
+`OpenAiUsageMetadataIT` 3 of 3 passed (usage metadata on a real call), and `LiveRunIT` 1 of 1 passed through `POST /api/v1/chat`:
+6 calls, 178 input and 19 output tokens, **$0.00003810** by the ledger, 5/6 deterministic property checks. The miss is q5 again: a correct
+paraphrase that lacks the expected word, the same result as the Phase 3 run (`LIVE_RUN_REPORT.md`); it shows a substring property is a floor,
+not a judge. `HnswRecallEvalIT` was not re-run (Phase 4 measurement, paid embeddings, nothing in Phase 8 touches it).
+Extra spend: about $0.00004 for `LiveRunIT` plus 3 tiny metadata calls (not separately measured). Cumulative still about $0.0053 of the $0.05 cap.
+Full status for Phase 8: **631 run, 3 skipped in the key-less build; those 3 and the opt-in `LiveRunIT` pass with a key.**
