@@ -1,6 +1,7 @@
 package com.explore.aigateway.api.config;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -35,7 +36,12 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Budget budget,
                                 @Valid @NotNull Redis redis,
                                 @Valid @NotNull Cache cache,
-                                @Valid @NotNull Resilience resilience) {
+                                @Valid @NotNull Resilience resilience,
+                                @Valid @NotNull Risk risk,
+                                @Valid @NotNull RateLimit rateLimit,
+                                @Valid @NotNull Limits limits,
+                                @Valid @NotNull Egress egress,
+                                @Valid @NotNull DebugCapture debugCapture) {
 
     public record Idempotency(@NotNull Duration claimTtl) {
     }
@@ -107,6 +113,49 @@ public record GatewayProperties(@NotBlank String policyVersion,
                              @Min(1) int bulkheadMaxConcurrent,
                              @NotNull Duration bulkheadMaxWait,
                              @Min(1) int tenantMaxConcurrent) {
+    }
+
+    /**
+     * Injection risk thresholds: a score at or above {@code annotateAt} is let through and flagged, at or
+     * above {@code blockAt} is refused. A tenant in {@code tenants} overrides both.
+     */
+    public record Risk(@NotNull BigDecimal annotateAt, @NotNull BigDecimal blockAt,
+                       Map<String, Thresholds> tenants) {
+
+        public record Thresholds(@NotNull BigDecimal annotateAt, @NotNull BigDecimal blockAt) {
+        }
+    }
+
+    /** Requests per second and burst, per tenant and per replica, independent of the budget. */
+    public record RateLimit(@DecimalMin("0.01") double requestsPerSecond, @Min(1) int burst,
+                            Map<String, Limit> tenants) {
+
+        public record Limit(@DecimalMin("0.01") double requestsPerSecond, @Min(1) int burst) {
+        }
+    }
+
+    /** {@code maxRequestBytes}: the largest request body accepted, checked before the body is parsed. */
+    public record Limits(@Min(1024) int maxRequestBytes) {
+    }
+
+    /**
+     * Where outbound traffic may go. {@code allowLoopbackHttp} exists for local runs and tests against a
+     * fake provider and must stay false anywhere that bills.
+     */
+    public record Egress(@NotEmpty List<@NotBlank String> allowedHosts, boolean allowLoopbackHttp) {
+    }
+
+    /**
+     * Debug capture of prompt text. Off by default. Enabling it without every control stops the process
+     * from starting (CaptureGuard).
+     */
+    public record DebugCapture(boolean enabled, List<String> approvedProfiles, boolean syntheticDataOnly,
+                               String encryptionKey, Duration retention, boolean accessAudit) {
+
+        @Override
+        public String toString() {
+            return "DebugCapture[enabled=" + enabled + ", encryptionKey=<redacted>]";
+        }
     }
 
     /** Read only under the {@code real-provider} profile. The key comes from the environment, never a file in the repo. */

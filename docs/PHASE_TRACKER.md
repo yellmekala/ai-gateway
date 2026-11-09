@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-09, end of Phase 4. Test counts are from the last full
+Last updated: 2026-11-09, end of Phase 5. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -20,7 +20,8 @@ from the real one, the real one is listed.
 | 2 Prompt registry, outbox | `phase2` | 7/7 | green | ✅ §2.1–2.3 | ✅ |
 | 3 Real provider, cost | `phase3` (to tag) | 8/8, 3.8 run with go-ahead | green | ✅ §3.1–3.4 | ✅ pending your commit |
 | 4 Cache, budget, resilience | `phase4` (to tag) | 11/11, with recorded deviations | green | ✅ §4.1–4.10 | ✅ pending your commit |
-| 5–11 | — | — | — | — | ⬜ Phase 5 next, on your go |
+| 5 Masking, risk, privacy, egress, rate limit | `phase5` (to tag) | 8/8, with recorded deviations | green | ✅ §5.1–5.8 | ✅ pending your commit |
+| 6–11 | — | — | — | — | ⬜ Phase 6 next, on your go |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -141,7 +142,44 @@ already passed its policy window when inspected, so the hold and the settlement 
 
 ---
 
-## Totals at the end of Phase 4
+## Phase 5 — Masking, risk policy, privacy, egress, rate limiting
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 5.1 | Pattern detectors and masking | Regex candidates plus checksums (Luhn, IBAN mod 97, SSN rules, Verhoeff for grouped Aadhaar); `[MASKED:TYPE]` tokens; screening runs before cache, embedding and provider | `PatternDetectorTest` (41) | ✅ §5.1 |
+| 5.2 | `security_audit` | V5 table, type and count only, written in the ledger transaction, UPDATE trigger, CHECKs | `SecurityAuditIT` (8) | ✅ §5.2 |
+| 5.3 | Injection classification, allow / annotate / block per tenant | Eight weighted signals by noisy-or; per-tenant inclusive thresholds; a block ends in `RISK_BLOCKED` (422) and releases the key | `RiskPolicyTest` (18) | ✅ §5.3 |
+| 5.4 | No payload in logs, traces or events | Redacting `toString`, no payload in log calls or tags; **blocking** search of logs, meters, tables and error bodies | `PayloadLeakageIT` (2) **blocking** | ✅ §5.4 |
+| 5.5 | Debug capture gate | `CaptureGuard.requireSafe` runs when the `captureGate` bean is built; the context refuses to start | `CaptureGuardTest` (6) **blocking**, `CaptureStartupIT` (3) | ✅ §5.5 |
+| 5.6 | Egress controls | `EgressPolicy` at startup (https, allow-list, no userinfo, public addresses only); pinned hostname verification; no redirects | `EgressControlIT` (9) | ✅ §5.6 |
+| 5.7 | Per-tenant rate limiting | Token bucket per tenant per replica, before the idempotency claim; 429 with `Retry-After`; 413 size limit before parsing | `RateLimitIT` (3), `TenantRateLimiterTest` (7), `RequestSizeLimitIT` (5) | ✅ §5.7 |
+| 5.8 | Ledger completeness | 33 cases; `RISK_BLOCKED` now reachable | `LedgerCompletenessTest` (33) **blocking** | ✅ §5.8 |
+
+**Deviations in Phase 5 (recorded in `FLOWS.md`, `SYSTEM_DESIGN.md`, `SCHEMA_DESIGN.md`):**
+- The plan names `PayloadLeakageTest`; it is `PayloadLeakageIT`, because it needs the whole application.
+- There are no traces yet, so the "traces" part of 5.4 is checked in Phase 10.
+- The capture gate has no writer; only the refusal to start exists.
+- `RATE_LIMITED` and `REQUEST_TOO_LARGE` write no ledger row: they are refused before any write, like a 401.
+- `RISK_BLOCKED` releases the idempotency key so a resubmission is screened again.
+- The idempotency fingerprint hashes the unmasked request; responses are not masked; the rate limiter is per replica.
+
+**Defects found and fixed:**
+- All-zero digit run passed Luhn and was masked as a card (found by the false-positive corpus).
+- `PayloadLeakageIT` sanity threshold was brittle (replaced with assertions on the known log lines).
+
+**Spend.** None this phase. Cumulative $0.0037 of the $0.05 cap for Phases 4 to 7.
+
+---
+
+## Totals at the end of Phase 5
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 198 | — |
+| gateway-adapters | 27 | 80 (3 skipped without a key) |
+| gateway-api | 43 | 75 (+1 opt-in `LiveRunIT`) |
+
+## Totals at the end of Phase 4 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|

@@ -8,12 +8,15 @@ import com.explore.aigateway.core.cache.ResponseCache;
 import com.explore.aigateway.core.cache.SemanticCache;
 import com.explore.aigateway.core.cache.SemanticCachePolicy;
 import com.explore.aigateway.core.concurrency.TenantConcurrencyLimiter;
+import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
+import com.explore.aigateway.core.security.RequestScreen;
+import com.explore.aigateway.core.security.SecurityAuditStore;
 
 import java.time.Duration;
 import java.util.Objects;
 
 /**
- * The Phase 4 controls the invocation flow consults, grouped so the service constructor stays
+ * The Phase 4 and 5 controls the invocation flow consults, grouped so the service constructor stays
  * readable. Every member is required: there is no "budget off" mode outside a test double.
  */
 public record Governance(BudgetGate budget,
@@ -25,7 +28,10 @@ public record Governance(BudgetGate budget,
                          Duration semanticTtl,
                          TenantConcurrencyLimiter tenantLimiter,
                          ModelGuards guards,
-                         Duration callDeadline) {
+                         Duration callDeadline,
+                         RequestScreen screen,
+                         TenantRateLimiter rateLimiter,
+                         SecurityAuditStore securityAudit) {
 
     public Governance {
         Objects.requireNonNull(budget, "budget");
@@ -38,5 +44,8 @@ public record Governance(BudgetGate budget,
         Objects.requireNonNull(tenantLimiter, "tenantLimiter");
         Objects.requireNonNull(guards, "guards");
         Objects.requireNonNull(callDeadline, "callDeadline");
+        Objects.requireNonNull(screen, "screen");
+        Objects.requireNonNull(rateLimiter, "rateLimiter");
+        Objects.requireNonNull(securityAudit, "securityAudit");
     }
 }

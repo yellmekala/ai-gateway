@@ -339,6 +339,30 @@ a cross-tenant negative test. It is not a backup and not an audit source of trut
 authoritative (ADR-11).
 
 ---
+## Phase 5 build notes
+
+Decisions made while building masking, risk policy and privacy. None changes an earlier ADR.
+
+1. **Screen the text as sent, then mask, then everything else.** Injection scoring runs first, because masking
+   would hide the text being judged. Masking runs before routing, so the cache key, the semantic embedding and
+   the provider request are all built from masked text. Two requests that differ only in a card number mask to
+   the same text, and the provider could not tell them apart either, so serving one from the other's cache entry
+   is correct.
+2. **A registry prompt is screened after rendering.** The variable values are the untrusted part. The variable
+   schema's length cap (40 characters in the demo prompt) also bounds how much an injection can say.
+3. **The detection event and the ledger row commit together.** `security_audit` rows are written inside the
+   transaction that writes the ledger row, so a call and its detection record cannot disagree. A blocked call
+   records the injection event only: nothing was masked or used.
+4. **`RISK_BLOCKED` releases the idempotency key.** Completing it would make a resubmission replay as a success
+   and hide the refusal. Releasing it means a resubmission is screened again, and refused again unless the
+   tenant's policy changed.
+5. **Rate limiting happens before the claim and writes nothing.** A flood of refused requests must not become a
+   flood of database rows, so `RATE_LIMITED` and `REQUEST_TOO_LARGE` are refused like a bad token: no key is
+   claimed and no ledger row is written. They are not invocations. Abuse visibility comes from metrics in Phase 10.
+6. **The egress check runs at startup and the HTTP client never follows redirects.** A redirect would carry the
+   request, and its credentials, to a host nobody allow-listed.
+
+---
 ## Honest scope statements
 
 Written here so no reader, and no interview answer, overstates the system.
@@ -346,6 +370,10 @@ Written here so no reader, and no interview answer, overstates the system.
 | Must NOT be claimed | What is actually true |
 |---|---|
 | "DLP" | Pattern-based detection and masking of structured identifiers. Free-form disclosure and novel formats pass through. |
+| "Masking protects personal data" | It masks structured identifiers that pass a checksum or a strict format. Names, addresses and free-form disclosure pass through, and so do obfuscated forms (pinned in `PatternDetectorTest`). Responses are not masked. The idempotency fingerprint is a hash of the unmasked request, kept to detect a reused key; a hash of a low-entropy request can be guessed |
+| "Egress is locked down" | Base URLs are fixed, https only, on an allow-list, resolved to public addresses at startup, never redirected, with TLS hostname verification on. A name that changes its answer between the startup check and a later connect is closed by network controls (egress proxy, security groups) in the reference deployment, not by this code |
+| "Rate limiting protects the provider quota" | A token bucket per tenant per replica. With N replicas a tenant can reach about N times its rate. A shared limiter would put Redis in the request path |
+| "Debug capture is safe" | Only the gate is built. Nothing captures yet. The process refuses to start with capture on unless the environment is approved, data is synthetic, a key is present, retention is at most 24 hours and access auditing is on |
 | "Prompt injection protection" | Risk signalling producing allow/annotate/block. Tool execution is out of scope, so containment cannot be claimed from it. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
 | "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |

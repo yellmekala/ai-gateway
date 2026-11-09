@@ -10,7 +10,11 @@ import com.explore.aigateway.adapters.redis.RedisBudgetProjection;
 import com.explore.aigateway.adapters.redis.RedisConnector;
 import com.explore.aigateway.api.invocation.Governance;
 import com.explore.aigateway.api.resilience.ModelGuards;
+import com.explore.aigateway.adapters.egress.EgressPolicy;
 import com.explore.aigateway.core.audit.AuditStore;
+import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
+import com.explore.aigateway.core.security.RequestScreen;
+import com.explore.aigateway.core.security.SecurityAuditStore;
 import com.explore.aigateway.core.budget.BudgetGate;
 import com.explore.aigateway.core.budget.BudgetLimit;
 import com.explore.aigateway.core.budget.BudgetProjection;
@@ -110,8 +114,9 @@ public class GovernanceWiring {
 
     @Bean
     @Profile("real-provider")
-    EmbeddingProvider openAiEmbeddings(GatewayProperties p) {
+    EmbeddingProvider openAiEmbeddings(GatewayProperties p, EgressPolicy egress) {
         GatewayProperties.Openai o = p.openai();
+        egress.requireAllowed(o.baseUrl());
         return new OpenAiEmbeddingProvider(new OpenAiSettings(o.baseUrl(), o.apiKey(), o.connectTimeout(),
                 o.readTimeout()));
     }
@@ -140,8 +145,9 @@ public class GovernanceWiring {
     @Bean
     Governance governance(BudgetGate gate, BudgetStore store, ResponseCache cache, SemanticCache semanticCache,
                           EmbeddingProvider embeddings, SemanticCachePolicy policy, TenantConcurrencyLimiter limiter,
-                          ModelGuards guards, GatewayProperties p) {
+                          ModelGuards guards, GatewayProperties p, RequestScreen screen,
+                          TenantRateLimiter rateLimiter, SecurityAuditStore securityAudit) {
         return new Governance(gate, store, cache, semanticCache, embeddings, policy, p.cache().semantic().ttl(),
-                limiter, guards, p.provider().callDeadline());
+                limiter, guards, p.provider().callDeadline(), screen, rateLimiter, securityAudit);
     }
 }

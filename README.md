@@ -55,7 +55,13 @@ failover that never follows an unknown outcome come with it. An opt-in semantic 
 refused in code for classification, extraction and reasoning and never consulted for a registry prompt,
 has its tenant filter inside the vector query. The HNSW parameters were chosen from a measured sweep, and
 the same document measures why the cache is opt-in: on templated requests the nearest stored request was a
-different question for 489 of 500 queries (`docs/HNSW_SWEEP.md`, on a synthetic corpus). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+different question for 489 of 500 queries (`docs/HNSW_SWEEP.md`, on a synthetic corpus). Phase 5 screens every request before it can reach a cache or a
+provider: structured identifiers (card numbers by Luhn, IBANs, emails and a few national ids) are masked and
+recorded as type and count only, injection-style text is scored and allowed, flagged or refused per tenant, and
+a release-blocking test searches every log line, metric tag and evidence table for the payload. Provider
+destinations are fixed and checked, an oversized body is refused before it is parsed, each tenant has its own
+rate limit, and the process will not start if debug capture is enabled without its controls. The detectors have
+blind spots, pinned by tests (`PatternDetectorTest`). The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.

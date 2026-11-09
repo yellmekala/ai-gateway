@@ -12,6 +12,7 @@ import java.util.UUID;
  * invocation. The gateway does not keep response text outside its caches (no-payload rule), so a
  * replay confirms the original call and its usage rather than resending its words.
  * {@code cacheTier} is L1, L2 or SEMANTIC on a hit, DEGRADED when the cache failed open, else null.
+ * {@code riskAction} is ANNOTATE when the request was flagged by injection screening and let through, else null.
  */
 public record InvocationResult(UUID invocationId,
                                UUID correlationId,
@@ -19,7 +20,8 @@ public record InvocationResult(UUID invocationId,
                                String output,
                                UsageReport usage,
                                UUID replayOf,
-                               String cacheTier) {
+                               String cacheTier,
+                               String riskAction) {
 
     @Override
     public String toString() {

@@ -1,5 +1,6 @@
 package com.explore.aigateway.api.config;
 
+import com.explore.aigateway.adapters.egress.EgressPolicy;
 import com.explore.aigateway.adapters.persistence.partition.LedgerPartitionMaintenance;
 import com.explore.aigateway.adapters.provider.openai.OpenAiModelProvider;
 import com.explore.aigateway.adapters.provider.openai.OpenAiSettings;
@@ -48,11 +49,13 @@ public class CoreWiring {
 
     @Bean
     @Profile("real-provider")
-    ModelProvider openAiModelProvider(GatewayProperties properties) {
+    ModelProvider openAiModelProvider(GatewayProperties properties, EgressPolicy egress) {
         GatewayProperties.Openai openai = properties.openai();
         if (openai == null) {
             throw new IllegalStateException("profile real-provider needs gateway.openai settings");
         }
+        // A fixed destination, checked before any client exists: a bad base URL stops the start.
+        egress.requireAllowed(openai.baseUrl());
         return new OpenAiModelProvider(new OpenAiSettings(openai.baseUrl(), openai.apiKey(), openai.connectTimeout(),
                 openai.readTimeout()));
     }

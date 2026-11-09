@@ -47,7 +47,8 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             JsonSecurityErrorHandler errors,
-                                            ApiErrorWriter errorWriter) throws Exception {
+                                            ApiErrorWriter errorWriter,
+                                            GatewayProperties properties) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -70,7 +71,10 @@ public class SecurityConfig {
                 .exceptionHandling(e -> e.authenticationEntryPoint(errors).accessDeniedHandler(errors))
                 // Before authentication, so an override attempt is refused even with a valid token.
                 .addFilterBefore(new TenantOverrideRejectionFilter(errorWriter),
-                        AbstractPreAuthenticatedProcessingFilter.class);
+                        AbstractPreAuthenticatedProcessingFilter.class)
+                // Plan 5.6: an oversized body is refused before it is parsed, even for a valid token.
+                .addFilterBefore(new RequestSizeLimitFilter(properties.limits().maxRequestBytes(), errorWriter),
+                        TenantOverrideRejectionFilter.class);
         return http.build();
     }
 

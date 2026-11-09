@@ -93,6 +93,34 @@ gateway:
     bulkhead-max-wait: 100ms
     tenant-max-concurrent: 8
 
+  risk:
+    # Injection risk is a score from 0 to 1. At or above annotate-at the call goes ahead and the response
+    # says it was flagged; at or above block-at it is refused (RISK_BLOCKED). Per tenant:
+    #   tenants: { tenant-x: { annotate-at: 0.10, block-at: 0.50 } }
+    annotate-at: 0.30
+    block-at: 0.80
+    tenants: {}
+  rate-limit:
+    # Per tenant, per replica, separate from the budget. A burst, then a steady rate.
+    requests-per-second: 20
+    burst: 40
+    tenants: {}
+  limits:
+    max-request-bytes: 262144
+  egress:
+    # Provider base URLs must be https, on this list, and resolve to public addresses.
+    allowed-hosts: api.openai.com
+    allow-loopback-http: false
+  debug-capture:
+    # Off. Turning it on without synthetic data, an approved profile, a key, a short retention and
+    # access auditing stops the process from starting. No capture writer exists yet: this is the gate.
+    enabled: false
+    approved-profiles: local,it
+    synthetic-data-only: false
+    encryption-key: ${GATEWAY_CAPTURE_KEY:}
+    retention: 1h
+    access-audit: false
+
 management:
   endpoints:
     web:

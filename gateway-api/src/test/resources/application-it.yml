@@ -13,3 +13,30 @@ gateway:
     # Cached contexts outlive their test class. A background reconciler in one must not repair
     # another's deliberately stranded rows, so tests run the reconciler explicitly.
     reconcile-interval: 1h
+  # Provider tests run against a fake server on loopback. This is the only profile that allows it.
+  egress:
+    allowed-hosts: api.openai.com,localhost,127.0.0.1
+    allow-loopback-http: true
+  risk:
+    tenants:
+      # A deliberately stricter tenant: one moderate signal is enough to refuse.
+      tenant-strict:
+        annotate-at: 0.10
+        block-at: 0.50
+  rate-limit:
+    # Generous: the shared context sees bursts from concurrency tests. Rate-limit behaviour is tested
+    # with the tiny bucket below.
+    requests-per-second: 1000
+    burst: 1000
+    tenants:
+      # Tenants with a tiny bucket, so a test can exhaust one in a few calls. Everyone else is generous.
+      # One per test, so tests that drain a bucket cannot starve each other.
+      tenant-throttled-burst:
+        requests-per-second: 0.2
+        burst: 3
+      tenant-throttled-isolation:
+        requests-per-second: 0.2
+        burst: 3
+      tenant-throttled-budget:
+        requests-per-second: 0.2
+        burst: 3

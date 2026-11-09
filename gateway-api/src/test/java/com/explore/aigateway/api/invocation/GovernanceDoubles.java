@@ -24,6 +24,14 @@ import com.explore.aigateway.core.cache.SemanticCache;
 import com.explore.aigateway.core.cache.SemanticCachePolicy;
 import com.explore.aigateway.core.concurrency.TenantConcurrencyLimiter;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
+import com.explore.aigateway.core.security.InjectionClassifier;
+import com.explore.aigateway.core.security.Masker;
+import com.explore.aigateway.core.security.PatternDetector;
+import com.explore.aigateway.core.security.RequestScreen;
+import com.explore.aigateway.core.security.RiskPolicy;
+import com.explore.aigateway.core.security.SecurityAuditEntry;
+import com.explore.aigateway.core.security.SecurityAuditStore;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -51,6 +59,13 @@ final class GovernanceDoubles {
     final TenantConcurrencyLimiter limiter;
     final ModelGuards guards = new ModelGuards(new GatewayProperties.Resilience(50, 20, 10, Duration.ofSeconds(30),
             32, Duration.ofMillis(100), 8));
+    final MemorySecurityAudit securityAudit = new MemorySecurityAudit();
+    final RequestScreen screen = new RequestScreen(new Masker(new PatternDetector()), new InjectionClassifier(),
+            new RiskPolicy(new RiskPolicy.Thresholds(new BigDecimal("0.30"), new BigDecimal("0.80")), Map.of()));
+    /** A frozen clock: no refill, so a test drains the bucket deterministically and nothing else ever hits it. */
+    final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+    final TenantRateLimiter rateLimiter = new TenantRateLimiter(new TenantRateLimiter.Limit(1, 1000), Map.of(),
+            nanos::get);
     final Governance governance;
 
     GovernanceDoubles(long tokenLimit, Set<TaskClass> semanticOptIn, int tenantCap) {
@@ -62,11 +77,27 @@ final class GovernanceDoubles {
                 semanticOptIn.isEmpty() ? Map.of() : Map.of("tenant-ledger", semanticOptIn), new BigDecimal("0.95"),
                 Map.of());
         governance = new Governance(gate, store, cache, semantic, new HashingEmbeddingProvider(), policy,
-                Duration.ofMinutes(10), limiter, guards, Duration.ofSeconds(90));
+                Duration.ofMinutes(10), limiter, guards, Duration.ofSeconds(90), screen, rateLimiter, securityAudit);
+    }
+
+    /** Drains the tenant's bucket so the next call is refused. */
+    void exhaustRateLimit(String tenantId) {
+        for (int i = 0; i < 1000; i++) {
+            rateLimiter.tryAcquire(tenantId);
+        }
     }
 
     GovernanceDoubles() {
         this(1_000_000, Set.of(), 8);
+    }
+
+    static final class MemorySecurityAudit implements SecurityAuditStore {
+        final List<SecurityAuditEntry> entries = new ArrayList<>();
+
+        @Override
+        public void append(SecurityAuditEntry entry) {
+            entries.add(entry);
+        }
     }
 
     static final class MemoryBudgetStore implements BudgetStore {

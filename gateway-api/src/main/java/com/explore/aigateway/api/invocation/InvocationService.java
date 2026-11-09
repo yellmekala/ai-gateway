@@ -39,6 +39,10 @@ import com.explore.aigateway.core.prompt.PromptVersion;
 import com.explore.aigateway.core.prompt.ResolvedPrompt;
 import com.explore.aigateway.core.provider.FailureClassification;
 import com.explore.aigateway.core.provider.ProviderExecutor;
+import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
+import com.explore.aigateway.core.security.RequestScreen;
+import com.explore.aigateway.core.security.RiskAction;
+import com.explore.aigateway.core.security.SecurityAuditEntry;
 import com.explore.aigateway.core.routing.ModelRouter;
 import com.explore.aigateway.core.routing.NoEligibleModelException;
 import com.explore.aigateway.core.routing.RoutedModel;
@@ -64,7 +68,11 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Runs one governed invocation. The order is the design (FLOWS.md flows 1 to 5), so it is stated:
  * <ol>
+ *   <li>Per-tenant rate limit, before anything is written: a flood costs no database rows.</li>
  *   <li>Claim the idempotency key in its own committed transaction.</li>
+ *   <li><b>Screening:</b> injection risk is judged on the text as sent, then structured identifiers are
+ *       masked. A blocked request ends here (RISK_BLOCKED). Everything after this point, including the
+ *       cache key and the provider call, sees only the masked text.</li>
  *   <li>Select the model from the catalogue. Routing comes before the cache because the model is
  *       part of the cache key; it reads only the catalogue.</li>
  *   <li><b>Budget eligibility, before the cache.</b> A tenant over a hard limit is told so even when
@@ -134,12 +142,30 @@ public class InvocationService {
 
     /** The per-request facts every ledger row needs. */
     private record Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
-                        UUID correlationId, Instant started) {
+                        UUID correlationId, Instant started, SecurityState security) {
+
+        Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt, UUID correlationId,
+             Instant started) {
+            this(tenant, key, command, prompt, correlationId, started, new SecurityState());
+        }
+    }
+
+    /** What screening found, carried to the single transaction that writes the ledger row. */
+    private static final class SecurityState {
+        final List<SecurityAuditEntry> audit = new ArrayList<>();
+        String riskAction;
     }
 
     public InvocationResult invoke(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
         Instant started = clock.instant();
         UUID correlationId = UUID.randomUUID();
+        TenantRateLimiter.Decision rate = g.rateLimiter().tryAcquire(tenant.tenantId());
+        if (!rate.allowed()) {
+            // Before the claim and before any write: a flood of refusals must not become a flood of rows.
+            throw new GatewayException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
+                    "This tenant is sending requests faster than its rate limit. Nothing was processed; retry "
+                            + "after the interval.", correlationId, null).retryAfter(rate.retryAfterSeconds());
+        }
         ResolvedPrompt resolved = command.prompt() == null ? null : resolvePrompt(tenant, command.prompt());
         PromptRef promptRef = PromptRef.of(resolved);
         String fingerprint = command.prompt() == null
@@ -153,8 +179,21 @@ public class InvocationService {
         }
         Call call = new Call(tenant, idempotencyKey, command, promptRef, correlationId, started);
 
-        List<Message> messages = resolved == null ? command.messages() : resolved.messages();
+        List<Message> rawMessages = resolved == null ? command.messages() : resolved.messages();
         GenerationSettings settings = resolved == null ? command.settings() : resolved.settings();
+
+        // Screening judges what was sent, then masks. A registry prompt is screened after rendering, so
+        // untrusted variable values are covered. From here on only the masked messages exist.
+        RequestScreen.Result screened = g.screen().screen(tenant.tenantId(), tenant.subject(), correlationId,
+                rawMessages, clock.instant());
+        call.security().audit.addAll(screened.audit());
+        if (screened.action() == RiskAction.BLOCK) {
+            throw riskBlocked(call, screened);
+        }
+        if (screened.action() == RiskAction.ANNOTATE) {
+            call.security().riskAction = RiskAction.ANNOTATE.name();
+        }
+        List<Message> messages = screened.messages();
         RoutedModel routed;
         try {
             routed = router.route(messages, settings, clock.instant());
@@ -293,7 +332,7 @@ public class InvocationService {
                         ok.lastAttemptMs());
                 remember(call, usedRequest, used, result.output(), fallback ? null : cacheKey, fallback ? null : probe);
                 return new InvocationResult(ledgerId, call.correlationId(), status, result.output(), usage.asReport(),
-                        null, cacheTier);
+                        null, cacheTier, call.security().riskAction);
             }
             case ProviderExecutor.Outcome.Failed failed -> {
                 FailureClassification c = failed.classification();
@@ -350,7 +389,18 @@ public class InvocationService {
         UUID ledgerId = finish(call, status, ExecutionCertainty.NOT_EXECUTED,
                 new Route(response.modelKey(), route.provider(), "cache " + tier.name().toLowerCase(), false),
                 UsageAttribution.notChargedAt(unspent.pricingVersion(), unspent.region()), tier.name(), null, null);
-        return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name());
+        return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name(),
+                call.security().riskAction);
+    }
+
+    private GatewayException riskBlocked(Call call, RequestScreen.Result screened) {
+        UUID ledgerId = finish(call, InvocationStatus.RISK_BLOCKED, ExecutionCertainty.NOT_EXECUTED, Route.NONE,
+                UsageAttribution.notCharged(), null, null, null);
+        // The score and the id, never the text that produced it.
+        log.warn("Invocation {} blocked by the risk policy (score {})", call.correlationId(), screened.riskScore());
+        return new GatewayException(HttpStatus.UNPROCESSABLE_ENTITY, "RISK_BLOCKED",
+                "This request was blocked by the tenant's risk policy. Nothing was sent to a model.",
+                call.correlationId(), ledgerId);
     }
 
     private GatewayException budgetBlocked(Call call, Route route, UsageAttribution unspent, String cacheTier,
@@ -444,7 +494,7 @@ public class InvocationService {
             outboxStore.append(OutboxEvents.callRecorded(row));
         });
         return new InvocationResult(ledgerId, correlationId, InvocationStatus.IDEMPOTENT_REPLAY, null,
-                originalUsage, original.ledgerId(), null);
+                originalUsage, original.ledgerId(), null, null);
     }
 
     private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
@@ -469,6 +519,8 @@ public class InvocationService {
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
+            // Same transaction as the ledger row: a detection event cannot exist without its call, or the reverse.
+            call.security().audit.forEach(g.securityAudit()::append);
             if (reservation != null) {
                 switch (certainty) {
                     case EXECUTED -> after.set(g.budgetStore().settle(reservation.id(), tokens(usage),

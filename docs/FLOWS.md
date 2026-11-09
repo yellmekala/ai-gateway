@@ -22,11 +22,11 @@ sequenceDiagram
     C->>A: POST /v1/chat + JWT + Idempotency-Key
     A->>A: validate JWT (iss, aud, exp, skew, alg) → TenantContext
     A->>PG: INSERT idempotency_record (IN_PROGRESS)
-    A->>A: classify injection risk → allow
+    A->>A: per-tenant rate limit (before any write)
     A->>PG: SELECT active prompt_template
     A->>A: validate variables · render · checksum resolved prompt
-    A->>A: mask structured identifiers
-    A->>PG: INSERT security_audit (type, count — no values)
+    A->>A: classify injection risk on the text as sent → allow
+    A->>A: mask structured identifiers (cache and provider see only this)
     A->>PG: read budget availability (eligibility only)
     A->>R: exact cache lookup → miss
     A->>PG: select eligible models by capability
@@ -38,7 +38,7 @@ sequenceDiagram
     A->>P: provider call (timeout · bulkhead · breaker)
     P-->>A: completion + usage
     Note over A,PG: SETTLE
-    A->>PG: BEGIN · reservation → SETTLED · usage moved to settled_*<br/>INSERT invocation_ledger (OK) · INSERT outbox_event · COMMIT
+    A->>PG: BEGIN · reservation → SETTLED · usage moved to settled_*<br/>INSERT invocation_ledger (OK) · INSERT outbox_event<br/>INSERT security_audit (type, count — no values) · COMMIT
     A->>R: project settlement · write cache entry
     A->>PG: idempotency_record → COMPLETED
     A-->>C: 200 + usage metadata + correlationId
@@ -349,6 +349,15 @@ released); a tenant at its concurrency cap (refused before any reservation is ta
 failover, the last candidate failing the same way. `BUDGET_BLOCKED` has two refusal points: eligibility
 before the cache, and admission under the row lock after a miss, when the estimate does not fit what
 is left.
+
+`RISK_BLOCKED` is written after the key is claimed and before any model is chosen: no budget step, no cache
+lookup and no reservation run, the row has no model, and the key is released so a resubmission is screened again
+instead of replaying as a success. The response is 422 `RISK_BLOCKED` and does not echo the request.
+
+**Refusals that are not invocations.** `RATE_LIMITED` (429), `REQUEST_TOO_LARGE` (413), a bad token (401), a
+wrong role (403) and a validation error (400) happen before a key is claimed. They write no ledger row, by
+design: a flood of them must not become a flood of rows. Plan 5.7 and 5.6 name them; `RateLimitIT` and
+`RequestSizeLimitIT` assert that nothing is written.
 
 This table is the specification `LedgerCompletenessTest` asserts against. If a new status is added
 anywhere in the codebase without a row here and a test case, the build fails.

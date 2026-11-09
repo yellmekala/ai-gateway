@@ -446,6 +446,13 @@ sufficient for audit; anything more is a liability.
 Separate from the ledger deliberately: different retention, different access role
 (`SECURITY_AUDITOR`), different query patterns.
 
+**Built as (V5).** One row per detector type that fired, plus one `INJECTION` row when any injection signal
+matched. `match_count` must be positive, `risk_score` is between 0 and 1 and set only on `INJECTION` rows, and
+`action` is checked against `ALLOW | ANNOTATE | BLOCK | MASK`. A trigger rejects `UPDATE`; retention may delete
+whole rows by age. Rows are written in the same transaction as the invocation's ledger row and share its
+`correlation_id`. There is no read endpoint yet (the console reads it in Phase 9), so the `SECURITY_AUDITOR` role
+is not used by any route.
+
 ---
 
 ## 9. Cache tables — the documented exception

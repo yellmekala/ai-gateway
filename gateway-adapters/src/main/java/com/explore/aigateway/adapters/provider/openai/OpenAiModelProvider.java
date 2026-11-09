@@ -25,6 +25,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.math.BigDecimal;
+import com.explore.aigateway.adapters.egress.EgressHttpClients;
 import java.net.http.HttpClient;
 import java.util.EnumSet;
 import java.util.List;
@@ -60,11 +61,8 @@ public class OpenAiModelProvider implements ModelProvider {
 
     /** Shared with the embedding client: same timeouts, same error handler, never the app's mapper. */
     static OpenAiApi buildApi(OpenAiSettings settings) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(settings.connectTimeout())
-                // HTTP/1.1 keeps the failure modes simple: one request per connection, no stream resets.
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
+        // HTTP/1.1, no redirects, hostname verification stated: see EgressHttpClients.
+        HttpClient httpClient = EgressHttpClients.create(settings.connectTimeout());
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(settings.readTimeout());
         // A fresh builder, not the application's: the app's ObjectMapper refuses unknown JSON fields,
