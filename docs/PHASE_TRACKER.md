@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-09, end of Phase 7. Test counts are from the last full
+Last updated: 2026-11-09, end of Phase 8. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -23,7 +23,8 @@ from the real one, the real one is listed.
 | 5 Masking, risk, privacy, egress, rate limit | `phase5` (to tag) | 8/8, with recorded deviations | green | ✅ §5.1–5.8 | ✅ pending your commit |
 | 6 Evaluation gate | `phase6` (to tag) | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ pending your commit |
 | 7 Streaming lifecycle | `phase7` (to tag) | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ pending your commit |
-| 8–11 | — | — | — | — | ⬜ Phase 8 next, on your go |
+| 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` (to tag) | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ pending your commit |
+| 9–11 | — | — | — | — | ⬜ Phase 9 next, on your go |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -244,6 +245,8 @@ been stopped by its recorded PID.
 - CI only: `CancellationTest.stubbornProviderIsInterrupted` failed on GitHub Actions (run #6). The runner interrupted the stuck
   provider thread and returned at once, and the test read the flag before that thread had run its catch block. The runner now
   waits up to 500 ms after the interrupt so the call returns after the thread has stopped, and the test waits for the flag.
+- CI only: `CancellationTest.containerReportedDisconnectIsNoticed` failed on run #7: it disconnected on a 150 ms timer, and on
+  the runner the provider had produced no chunk yet. The test now disconnects after the provider has produced 5 chunks. Green on run #8.
 - The first stub demo and the first live demo did not disconnect (a buffered `curl | tr | head` pipe let the stream finish); the captures now use `curl --max-time`.
 
 **Spend.** 7 real `gpt-4o-mini` calls on the live run, $0.00051510 by the ledger (a full stream $0.00004170; a full 300-token
@@ -255,7 +258,70 @@ three containers I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`) were r
 
 ---
 
-## Totals at the end of Phase 7
+## Phase 8 — Outbox relay, Kafka, usage-aggregator, DLQ
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 8.1 | Relay with `SKIP LOCKED`; durable publish marker before retention deletes | Claim, publish, mark and commit in one transaction (`JdbcOutboxRelayStore`, `OutboxRelay`). `published_at` is the marker; `OutboxRetention` deletes only marked rows past the replay window (7 d default, 1 d minimum). A broker outage counts no attempt; an event-specific failure counts toward the threshold; a payload-policy violation poisons at once. V8 index for the retention delete. Relay off by default, jobs in `gateway-api/ops` | `OutboxRelayIT` (6), `OutboxRelayTest` (6), `OutboxRetentionTest` (3), `KafkaRelayIT` (2, pauses a real broker), `OutboxTransactionalIT` (2) | ✅ §8.1, §8.7, §8.8 |
+| 8.2 | SQL rollups over the ledger | `JdbcUsageRollupQuery` behind core's `UsageRollupQuery`; `GET /api/v1/usage/rollups` (tenant from the token; hour or day; range-limited). Works with no broker | `SqlRollupIT` (3), `UsageRollupIT` (4) | ✅ §8.1 |
+| 8.3 | `gateway.calls` contract: identifiers and numbers only | `EventPayloadPolicy` + `EventFieldKind` at publish time; decimals as strings; the shared fixture `docs/contracts/gateway.calls.v1/call-recorded.json` | `EventPayloadPrivacyTest` (7) **blocking**, `EventSchemaCompatibilityTest` (3), `EventEnvelopeContractTest` (1) | ✅ §8.1 |
+| 8.4 | `usage-aggregator`, second deployable, idempotent by event id | New module, no gateway dependency (ArchUnit). One consumer thread, manual commits. `processed_event` primary key plus additive rollup upsert in one transaction. Own schema `usage_agg`, own Flyway location, own JWT validation | `RollupIT` (5), `DuplicateDeliveryIT` (3), `EventParserTest` (10), `AggregatorIsIndependentTest` (3) | ✅ §8.1, §8.3 |
+| 8.5 | Schema compatibility, poison policy, DLQ with replay approval, named alert ownership | Poison, event-specific and environment failure handled differently (`EVENTS.md` §8, §9.1). DLQ record stays on the topic with headers; `dead_letter` holds state only; two-person replay and discard (token subject, plus a CHECK constraint); discard takes a reason code and a ticket id; append-only audit; alert on the first entry with `owner=` | `DlqIT` (6), `FailureClassificationTest` (3), `EventParserTest` | ✅ §8.4–§8.6 |
+| 8.6 | Aggregator outage: serving unaffected, rollups catch up | Aggregator stopped by PID during live traffic; duplicates replayed; restart; rollups equal the ledger row for row | `AggregatorOutageIT` (1); the gateway side in `KafkaRelayIT.brokerOutageDoesNotTouchServing` | ✅ §8.2, §8.3, §8.7 |
+| extra | Outbox operations | `GET /api/v1/admin/outbox/backlog`, `/poison`, `POST /{eventId}/requeue` (single-operator, audited `OUTBOX_EVENT_REQUEUED`); no discard for an outbox row. Gauges for backlog and consumer lag, no tenant labels | `OutboxAdminIT` (2) | ✅ §8.8 |
+| demo | Real traffic, stop the aggregator, replay duplicates deliberately, restart, reconcile | 6 real `gpt-4o-mini` calls; 15 records on the topic for 5 distinct events (10 duplicates); rollups equal the ledger: 5 calls, 87 in / 152 out tokens, $0.00010425; a poison record, two-person replay and discard; a paused broker | the live run | ✅ §8.1–§8.7 |
+
+**Deviations in Phase 8 (recorded in `SYSTEM_DESIGN.md` "Phase 8 build notes", `EVENTS.md` §8 and §9.1, `SCHEMA_DESIGN.md` §12):**
+- `DuplicateDeliveryTest` became `DuplicateDeliveryIT`: the primary key is the guarantee, so it is tested against Postgres, not a fake.
+- "Serving unaffected" is proven by the aggregator tests and the live run, and for a broker outage by the gateway's `KafkaRelayIT`.
+  No automated test stops the aggregator while the gateway serves, because the two processes share no test context; the live demo does it.
+- `EVENTS.md` said both "transient failure: retry, do not commit" and "DLQ after the retry budget". Reconciled: an environment failure
+  (database, transaction, DLQ broker) retries without limit and dead-letters nothing; only an event's own failure spends the budget.
+- DLQ metadata is in Kafka headers, not a wrapped envelope, so a replay republishes exactly the bytes that failed.
+- Two new roles on the aggregator, `PLATFORM_OPERATOR` (requests) and `PLATFORM_ADMIN` (approves or rejects). The gateway's roles are unchanged.
+- The migration is **V8** (an index). `gateway.budget.v1` is created and nothing publishes to it.
+- Plain `kafka-clients`, not spring-kafka (`DEPENDENCY_RATIONALE.md`).
+- The relay holds row locks on outbox rows across the broker call, for one bounded batch. The "never hold a lock across a provider call" rule is about the budget rows and providers; this is recorded so it is not a surprise.
+
+**Defects found and fixed:**
+- A producer configuration the client refused (`delivery.timeout.ms` smaller than linger plus request timeout) in `OutboxRelayIT.brokerOutageDefersWithoutPoisoning`.
+- `UsageRollupIT.rangeValidated`: a bad `granularity` returned 404; a `@RequestParam` type mismatch is now 400 `INVALID_PARAMETER`.
+- `UsageRollupIT.tenantFromTheTokenOnly`: the existing filter answers a `tenantId` parameter with 400 `TENANT_OVERRIDE_REJECTED`; the test asserted the wrong thing.
+- The aggregator module failed to compile at first: the validation starter was missing, and `EventParser` caught a narrower exception than `readTree(byte[])` throws.
+- `AggregatorOutageIT` compared a JSON number to a string.
+- **Live demo, a startup-order hazard (not a code bug, now documented).** The aggregator started before the gateway had created the topics; the
+  broker default auto-create made `gateway.calls.v1` with **one partition and no retention setting**. Fixed in the demo by running the broker with
+  `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false` (the producer side owns the topics) and recorded in `EVENTS.md` §2.
+- **Live demo, tooling.** The Kafka CLI tools inside the container could not reach the advertised external address (an internal listener was added);
+  and `taskkill //PID` was rejected by the shell, so the first "stop the aggregator" did nothing and a second aggregator was started. The health check
+  still answering was what showed it. All three processes were then stopped by PID, the environment was rebuilt, and the run was repeated; the first
+  run's 5 calls ($0.00010605) are not in the captures.
+- Cosmetic, not fixed: stopping the consumer interrupts its thread, so the Kafka client logs `Failed to close coordinator ... InterruptedException` at ERROR on shutdown.
+
+**Spend.** 11 real `gpt-4o-mini` calls in total: the 6 shown, $0.00011925 by the ledger, plus 5 in the discarded first run, $0.00010605. Cumulative about
+$0.0052 of the $0.05 cap for Phases 4 to 8. Tests used no key.
+
+**Not done, said plainly.** `private/scratch/verify_guide.sh` was not re-run for Phase 8 (the invocation path did not change; the automated build covers it).
+The full build was run once at default CPU, not on a CPU-limited JVM; see the Phase 7 lesson.
+
+**Disclosure.** No process was stopped by a name pattern. The gateway and the two aggregators were stopped by their recorded PIDs, and only the four containers
+I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`, `gw-kafka`) were removed.
+
+---
+
+## Totals at the end of Phase 8
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 266 | — |
+| gateway-adapters | 28 | 110 (3 skipped without a key) |
+| gateway-api | 65 | 126 (+1 opt-in `LiveRunIT`) |
+| gateway-eval | 5 | — |
+| usage-aggregator | 16 | 15 |
+
+Total 631 run, 3 skipped.
+
+## Totals at the end of Phase 7 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|

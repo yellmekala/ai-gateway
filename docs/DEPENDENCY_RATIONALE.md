@@ -139,3 +139,13 @@ is "close the connection", which is one `close()` on an `InputStream`, and `CLAU
 dependency of the request path. `spring-ai-openai` is still used for the request record (`ChatCompletionRequest`, including
 `StreamOptions.INCLUDE_USAGE`), so a change in the wire shape stops compiling instead of silently changing the request.
 
+
+## Phase 8 additions
+
+| Dependency | Version | Scope | Why this, and what was not chosen |
+|---|---|---|---|
+| `org.apache.kafka:kafka-clients` | from the Boot BOM | compile in `gateway-adapters` and `usage-aggregator`; test-scope `testcontainers:kafka` | The relay and the consumer need a producer with `acks=all` and idempotence, and a consumer with manual commits. Those are small, explicit uses, and the failure rules (what is retried, what is committed, when to rewind) are the policy, so they are written out rather than hidden behind an annotation. **`spring-kafka` was not chosen**: its listener container would own the commit and retry decisions that `EVENTS.md` section 8 specifies, and `@RetryableTopic` would route failures by exception type, which cannot tell an event's own failure from a database outage. One owner thread per consumer also keeps the non-thread-safe `KafkaConsumer` honest |
+| `spring-boot-starter-validation` | from the Boot BOM | compile in `usage-aggregator` | Validated configuration properties and request bodies (ticket pattern, reason code) in the second deployable |
+| `apache/kafka:3.9.1` | image, not a library | tests, demo | The official Apache image in KRaft mode: one node, no ZooKeeper. Replication factor 1, so it is a demonstration profile, not a reference for availability |
+
+`usage-aggregator` takes **no gateway module** as a dependency. The shared contract is the fixture in `docs/contracts/`, which both sides' tests read.

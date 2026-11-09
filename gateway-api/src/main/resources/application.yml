@@ -130,6 +130,26 @@ gateway:
     max-duration: 75s
     heartbeat: 5s
     max-output-chars: 200000
+  outbox:
+    relay:
+      # Off unless a broker is configured. With it off the gateway still serves; outbox rows wait in Postgres.
+      enabled: ${GATEWAY_OUTBOX_RELAY_ENABLED:false}
+      bootstrap-servers: ${GATEWAY_KAFKA_BOOTSTRAP_SERVERS:}
+      interval: 1s
+      batch-size: 100
+      # Event-specific failures only (too large, unserialisable, refused by the payload policy). A broker
+      # outage never counts toward this, so an outage cannot poison a backlog.
+      poison-threshold: 5
+      send-timeout: 5s
+      replication-factor: 1
+      create-topics: true
+      alert-owner: usage-platform-oncall
+    retention:
+      # Published rows are kept this long after publication so a consumer can be replayed; unpublished rows
+      # are never deleted.
+      replay-window: 7d
+      interval: 1h
+      batch-limit: 5000
   eval:
     # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
     # this. Not a request field: a caller could otherwise lower it for their own run.

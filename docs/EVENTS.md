@@ -37,6 +37,11 @@ reported but uncharged. The broker never becomes the source of truth — the led
 Keying by `tenantId` gives per-tenant ordering, which is the only ordering that matters here —
 rollups aggregate within a tenant, and no consumer reasons across tenants.
 
+**Topic ownership.** The producer side creates the topics (`KafkaTopics.ensure`, retried by the relay so the gateway starts with the
+broker down), with the partition counts and retention above. Run the broker with `auto.create.topics.enable=false`: with it on, a
+consumer that starts first causes the broker to create `gateway.calls.v1` with one partition and the broker's default retention, and
+the topic stays that way. The aggregator does not create topics.
+
 ---
 
 ## 3. Envelope
@@ -200,8 +205,9 @@ any question where correctness matters.
 
 | Failure | Action |
 |---|---|
-| Transient (database unavailable) | Retry with backoff, do not commit the offset |
-| Poison (unparseable, schema-incompatible) | Publish to DLQ, commit the offset, alert |
+| Environment (database or transaction unavailable, timeout, DLQ broker unreachable) | Retry **without limit** with capped backoff, do not commit the offset, dead-letter nothing. The retry budget does not apply: it is not the event's fault, and dead-lettering a backlog because Postgres restarted would be a self-inflicted outage |
+| Event-specific processing failure (for example a numeric value the rollup column cannot hold) | Retry within the budget (3 attempts by default), then dead-letter as `PROCESSING_FAILED:<ExceptionName>`, commit the offset, alert |
+| Poison (unparseable, schema-incompatible, key disagrees with the envelope tenant) | Publish to DLQ at once, commit the offset, alert |
 | Unknown enum value | Record with the raw value, do not classify, do not fail |
 | Duplicate | Silently ignore — expected |
 
@@ -220,14 +226,42 @@ A DLQ that nobody owns is a data loss mechanism with extra steps. The policy:
 | Payload | The original envelope plus failure reason, attempt count and first-failure timestamp |
 | Alerting | Fires on first entry, not on a threshold. One DLQ event means something is wrong |
 | Ownership | Named in the runbook. Unowned alerts are disabled alerts |
-| Replay | **Requires explicit operator approval.** Never automatic — the original failure may recur or the data may now be stale |
-| Discard | Requires the same approval and writes an audit record naming who discarded what and why |
+| Replay | **Two-person rule.** One person (role `PLATFORM_OPERATOR`) requests it with a ticket; a *different* person (role `PLATFORM_ADMIN`) approves it, and only the approval acts. Never automatic — the original failure may recur or the data may now be stale |
+| Discard | Same two-person rule, plus a reason **code** (`NOT_RECOVERABLE`, `TEST_DATA`, `SUPERSEDED`, `OTHER`; never free text, because sentences can hold content) and a ticket id. Writes an audit row naming who requested, who approved, and why |
 | Retention | 30 days, longer than the source topic, so a DLQ event outlives the data that produced it |
 
 **Poison events in the outbox** (publish attempts past the threshold) follow the same shape on the
 producer side: they stop being retried, raise an owned alert, and require an explicit decision. They
 are never silently dropped, because an outbox row that vanishes is a call that was charged and never
 reported — the exact failure the outbox exists to prevent.
+
+### 9.1 As built (Phase 8)
+
+- **Where the record lives.** The failed record stays on `gateway.calls.v1.dlq`, byte for byte, with the failure
+  in headers: `dlq.reason`, `dlq.attempts`, `dlq.firstFailureAt`, `dlq.sourceTopic`, `dlq.sourcePartition`,
+  `dlq.sourceOffset`. The envelope is not wrapped, so a replay republishes exactly what failed. The aggregator's
+  `dead_letter` table holds workflow state and positions only — never the payload.
+- **States.** `PENDING` → `REPLAY_REQUESTED` or `DISCARD_REQUESTED` → `REPLAYED` or `DISCARDED`. A reject
+  (by either person) returns the entry to `PENDING` with nothing done.
+- **Different person.** Compared on the token subject, so one person holding both roles still cannot approve their
+  own request (403 `DLQ_SELF_APPROVAL`). A CHECK constraint on the table refuses it even if the code were wrong.
+- **Replay order.** Republish to the source topic with a `replayOf` header, *then* mark `REPLAYED`. If the mark
+  fails the request stays open and a retry republishes — a duplicate the consumer's deduplication absorbs. The
+  other order could record a replay that never happened.
+- **Alert.** The first dead letter logs at ERROR with `owner=<aggregator.alert-owner>` and increments
+  `aggregator.events{outcome=dead_lettered}`. The reason is a code; record contents are never logged.
+- **Runbook, in order.** (1) Read the entry (`GET /api/v1/admin/dlq/{id}`): reason code, attempts, positions.
+  (2) Decide: a code or data fault in the producer → fix it first, then replay; junk → discard with a reason code.
+  (3) Request, with the ticket. (4) A second person approves or rejects. (5) After a replay, confirm the entry in
+  `aggregator.events{outcome=applied}` and that no new dead letter appeared for the same record.
+- **Outbox requeue is not DLQ replay.** Requeuing a poisoned *outbox* row is single-operator and audited
+  (`OUTBOX_EVENT_REQUEUED`): it republishes the gateway's own fact, and consumers deduplicate. A DLQ replay re-feeds
+  an event a consumer already refused, so it takes two people. There is deliberately no discard endpoint for
+  outbox rows: an outbox row is the only report of a charged call.
+- **Schema compatibility.** Producers may add optional fields within a version; consumers ignore unknown fields and
+  record unknown enum values raw. A `schemaVersion` the consumer does not support is poison
+  (`SCHEMA_INCOMPATIBLE`). The fixture `docs/contracts/gateway.calls.v1/call-recorded.json` is read by both the
+  producer's test and the aggregator's tests; the modules share no code.
 
 ---
 

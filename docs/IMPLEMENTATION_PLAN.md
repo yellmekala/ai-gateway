@@ -193,7 +193,7 @@ different claim from one that works on the happy path.
 
 ---
 
-## Phase 8 — Kafka and aggregator (`phase8`)
+## Phase 8 — Kafka and aggregator (`phase8`) — built; deviations in `PHASE_TRACKER.md`
 
 Outbox already exists from Phase 2 and SQL rollups already work. Kafka is added deliberately.
 
@@ -202,7 +202,7 @@ Outbox already exists from Phase 2 and SQL rollups already work. Kafka is added 
 | 8.1 | Relay with `SKIP LOCKED`; **durable publish marker** before retention deletes | `OutboxRelayIT`, `OutboxRetentionTest` |
 | 8.2 | SQL rollups over the ledger (useful without Kafka) | `SqlRollupIT` |
 | 8.3 | `gateway.calls` contract — identifiers and numbers only | `EventPayloadPrivacyTest` **(blocking)** |
-| 8.4 | `usage-aggregator` as the second deployable; idempotent by event id | `RollupIT`, `DuplicateDeliveryTest` |
+| 8.4 | `usage-aggregator` as the second deployable; idempotent by event id | `RollupIT`, `DuplicateDeliveryIT` (Postgres-backed: the primary key is the guarantee) |
 | 8.5 | Schema compatibility rules, poison-event policy, DLQ with replay approval, named alert ownership | `DlqIT`, documented in `EVENTS.md` |
 | 8.6 | Aggregator outage → serving unaffected, rollups catch up | `AggregatorOutageIT` |
 

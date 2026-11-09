@@ -49,7 +49,7 @@ flowchart TD
     subgraph evalm [gateway-eval — test/CI module, not deployable]
         E1[datasets · loader · CI tests<br/>evaluators are in core · baseline comparison is a future phase]
     end
-    subgraph aggm [usage-aggregator — second deployable, Kafka phase only]
+    subgraph aggm [usage-aggregator — second deployable, built in Phase 8]
         G1[idempotent consumers → rollups]
     end
     apim --> adapters --> core

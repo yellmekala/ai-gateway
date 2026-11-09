@@ -21,5 +21,7 @@ public enum AuditAction {
     /** A dataset version was registered for a prompt (Phase 6). Ids and counts only. */
     EVAL_DATASET_REGISTERED,
     /** An evaluation run finished and was stored as promotion evidence (Phase 6). Ids, scores and counts only. */
-    EVAL_RUN_RECORDED
+    EVAL_RUN_RECORDED,
+    /** An operator put a poisoned outbox row back in line for the relay (Phase 8). Ids and the last error code. */
+    OUTBOX_EVENT_REQUEUED
 }

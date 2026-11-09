@@ -3,8 +3,8 @@
 How to exercise every built feature by hand, what to send, what comes back, where the evidence
 lands, which automated test proves it, and how to explain it in an interview.
 
-**Updated at the end of every phase.** Covers Phases 1–7. Every response below was captured from a
-real local run on 2026-11-09 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10). Ids, timestamps and checksums will differ
+**Updated at the end of every phase.** Covers Phases 1–8. Every response below was captured from a
+real local run on 2026-11-09 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8). Ids, timestamps and checksums will differ
 on your machine; status codes, `code` values and ledger shapes will not.
 
 ---
@@ -41,7 +41,7 @@ Stop with `Ctrl+C` and `docker rm -f gw-pg`.
 key into that shell only: `set -a && . ./.env && set +a`. Never echo it.
 
 **Automated, all phases:** `./mvnw -B -ntp clean install` runs everything with no keys
-(core 247, adapters 27 + 101 IT with 3 skipped without a key, api 65 + 118 IT, gateway-eval 5, at the end of Phase 7).
+(core 266, adapters 28 + 110 IT with 3 skipped without a key, api 65 + 126 IT, gateway-eval 5, usage-aggregator 16 + 15 IT, at the end of Phase 8).
 `gateway-eval` also runs alone, with no Docker and no key: `./mvnw -B -ntp -pl gateway-eval -am test`.
 
 ---
@@ -1167,6 +1167,230 @@ The full build, `./mvnw -B -ntp clean install`, is green: 563 tests, 3 skipped (
 
 ---
 
+## Phase 8 — Outbox relay, Kafka, usage-aggregator, DLQ
+
+Captured on 2026-11-09 against the **real OpenAI model** (`gpt-4o-mini`, profile `real-provider`, tenant `tenant-p8`) with a
+single-node Kafka (`apache/kafka:3.9.1`, KRaft), the relay on, and the aggregator as a second process (port 8090). Tests stay on
+stubs and fakes; the live run made 6 real calls, **$0.00011925** by the ledger. An earlier run of the same script (5 calls,
+$0.00010605) is not shown: it exposed a broker-setup defect, listed at the end of this guide.
+
+```bash
+# containers (mine, removed afterwards). Auto-create is OFF: the producer side owns the topics (see Defects).
+docker run -d --name gw-kafka -p 59092:9092 \
+  -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+  -e KAFKA_LISTENERS=PLAINTEXT://:9092,INTERNAL://:19092,CONTROLLER://:9093 \
+  -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://localhost:59092,INTERNAL://localhost:19092 \
+  -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT \
+  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+  -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 apache/kafka:3.9.1
+# gateway: the relay is off unless asked
+GATEWAY_OUTBOX_RELAY_ENABLED=true GATEWAY_KAFKA_BOOTSTRAP_SERVERS=localhost:59092 \
+  java -jar gateway-api/target/gateway-api-0.1.0-SNAPSHOT-exec.jar --spring.profiles.active=real-provider ...
+# aggregator: its own schema (usage_agg) in the same database for the demo
+AGGREGATOR_DB_URL=jdbc:postgresql://localhost:55432/gateway AGGREGATOR_KAFKA_BOOTSTRAP_SERVERS=localhost:59092 \
+AGGREGATOR_JWT_PUBLIC_KEY_LOCATION=file:private/dev-jwt/public.pem \
+  java -jar usage-aggregator/target/usage-aggregator-0.1.0-SNAPSHOT-exec.jar
+CON=$(bash scripts/dev-token.sh tenant-p8 GATEWAY_CONSUMER consumer-1)
+```
+
+Topics after start (created by the gateway's relay, 6 partitions and 7 days for the calls topic):
+```
+gateway.calls.v1            PartitionCount: 6  retention.ms=604800000
+gateway.budget.v1           PartitionCount: 3  retention.ms=1209600000     (created; nothing publishes to it yet)
+gateway.calls.v1.dlq        PartitionCount: 3  retention.ms=2592000000
+gateway.prompt-lifecycle.v1 PartitionCount: 1  retention.ms=2592000000
+```
+
+### 8.1 A call becomes an event, and the event becomes a rollup
+
+**Request** (three of these, different prompts and keys)
+```bash
+curl -s -X POST localhost:8080/api/v1/chat -H "Authorization: Bearer $CON" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: p8-a-1794248278" \
+  -d '{"taskClass":"SUMMARY","messages":[{"role":"USER","content":"Define a bank reconciliation break in one sentence."}],"settings":{"temperature":0,"maxOutputTokens":40}}'
+```
+**Response — 200**
+```json
+{"invocationId":"005cc349-d01f-4218-935f-b324242ea2c4","correlationId":"ac74e0c2-7c49-4e7b-98b7-bc2d851ce679","status":"OK","output":"A bank reconciliation break refers to a discrepancy between the bank statement balance and the company's cash account balance, indicating that adjustments or corrections are needed to align the two figures.","usage":{"inputTokens":16,"outputTokens":33,"source":"PROVIDER_REPORTED"}}
+```
+**What is on the topic for that call** (`kafka-console-consumer`, key then value). Identifiers, enums and numbers:
+decimals are strings. There is no prompt and no output text.
+```
+tenant-p8|{"eventId":"2dff7e20-4262-4ab2-8bee-e8e960afd9e4","eventType":"gateway.call.recorded","schemaVersion":1,"tenantId":"tenant-p8","occurredAt":"2026-11-09T18:18:03.478030Z","producedAt":"2026-11-09T18:18:04.525239300Z","correlationId":"ac74e0c2-7c49-4e7b-98b7-bc2d851ce679","payload":{"region":"global","status":"OK","ledgerId":"005cc349-d01f-4218-935f-b324242ea2c4","modelKey":"openai-gpt-4o-mini","provider":"OPENAI","taskClass":"SUMMARY","isFallback":false,"inputTokens":16,"usageSource":"PROVIDER_REPORTED","outputTokens":33,"actualCostUsd":"0.00002220","policyVersion":"p1","pricingVersion":"openai-list-2024-07","estimatedCostUsd":"0.00002640","gatewayLatencyMs":4022,"cachedInputTokens":0,"providerLatencyMs":2719,"executionCertainty":"EXECUTED"}}
+```
+**Outbox**: `GET /api/v1/admin/outbox/backlog` (gateway operator) once the relay has caught up:
+```json
+{"pending":0,"poisoned":0,"oldestPending":null,"poisonThreshold":5,"relayEnabled":true}
+```
+**The two rollups agree.** `GET /api/v1/usage/rollups?from=…&to=…&granularity=DAY` on the gateway (from the ledger) and on the
+aggregator (from events), same token:
+```json
+{"tenantId":"tenant-p8", … ,"source":"ledger","calls":3,"actualCostUsd":0.00006450,"buckets":[{"bucketStart":"2026-11-09T00:00:00Z","modelKey":"openai-gpt-4o-mini","status":"OK","calls":3,"inputTokens":54,"outputTokens":94,"actualCostUsd":0.00006450,"estimatedCalls":0}]}
+{"tenantId":"tenant-p8", … ,"source":"aggregator","calls":3,"actualCostUsd":0.00006450,"buckets":[{"bucketStart":"2026-11-09T00:00:00Z","modelKey":"openai-gpt-4o-mini","status":"OK","calls":3,"inputTokens":54,"outputTokens":94,"actualCostUsd":0.00006450,"estimatedCalls":0}]}
+```
+**Tests:** `OutboxRelayIT` (6), `OutboxRelayTest` (6), `EventPayloadPrivacyTest` (7, **blocking**), `EventEnvelopeContractTest` (1),
+`SqlRollupIT` (3), `UsageRollupIT` (4), `RollupIT` (5), `EventParserTest` (10); `OutboxRelayIT.concurrentRelaysShareWithoutDuplicates` (four relays, 120 rows, none twice).
+
+**Interview take-away.** *"The ledger row and the outbox row are committed in one transaction, so a call that was charged cannot
+fail to be reported. A relay publishes the outbox with `SKIP LOCKED`, so replicas share the work, and marks `published_at` only
+after the broker acknowledges. The event carries identifiers and numbers and nothing else, and a publish-time policy rejects any
+key it has no declared kind for, so text cannot leave by being added later."*
+
+### 8.2 The aggregator is down and nothing is lost
+
+**Stopped by its PID**, then two more real calls. The gateway keeps serving and recording; the aggregator's tables are where they were;
+the gateway's ledger rollup is right now; the relay still published both events to the broker.
+```
+stopping aggregator pid 12896
+aggregator health now: unreachable
+(two calls, both HTTP 200)
+### gateway still serves and records: ledger rows = 5
+### aggregator tables are behind (it is down): 3 calls, 0.00006450 usd, processed ids=3
+{"tenantId":"tenant-p8", … ,"source":"ledger","calls":5,"actualCostUsd":0.00010425, …}
+### the relay published both new events to Kafka even though the consumer is down: {"pending":0,"poisoned":0, …}
+```
+**Interview take-away.** *"The aggregator is a second process on purpose. I stopped it, kept sending real traffic, and the gateway
+neither slowed nor failed: events wait on the topic. The ledger endpoint is the authoritative answer at every moment; the
+aggregator is eventually correct and says so (`source`)."*
+
+### 8.3 Duplicates on purpose, then restart
+
+Every event for the tenant was read back from the topic and produced again, twice (5 originals plus 10 duplicates = 15 records),
+while the aggregator was down. Then the aggregator was started again.
+```
+events read back: 5
+records on the topic for this tenant now: 15  (5 originals + 10 duplicates)
+started aggregator pid 27072
+### aggregator tables after catch-up: 5 calls, 0.00010425 usd, processed ids=5
+```
+Row for row, hourly: the ledger and the aggregator table (the second is `usage_agg.usage_rollup`):
+```
+        hour         |     model_key      | status | calls | in_tok | out_tok |    usd
+ 2026-11-09 18:00:00 | openai-gpt-4o-mini | OK     |     5 |     87 |     152 | 0.00010425      <- ledger
+ 2026-11-09 18:00:00 | openai-gpt-4o-mini | OK     |     5 |     87 |     152 | 0.00010425      <- aggregator
+```
+The consumer group had read all 15 records and the lag was 0:
+```
+GROUP            TOPIC             PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+usage-aggregator gateway.calls.v1  2          15              15              0
+```
+(All of a tenant's records share one partition because the key is the tenant: per-tenant ordering, nothing across tenants.)
+
+**Tests:** `DuplicateDeliveryIT` (3, includes eight concurrent deliveries of one event: exactly one `APPLIED`),
+`AggregatorOutageIT` (1), `RollupIT.aLateEventReopensItsBucketAndDayIsTheSumOfHours`.
+
+**Interview take-away.** *"I don't claim once-only delivery. I claim at-least-once with consumer deduplication: the event id is a
+primary key in the same transaction as the rollup upsert, so two deliveries race to insert and one wins. I proved it twice: eight
+threads on one event in a test, and ten deliberate duplicates against a restarted consumer in the demo."*
+
+### 8.4 A poison record: parked, alerted, and the stream keeps moving
+
+A record that is not JSON is produced onto the topic (a stand-in for a producer bug).
+```
+### the alert (aggregator log, first dead letter; the reason is a code, the record is not logged):
+Dead-lettered gateway.calls.v1[2]@15 reason=NOT_JSON attempts=1 owner=platform-data-oncall
+```
+`GET /api/v1/admin/dlq?status=PENDING` with a `PLATFORM_OPERATOR` token:
+```json
+[{"id":"cefe5770-0bdf-4702-80e7-f8ebf4f0f15f","tenantId":"tenant-p8","eventId":null,"sourceTopic":"gateway.calls.v1","sourcePartition":2,"sourceOffset":15,"dlqTopic":"gateway.calls.v1.dlq","dlqPartition":2,"dlqOffset":0,"reasonCode":"NOT_JSON","attempts":1,"firstFailureAt":"2026-11-09T18:21:38.006005Z","enteredAt":"2026-11-09T18:21:38.306984Z","status":"PENDING","requestedAction":null,"requestedBy":null,"requestedAt":null,"requestReason":null,"ticket":null,"decidedBy":null,"decidedAt":null}]
+```
+The record itself is still on the DLQ topic, byte for byte, with the failure in headers; the table holds positions and state only
+(columns: id, tenant_id, event_id, source_topic, source_partition, source_offset, dlq_topic, dlq_partition, dlq_offset, reason_code,
+attempts, first_failure_at, entered_at, status, requested_*, ticket, decided_*):
+```
+dlq.reason:NOT_JSON,dlq.attempts:1,dlq.firstFailureAt:2026-11-09T18:21:38.006005200Z,dlq.sourceTopic:gateway.calls.v1,dlq.sourcePartition:2,dlq.sourceOffset:15|tenant-p8|this is not json
+```
+**Tests:** `DlqIT.aPoisonRecordIsParkedWithHeadersAndTheStreamKeepsMoving`,
+`DlqIT.anEventsOwnProcessingFailureIsRetriedWithinABudgetThenDeadLettered` (a number the rollup column cannot hold:
+3 attempts, then `PROCESSING_FAILED:DataIntegrityViolationException`, nothing half-written), `FailureClassificationTest` (3).
+
+### 8.5 Two-person replay
+
+```
+POST /api/v1/admin/dlq/cefe5770-…/request-replay   (operator-1)   body {"ticket":"INC-2041"}      -> 200 REPLAY_REQUESTED
+--- the requester, holding both roles, tries to approve:
+{"code":"DLQ_SELF_APPROVAL","message":"The person who requested this cannot approve it. A second person must."}   HTTP 403
+--- an operator without the admin role:
+{"code":"FORBIDDEN","message":"Your role does not allow this action."}   HTTP 403
+--- admin-2 approves:
+… "status":"REPLAYED","requestedBy":"operator-1","ticket":"INC-2041","decidedBy":"admin-2" …   HTTP 200
+```
+The original bytes went back to the source topic with the dead letter's id in a header:
+```
+replayOf:cefe5770-0bdf-4702-80e7-f8ebf4f0f15f|tenant-p8|this is not json
+```
+The failure recurs, as the policy warns it might, so there is a **new** entry for the replayed record:
+```
+  status  | reason_code | attempts | part | off | requested_by | decided_by
+ REPLAYED | NOT_JSON    |        1 |    2 |  15 | operator-1   | admin-2
+ PENDING  | NOT_JSON    |        1 |    2 |  16 |              |
+```
+
+### 8.6 Two-person discard, and the audit trail
+
+A reason is a **code**, never a sentence (a sentence can hold content), and the ticket is a short identifier:
+```
+body {"reason":"it has a customer name in it","ticket":"INC-2041"}  -> {"code":"INVALID_REQUEST","message":"The request is not valid."}  HTTP 400
+body {"reason":"NOT_RECOVERABLE","ticket":"INC-2041"}                -> 200 DISCARD_REQUESTED
+approve by admin-2                                                  -> 200 DISCARDED
+```
+```
+   actor    |      action       |                                     details
+ system     | ENTERED           | {"reason": "NOT_JSON", "attempts": 1}
+ operator-1 | REPLAY_REQUESTED  | {"ticket": "INC-2041"}
+ admin-2    | REPLAYED          | {"ticket": "INC-2041", "requestedBy": "operator-1"}
+ system     | ENTERED           | {"reason": "NOT_JSON", "attempts": 1}
+ operator-1 | DISCARD_REQUESTED | {"reason": "NOT_RECOVERABLE", "ticket": "INC-2041"}
+ admin-2    | DISCARDED         | {"reason": "NOT_RECOVERABLE", "ticket": "INC-2041", "requestedBy": "operator-1"}
+```
+**Tests:** `DlqIT.replayNeedsADifferentPersonToApprove`, `discardNeedsAReasonCodeATicketAndASecondPerson`,
+`rejectingReturnsTheEntryToPendingWithNothingDone`, `anActionOnTheWrongStateOrAnUnknownEntryIsRefusedWithAStableCode`.
+
+**Interview take-away.** *"A DLQ replay re-feeds an event a consumer already refused, so it takes two people, compared on the token
+subject: one person holding both roles still gets a 403, and a CHECK constraint refuses it even if my code were wrong. Discard is a
+reason code and a ticket id, because free text is where customer data leaks into an audit table. The alert fires on the first entry and
+names an owner, because a DLQ nobody owns is data loss with extra steps."*
+
+### 8.7 The broker goes away
+
+`docker pause gw-kafka`, then a real call, while the relay is on:
+```
+HTTP/1.1 200   {"invocationId":"550b8260-…","status":"OK","output":"A value date is the date on which a financial transaction is considered effective for interest calculation or settlement purpo…
+GET /api/v1/admin/outbox/backlog  ->  {"pending":1,"poisoned":0,"oldestPending":"2026-11-09T18:22:15.654514Z","poisonThreshold":5,"relayEnabled":true}
+      event_type       | published | publish_attempts |  last_error
+ gateway.call.recorded | f         |                0 | SEND_TIMEOUT
+```
+The call succeeded and was recorded; the outbox row waits; **a broker outage is not counted against the event** (`publish_attempts`
+stays 0, `last_error` is a class-style code, never a broker message). After `docker unpause`:
+```
+GET /api/v1/admin/outbox/backlog  ->  {"pending":0,"poisoned":0,"oldestPending":null, …}
+### aggregator caught up: 6 calls in rollups, ledger rows = 6
+```
+**Tests:** `KafkaRelayIT.brokerOutageDoesNotTouchServing` (pauses a real broker container), `OutboxRelayIT.brokerOutageDefersWithoutPoisoning`,
+`OutboxRelayIT.policyViolationNeverPublished` (a row with text in it is poisoned at once, never sent), `OutboxAdminIT` (2).
+
+**Interview take-away.** *"If the broker is down the serving path doesn't notice; the outbox row waits. I separated 'the broker is
+down' from 'this event keeps failing': only the second counts toward the poison threshold, and a poisoned row stops retrying, raises
+an owned alert and needs a person. An outbox row is the only report of a charged call, so there is no discard for it."*
+
+### 8.8 Operating the outbox
+
+`GET /api/v1/admin/outbox/backlog`, `GET /api/v1/admin/outbox/poison`, `POST /api/v1/admin/outbox/{eventId}/requeue` (role
+`GATEWAY_OPERATOR`, audited as `OUTBOX_EVENT_REQUEUED`). Requeue is **single-operator** because it republishes the gateway's own
+fact and consumers deduplicate; DLQ replay is two-person because it re-feeds a refused event. Retention (`gateway.outbox.retention`)
+deletes only rows with `published_at` set and older than the replay window (7 days by default, never below 1 day).
+**Tests:** `OutboxRetentionTest` (3), `OutboxAdminIT` (2), `OutboxTransactionalIT` (2).
+
+### 8.9 Re-checking earlier phases for this phase
+
+Phase 8 added the relay (off by default), two endpoints and a 400 for a malformed `@RequestParam`; it did not change the
+invocation path. The earlier flows are covered by the full automated build, `./mvnw -B -ntp clean install`: **631 tests run, 3
+skipped** (the live ones that need a key). `private/scratch/verify_guide.sh` was **not** re-run for this phase.
+
+---
+
 ## Defects found while writing this guide
 
 - **The packaged jar did not start** (snakeyaml missing from the runtime classpath).
@@ -1198,3 +1422,20 @@ The full build, `./mvnw -B -ntp clean install`, is green: 563 tests, 3 skipped (
   did show the refusal path for a stream (an `error` event, reservation released, key retryable); the live run was repeated with a
   new key (7.10). The real-provider demo script also reused the buffered-pipe disconnect and recorded a stream that was never cut;
   `demo7_cut.sh` hangs up with `curl --max-time`.
+- **Phase 7, two tests that only passed on a fast machine.** Both failed on GitHub Actions and never locally.
+  `stubbornProviderIsInterrupted` read the interrupted flag before the interrupted thread had run its `catch`; the runner now
+  waits up to 500 ms for the thread after interrupting it. `containerReportedDisconnectIsNoticed` disconnected on a 150 ms
+  timer and the runner had produced no chunk by then; it now disconnects on progress (5 chunks). Lesson: trigger concurrency
+  tests on observed progress, not wall-clock time, and run them on a CPU-limited JVM (`-XX:ActiveProcessorCount=2`) before pushing.
+- **Phase 8, a topic nobody configured.** In the first demo stack the aggregator started before the gateway had created the topics, and the
+  broker's default auto-create made `gateway.calls.v1` with one partition and no retention setting. Not a code bug, but a real
+  startup-order hazard. The producer side owns the topics (`KafkaTopics.ensure`); the broker should run with auto-create off, as the demo
+  now does, and `EVENTS.md` section 2 says so.
+- **Phase 8, a "stop" that did not stop.** `taskkill //PID` was rejected by the shell, so the first demo run never stopped the
+  aggregator and then started a second one in the same consumer group. The health endpoint still answering was the tell. Stopped by PID
+  with `Stop-Process`, the environment rebuilt, the run repeated; the discarded run cost $0.00010605 and appears nowhere above.
+- **Phase 8, Kafka tools inside the container.** `kafka-console-consumer` connects to the advertised address, which is the host's mapped
+  port and unreachable from inside the container; the demo broker has a second, internal listener on 19092 for the tools.
+- **Phase 8, three small build faults** found by the first compile and the first run of the aggregator tests: a missing validation
+  starter, a too-narrow exception catch in `EventParser`, and a test that compared a JSON number to a string. A `/rollups` test also
+  showed a malformed `granularity` returning 404, now 400 `INVALID_PARAMETER`.

@@ -318,9 +318,21 @@ sequenceDiagram
     G->>G: upsert rollup bucket
 ```
 
-Delivery is **at-least-once**, never exactly-once. Duplicate delivery is expected and handled by
-consumer-side deduplication on event id. Retention deletes published rows only after a replay
+Delivery is **at-least-once**, with consumer-side deduplication. Duplicate delivery is expected and handled by
+event id. Retention deletes published rows only after a replay
 window, so a consumer that failed after acknowledgement can still be replayed.
+
+**As built (Phase 8).** The consumer is one thread with a manual-commit client and commits an offset only after the
+record is handled. Three outcomes for a record that fails:
+
+| Failure | What happens | Offset |
+|---|---|---|
+| Poison: not JSON, schema newer than supported, missing or malformed field, key disagrees with the envelope tenant | Record parked on `gateway.calls.v1.dlq` with the reason in headers; alert on the first entry | committed |
+| The event's own failure (for example a number the rollup column cannot hold) | Retried within the budget, then parked as `PROCESSING_FAILED:<Exception>` | committed after parking |
+| Environment (database or transaction unavailable, DLQ broker unreachable) | Nothing parked; the consumer rewinds to the first unhandled record and retries with capped backoff, without limit | not committed |
+
+A parked record leaves only by a two-person decision (`EVENTS.md` 9.1). With the aggregator stopped, the gateway's
+serving path and ledger are unchanged and events wait on the topic; on restart the rollups catch up.
 
 ---
 

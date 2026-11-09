@@ -568,3 +568,20 @@ it means the query plan for a tenant-scoped read cannot accidentally become a fu
 other tenants' rows. Partial indexes are used wherever the interesting row set is a small fraction of
 the table: unknown outcomes, open reservations, unprojected reservations, unpublished outbox rows,
 poison events, active prompts. Each keeps a hot operational query fast without taxing every insert.
+
+---
+
+## 12. Phase 8 additions
+
+**Gateway schema, migration V8** (`V8__outbox_retention_index.sql`): an index on `outbox_event (published_at)` restricted to
+published rows, so the retention delete (published and past the replay window) does not scan the table.
+
+**Aggregator schema `usage_agg`** (its own Flyway location `classpath:db/aggregator`, its own history table; nothing in it is read
+by the gateway and the aggregator reads none of the gateway's tables):
+
+| Table | Purpose | Notes |
+|---|---|---|
+| `processed_event` | Idempotency | Primary key `event_id`. Inserted with `ON CONFLICT DO NOTHING` in the same transaction as the rollup upsert. Retention at least the source topic's (8 days against 7) |
+| `usage_rollup` | Hourly UTC buckets | Primary key `(tenant_id, bucket_start, model_key, status)`. Additive upserts. `actual_cost_usd NUMERIC(24,8)`; `status` is the raw value |
+| `dead_letter` | DLQ workflow state | Positions, reason code, state, who requested, who decided. **No payload.** Unique on the source position; a CHECK constraint refuses a decision by the requester |
+| `dead_letter_audit` | Who did what | Append-only: rules make `UPDATE` and `DELETE` no-ops. Details hold reason code, ticket id and requester, never record content |

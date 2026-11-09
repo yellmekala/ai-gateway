@@ -30,7 +30,7 @@ ai-gateway/
 ├── gateway-eval/           datasets, loader, CI tests (evaluators live in core; baseline comparison is a future phase)
 │                           comparison CLI. Test/CI module, NOT a deployable.
 │                           Depends on core contracts only.
-├── usage-aggregator/       separate deployable — created only when Kafka
+├── usage-aggregator/       separate deployable (Phase 8, built) — created only when Kafka
 │                           arrives. Event contract only, no compile
 │                           dependency on the gateway.
 ├── gateway-console/        React + Vite operator UI.

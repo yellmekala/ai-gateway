@@ -107,6 +107,10 @@ public class GatewayExceptionHandler {
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     ResponseEntity<ApiError> typeMismatch(MethodArgumentTypeMismatchException ex) {
+        if (ex.getParameter().hasParameterAnnotation(org.springframework.web.bind.annotation.RequestParam.class)) {
+            // A query parameter is not an id: a bad one is the caller's input error, said plainly.
+            return badRequest("INVALID_PARAMETER", "The " + ex.getName() + " parameter has an invalid value.");
+        }
         // A malformed id is answered like a missing one, so the response says nothing about which ids exist.
         return jsonStatus(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
     }

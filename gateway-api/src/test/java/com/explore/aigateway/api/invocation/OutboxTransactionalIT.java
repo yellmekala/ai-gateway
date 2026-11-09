@@ -58,7 +58,7 @@ class OutboxTransactionalIT extends AbstractApiIT {
         assertEquals(reply.text("correlationId"), event.get("correlation_id"));
         assertEquals("gateway.calls.v1", event.get("topic"));
         assertEquals("gateway.call.recorded", event.get("event_type"));
-        assertEquals(null, event.get("published_at"), "nothing publishes before Phase 8");
+        assertEquals(null, event.get("published_at"), "the relay is off in this context, so the row waits in Postgres");
         assertFalse(((String) event.get("payload")).contains(marker), "no prompt text in the event");
         assertFalse(((String) event.get("payload")).contains("summarise"));
     }

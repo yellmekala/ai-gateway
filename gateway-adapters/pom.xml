@@ -112,6 +112,19 @@
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
         </dependency>
+        <dependency>
+            <!-- Phase 8: the outbox relay's producer. The plain client, not spring-kafka: the relay sends a
+                 batch and waits for every acknowledgement with one deadline, and needs to tell a broker
+                 failure from an event-specific one by exception type. No Kafka auto-configuration is pulled
+                 into the gateway by this. Version from the Boot BOM. -->
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

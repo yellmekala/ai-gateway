@@ -146,7 +146,7 @@ database.
 
 ## ADR-9 — Outbox before Kafka, and Kafka late
 
-**Decision.** The outbox ships in Phase 2 and is independently useful. Kafka arrives in Phase 8.
+**Decision.** The outbox ships in Phase 2 and is independently useful. Kafka arrived in Phase 8 (built).
 Before it, rollups are SQL over the ledger.
 
 **Forces.** The outbox removes the window in which a call is charged but unreported, or reported but
@@ -430,6 +430,25 @@ retried) is the reason a started stream is never re-sent or failed over.
 9. **Plan wording, corrected.** The plan says an estimated number is "retained until reconciliation". There is no
    provider billing feed in this repository to reconcile against, so nothing upgrades the label: the estimate is the figure
    and says so.
+
+---
+## Phase 8 build notes
+
+Decisions made while building the relay, the events and the aggregator. ADR-2 and ADR-17 (a second process only from the Kafka phase) are why `usage-aggregator` exists; nothing here changes an earlier ADR.
+
+1. **Claim, publish, mark and commit in one transaction.** The relay selects unpublished rows `FOR UPDATE SKIP LOCKED`, publishes, sets `published_at` and commits. Replicas skip each other's rows. A crash after the broker acknowledged and before the commit republishes the row, so delivery is at-least-once and the consumer deduplicates. A relay transaction holds row locks across a broker call; that is the one place this system does, and it is a short, bounded batch against the outbox table only, never against the budget rows (the rule is about holding a lock across a *provider* call).
+2. **A broker outage is not the event's fault.** It counts no attempt. An event-specific failure counts toward the poison threshold, and a payload-policy violation poisons the row at once. `last_error` holds a class name or a policy code, never a message.
+3. **The privacy gate is at publish time.** `EventPayloadPolicy` allows a key only with a declared kind, so text cannot leave by being added to a payload later. The gate is where the privacy claim is enforced; the migration that creates the outbox is not.
+4. **Retention deletes only marked rows past the replay window** (7 days default, 1 day minimum). The V8 migration adds the index that keeps that delete cheap.
+5. **Plain `kafka-clients`.** See `DEPENDENCY_RATIONALE.md`. Topics are created explicitly by `KafkaTopics.ensure`, and the relay retries creation so the gateway starts with the broker down.
+6. **The contract is a file, not a library.** `docs/contracts/gateway.calls.v1/call-recorded.json` is read by the producer's test and by the aggregator's tests. A change to either side that the other cannot read fails a build, and neither module imports the other (ArchUnit).
+7. **Idempotency is a primary key.** `processed_event(event_id)` is inserted with `ON CONFLICT DO NOTHING` in the same transaction as the rollup upsert; two concurrent deliveries race to insert and one wins. Upserts are additive, so arrival order does not matter and a late event reopens its bucket.
+8. **Rollups share the ledger rollup's shape.** UTC hourly buckets of `occurredAt`, keyed by model and raw status, so the gateway's SQL rollup and the aggregator's can be compared row for row. An unknown status is recorded under its own name; an unknown event type is ignored.
+9. **Three failure classes in the consumer.** Poison goes to the DLQ at once. An event's own processing failure is retried within a budget, then dead-lettered. An environment failure (database, transaction, DLQ broker) retries without limit and dead-letters nothing, because dead-lettering a backlog after a Postgres restart would be a self-inflicted outage. `EVENTS.md` section 8 previously said both "retry, do not commit" and "DLQ after the retry budget"; this is how the two are reconciled.
+10. **The DLQ record stays on the topic.** Failure metadata is in headers, the workflow state is a table with no payload, and a replay republishes the original bytes with a `replayOf` header. Replay and discard take two different people, on the token subject, backed by a CHECK constraint. Publish comes before the mark, so a failed mark leaves the request open and a retry is absorbed by deduplication.
+11. **Outbox requeue and DLQ replay are different on purpose.** Requeue is single-operator and audited: it republishes the gateway's own fact and consumers deduplicate. A DLQ replay re-feeds an event a consumer refused, so it takes two people. There is no discard for an outbox row.
+12. **The aggregator is isolated.** Its own schema `usage_agg`, Flyway location and history table, its own JWT validation, and two new roles: `PLATFORM_OPERATOR` requests, `PLATFORM_ADMIN` approves.
+13. **Plan wording, corrected.** `DuplicateDeliveryTest` is a Postgres-backed `DuplicateDeliveryIT`, because the primary key is the guarantee and a fake would prove nothing. "Serving unaffected" during an aggregator outage is proven by the aggregator test (the API answers from stored rollups) and, for a broker outage, by the gateway's `KafkaRelayIT`. `gateway.budget.v1` is created but nothing publishes to it yet.
 
 ---
 ## Honest scope statements

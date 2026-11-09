@@ -28,6 +28,7 @@
         <module>gateway-adapters</module>
         <module>gateway-api</module>
         <module>gateway-eval</module>
+        <module>usage-aggregator</module>
     </modules>
 
     <properties>

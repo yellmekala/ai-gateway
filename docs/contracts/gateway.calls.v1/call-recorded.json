@@ -1,0 +1,33 @@
+{
+  "eventId" : "5f6c0c1e-6c8a-4a3c-9b3e-2d4f1a7b8c90",
+  "eventType" : "gateway.call.recorded",
+  "schemaVersion" : 1,
+  "tenantId" : "tenant-contract",
+  "occurredAt" : "2026-11-10T09:15:30.123Z",
+  "producedAt" : "2026-11-10T09:15:31.004Z",
+  "correlationId" : "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "payload" : {
+    "ledgerId" : "11111111-2222-4333-8444-555555555555",
+    "status" : "OK",
+    "taskClass" : "SUMMARY",
+    "modelKey" : "openai-gpt-4o-mini",
+    "provider" : "OPENAI",
+    "isFallback" : false,
+    "promptId" : "recon.break-class",
+    "promptVersion" : 2,
+    "resolvedPromptHash" : "9f2c0000000000000000000000000000000000000000000000000000000000aa",
+    "policyVersion" : "p1",
+    "inputTokens" : 30,
+    "outputTokens" : 62,
+    "cachedInputTokens" : 0,
+    "usageSource" : "PROVIDER_REPORTED",
+    "estimatedCostUsd" : "0.00005000",
+    "actualCostUsd" : "0.00004170",
+    "pricingVersion" : "openai-2026-09",
+    "region" : "us",
+    "gatewayLatencyMs" : 41,
+    "providerLatencyMs" : 7245,
+    "cacheTier" : "L2",
+    "executionCertainty" : "EXECUTED"
+  }
+}

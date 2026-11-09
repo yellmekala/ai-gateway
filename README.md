@@ -28,9 +28,9 @@ flowchart LR
 
 ## Status
 
-**Phases 1–7 built; Phases 8–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–8 built; Phases 9–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
-projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
+projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
 partitioned append-only ledger with partition maintenance, idempotency claims (409 / 422 / replay),
 `POST /api/v1/chat` behind JWT + RBAC with tenant taken only from the token, tenant-scoped reads
@@ -44,7 +44,7 @@ catalogue with versioned, immutable prices, a `BigDecimal` cost engine, usage pr
 (`PROVIDER_REPORTED` or `ESTIMATED`, with the pricing version on the row), and failure
 classification that retries only calls which provably never ran. A timeout after the request was
 sent is recorded as `UNKNOWN_OUTCOME` with no actual cost and is never re-sent; a release-blocking
-test proves one send for one call. Nothing publishes the outbox yet (Phase 8). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
+test proves one send for one call. From Phase 8 a relay publishes the outbox to Kafka (see "What events do not cover" below). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
 (`FOR UPDATE`, then commit, then a synchronous projection to Redis, which is a recoverable dual write,
 not one transaction across two stores); if the projection fails, the provider is never called. An
 exact cache (in-process, then encrypted in Redis) fails open; the budget fails closed. A reconciler
@@ -131,7 +131,8 @@ the development loop. Profiles:
 |---|---|
 | `real-provider` | built (Phase 3): OpenAI, key from `OPENAI_API_KEY` in the environment only |
 | `it` | built: test defaults, loopback egress allowed, short stream timers |
-| `telemetry`, `events`, `console`, `scaleout` | not built: Phases 10, 8, 9 and 10 respectively |
+| events (relay) | built (Phase 8): off by default; `GATEWAY_OUTBOX_RELAY_ENABLED=true` and `GATEWAY_KAFKA_BOOTSTRAP_SERVERS` turn it on |
+| `telemetry`, `console`, `scaleout` | not built: Phases 10, 9 and 10 respectively |
 
 ## Repository layout
 
@@ -140,10 +141,10 @@ gateway-core/        domain, ports, policies — no Spring, JPA, Redis or provid
 gateway-adapters/    provider adapters, JPA, Flyway, Redis, pgvector, Kafka producer
 gateway-api/         the Spring Boot deployable: security, controllers, transactions
 gateway-eval/        evaluation datasets, loader and CI tests — CI module, not a service (evaluators are in core)
+usage-aggregator/    second deployable (Phase 8): consumes gateway.calls.v1, idempotent rollups, DLQ with two-person replay
 scripts/             dev-token.sh: mints a local test JWT
 docs/                the document set
 -- not yet present (later phases) --
-usage-aggregator/    second deployable, Phase 8
 gateway-console/     React + Vite operator UI, Phase 9
 docker/ deploy/aws/  compose profiles · ECS reference deployment, Phases 10 and 11
 demo/ load/          seed data · k6, Phases 10 and 11
@@ -177,6 +178,20 @@ Read this before quoting anything from this repository.
 | Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
 | High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |
 | Microservices platform | One deployable with enforced internal seams, plus one second process from Phase 8 |
+
+### What events do not cover
+
+Phase 8 publishes one fact per terminal call to Kafka and keeps rollups from it in a second process. It does not provide:
+
+- **A once-only delivery guarantee.** Delivery is at-least-once with consumer deduplication by event id. A crash after
+  the broker acknowledged and before the relay committed republishes the row; the aggregator counts it once.
+- **Authoritative rollups.** The aggregator's rollups are eventually correct. The ledger (and the gateway's own
+  `GET /api/v1/usage/rollups`, which reads it) answers anything where correctness matters.
+- **Payloads in events.** Events carry identifiers, enums, checksums and numbers. A publish-time policy refuses any
+  key without a declared kind, so text cannot leave by being added later.
+- **An automatic DLQ.** A record the consumer refuses is parked and alerts on the first entry; replay and discard each
+  need a second person. Nothing replays on its own.
+- **A broker cluster.** The demonstration profile is one KRaft node (`apache/kafka:3.9.1`) with replication factor 1.
 
 ### What streaming does not cover
 

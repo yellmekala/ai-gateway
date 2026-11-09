@@ -15,7 +15,7 @@ Written in Phase 0, before any production code, deliberately.
 - **`gateway-core` compiles with NO Spring, NO JPA, NO Redis client, NO provider SDK, NO web classes.** If a governance decision cannot be expressed without one of those, it is not a governance decision. ArchUnit enforces this; the test failing means a policy has become plumbing.
 - `gateway-adapters` implements core's ports. It never imports `gateway-api`.
 - `gateway-eval` depends on core contracts only. It is a **test/CI module, not a deployable**.
-- Do not create `usage-aggregator` before Phase 8. Do not add modules.
+- `usage-aggregator` (Phase 8, built) is the second deployable. It depends on **no** gateway module and shares **no** code with them: the contract is the files in `docs/contracts/`, read by both sides' tests. `AggregatorIsIndependentTest` enforces it. It has its own schema (`usage_agg`), its own Flyway location and history table, and its own JWT validation. Do not add a gateway-module dependency to it, and do not add other modules.
 
 ## Identity and isolation — highest priority
 
@@ -79,13 +79,23 @@ Written in Phase 0, before any production code, deliberately.
 - Templates do substitution only. **No expression evaluation, ever.** Variables are validated against the declared schema; unknown variables are rejected.
 - Promotion verifies that the eval run's `candidate_checksum` matches the version being promoted. Do not skip or relax that check.
 
+## Events and the aggregator (Phase 8)
+
+- **Events carry identifiers and numbers only.** `EventPayloadPolicy` allows a key only if it has a declared `EventFieldKind` (`UUID_STRING`, `ENUM_NAME`, `IDENTIFIER`, `SHA256_HEX`, `DECIMAL_STRING`, `INTEGER`, `BOOLEAN`); no kind admits text. A violation poisons the outbox row and names the key, never the value. `EventPayloadPrivacyTest` is release-blocking.
+- **The relay claims, publishes, marks and commits in one transaction with `FOR UPDATE SKIP LOCKED`.** `published_at` is the durable marker; retention deletes only marked rows past the replay window. A crash after the broker ack republishes the row: delivery is at-least-once with consumer deduplication. Never describe it otherwise.
+- **Money in events is a decimal string**, never a JSON number.
+- **The consumer commits an offset only after the record is handled.** An environment failure (database down, transaction unavailable, DLQ broker unreachable) retries without limit and dead-letters nothing; only an event's own failure spends the retry budget.
+- **Dedupe is the primary key of `processed_event`**, in the same transaction as the rollup upsert. Its retention is at least the source topic's.
+- **DLQ replay and discard take two different people** (token subject), enforced in the service and by a CHECK constraint. Discard takes a reason *code* and a ticket id, never free text. There is no discard for outbox rows. Requeue of an outbox row is single-operator and audited.
+- **No tenant, event id or reason text as a metric label.** Plain `kafka-clients`; never spring-kafka.
+
 ## Phasing — do not pull work forward
 
 - Phase 1: modules, stub provider, ledger, idempotency, JWT. **No real provider, no budget, no cache, no AI framework beyond the port.**
 - Phase 2: prompt registry, template safety, outbox. Still stub-only.
 - Phase 3: first real provider, cost engine, failure classification.
 - Phase 4: cache, budget reservation, resilience, semantic cache, HNSW sweep.
-- **No Kafka dependency or container before Phase 8. No `usage-aggregator` module before Phase 8. No console before Phase 9.**
+- Phase 8 (built): outbox relay, Kafka, `usage-aggregator`, SQL rollups, DLQ. **No console before Phase 9.**
 - Each phase must build green and pass its tests before the next begins.
 
 ## Testing

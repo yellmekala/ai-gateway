@@ -43,7 +43,28 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Egress egress,
                                 @Valid @NotNull DebugCapture debugCapture,
                                 @Valid @NotNull Eval eval,
-                                @Valid @NotNull Streaming streaming) {
+                                @Valid @NotNull Streaming streaming,
+                                @Valid @NotNull Outbox outbox) {
+
+    /**
+     * The outbox relay and its retention (Phase 8). The relay is off unless enabled with a broker address: a
+     * gateway with no broker still serves, and its outbox rows wait in Postgres until a relay runs.
+     * {@code poisonThreshold} counts only event-specific failures, never a broker outage.
+     * {@code alertOwner} is named in every poison alert: an alert nobody owns is a disabled alert.
+     */
+    public record Outbox(@Valid @NotNull Relay relay, @Valid @NotNull Retention retention) {
+
+        public record Relay(boolean enabled, String bootstrapServers, @NotNull Duration interval,
+                            @Min(1) @Max(1000) int batchSize, @Min(1) @Max(100) int poisonThreshold,
+                            @NotNull Duration sendTimeout, @Min(1) @Max(5) int replicationFactor,
+                            boolean createTopics, @NotBlank String alertOwner) {
+        }
+
+        /** Published rows are deleted only after {@code replayWindow}; unpublished rows never. */
+        public record Retention(@NotNull Duration replayWindow, @NotNull Duration interval,
+                                @Min(1) @Max(100000) int batchLimit) {
+        }
+    }
 
     /**
      * The evaluation gate. The threshold is configuration, never a request field: a caller who could
