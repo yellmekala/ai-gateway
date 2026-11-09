@@ -43,6 +43,7 @@ import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
 import com.explore.aigateway.core.security.RequestScreen;
 import com.explore.aigateway.core.security.RiskAction;
 import com.explore.aigateway.core.security.SecurityAuditEntry;
+import com.explore.aigateway.core.stream.StreamSettlement;
 import com.explore.aigateway.core.routing.ModelRouter;
 import com.explore.aigateway.core.routing.NoEligibleModelException;
 import com.explore.aigateway.core.routing.RoutedModel;
@@ -156,7 +157,42 @@ public class InvocationService {
         String riskAction;
     }
 
+    /** What the steps shared by a plain call and a stream leave behind: finished already, or ready to call. */
+    private sealed interface Prepared {
+
+        record Finished(InvocationResult result) implements Prepared {
+        }
+
+        /** Everything the provider step needs, plus the tenant's concurrency permit, held until closed. */
+        record Ready(Call call, RoutedModel routed, NormalizedCompletionRequest request, List<Message> messages,
+                     GenerationSettings settings, UsageAttribution unspent, String cacheTier, String cacheKey,
+                     SemanticProbe probe, TenantConcurrencyLimiter.Permit permit) implements Prepared, AutoCloseable {
+
+            @Override
+            public void close() {
+                permit.close();
+            }
+        }
+    }
+
     public InvocationResult invoke(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
+        Prepared prepared = prepare(tenant, idempotencyKey, command, false);
+        if (prepared instanceof Prepared.Finished finished) {
+            return finished.result();
+        }
+        try (Prepared.Ready ready = (Prepared.Ready) prepared) {
+            return reserveAndCall(ready.call(), ready.routed(), ready.request(), ready.messages(), ready.settings(),
+                    ready.unspent(), ready.cacheTier(), ready.cacheKey(), ready.probe());
+        }
+    }
+
+    /**
+     * Steps 1 to 7 of the class comment. A stream takes the same steps, with two differences: it needs a model
+     * that can stream, and it neither reads nor writes the caches (a stream's text exists only as it is sent, so
+     * there is no whole answer to look up or to store).
+     */
+    private Prepared prepare(TenantContext tenant, String idempotencyKey, InvocationCommand command,
+                             boolean streaming) {
         Instant started = clock.instant();
         UUID correlationId = UUID.randomUUID();
         TenantRateLimiter.Decision rate = g.rateLimiter().tryAcquire(tenant.tenantId());
@@ -175,7 +211,8 @@ public class InvocationService {
 
         Optional<ClaimOutcome> conflict = claim(tenant, idempotencyKey, fingerprint, started);
         if (conflict.isPresent()) {
-            return resolveConflict(tenant, idempotencyKey, command, conflict.get(), correlationId, started);
+            return new Prepared.Finished(resolveConflict(tenant, idempotencyKey, command, conflict.get(),
+                    correlationId, started));
         }
         Call call = new Call(tenant, idempotencyKey, command, promptRef, correlationId, started);
 
@@ -196,7 +233,8 @@ public class InvocationService {
         List<Message> messages = screened.messages();
         RoutedModel routed;
         try {
-            routed = router.route(messages, settings, clock.instant());
+            routed = streaming ? router.routeForStream(messages, settings, clock.instant())
+                    : router.route(messages, settings, clock.instant());
         } catch (NoEligibleModelException noModel) {
             UUID ledgerId = finish(call, InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
                     Route.unrouted(noModel), UsageAttribution.notCharged(), null, null, null);
@@ -226,11 +264,11 @@ public class InvocationService {
         try {
             // An evaluation call is a measurement: a cached answer from an earlier run would hide what the
             // model says now, so evaluation neither reads nor writes the caches.
-            Optional<ResponseCache.Hit> hit = evaluation(command) ? Optional.empty()
+            Optional<ResponseCache.Hit> hit = streaming || evaluation(command) ? Optional.empty()
                     : g.cache().get(tenant.tenantId(), cacheKey);
             if (hit.isPresent()) {
-                return cacheHit(call, route, unspent, hit.get().response(), hit.get().tier(),
-                        InvocationStatus.CACHE_HIT_EXACT);
+                return new Prepared.Finished(cacheHit(call, route, unspent, hit.get().response(), hit.get().tier(),
+                        InvocationStatus.CACHE_HIT_EXACT));
             }
         } catch (RuntimeException e) {
             degraded = true;
@@ -244,14 +282,15 @@ public class InvocationService {
         // template with a different account, amount or month. Measured in docs/HNSW_SWEEP.md: at no
         // threshold from 0.80 to 0.99 was more than 2.2 percent of hits the same question. The exact
         // cache, keyed by the resolved prompt checksum, still serves a genuine repeat.
-        if (command.prompt() == null && g.semanticPolicy().appliesTo(tenant.tenantId(), command.taskClass())) {
+        if (!streaming && command.prompt() == null
+                && g.semanticPolicy().appliesTo(tenant.tenantId(), command.taskClass())) {
             try {
                 probe = SemanticProbe.of(g, tenant, request, policyVersion);
                 Optional<SemanticCache.Hit> hit = g.semanticCache().lookup(probe.query(routed.model().modelKey(),
                         g.semanticPolicy().thresholdFor(tenant.tenantId()), command));
                 if (hit.isPresent()) {
-                    return cacheHit(call, route, unspent, hit.get().response(), CacheTier.SEMANTIC,
-                            InvocationStatus.CACHE_HIT_SEMANTIC);
+                    return new Prepared.Finished(cacheHit(call, route, unspent, hit.get().response(),
+                            CacheTier.SEMANTIC, InvocationStatus.CACHE_HIT_SEMANTIC));
                 }
             } catch (RuntimeException e) {
                 degraded = true;
@@ -270,9 +309,8 @@ public class InvocationService {
                     "Too many calls in flight for this tenant. Nothing was sent; retry with the same Idempotency-Key.",
                     correlationId, ledgerId).retryAfter(1);
         }
-        try (TenantConcurrencyLimiter.Permit held = permit.get()) {
-            return reserveAndCall(call, routed, request, messages, settings, unspent, cacheTier, cacheKey, probe);
-        }
+        return new Prepared.Ready(call, routed, request, messages, settings, unspent, cacheTier, cacheKey, probe,
+                permit.get());
     }
 
     private InvocationResult reserveAndCall(Call call, RoutedModel routed, NormalizedCompletionRequest request,
@@ -287,18 +325,7 @@ public class InvocationService {
                 .max(Comparator.comparing(r -> r.estimatedCost().amountUsd())).orElse(routed);
         Route route = Route.of(routed, 1, false);
 
-        Reservation reservation;
-        try {
-            BudgetGate.Admission admission = g.budget().admit(call.tenant().tenantId(), call.key(),
-                    routed.model().modelKey(), (long) costliest.estimatedInputTokens() + costliest.outputCeiling(),
-                    costliest.estimatedCost().amountUsd(), clock.instant());
-            if (admission instanceof BudgetGate.Admission.Blocked blocked) {
-                throw budgetBlocked(call, route, unspent, cacheTier, blocked.resetsAt());
-            }
-            reservation = ((BudgetGate.Admission.Admitted) admission).reservation();
-        } catch (GovernanceUnavailableException e) {
-            throw governanceUnavailable(call, route, unspent, cacheTier, e.reservationId(), e);
-        }
+        Reservation reservation = admit(call, routed, costliest, route, unspent, cacheTier);
 
         // Provider call; failover only on outcomes that provably did not run.
         RoutedModel used = routed;
@@ -347,6 +374,143 @@ public class InvocationService {
                 throw failureResponse(c, call.correlationId(), ledgerId);
             }
         }
+    }
+
+    /** The reservation step: Postgres first, then the Redis projection, and only then may a provider be called. */
+    private Reservation admit(Call call, RoutedModel routed, RoutedModel costliest, Route route,
+                              UsageAttribution unspent, String cacheTier) {
+        try {
+            BudgetGate.Admission admission = g.budget().admit(call.tenant().tenantId(), call.key(),
+                    routed.model().modelKey(), (long) costliest.estimatedInputTokens() + costliest.outputCeiling(),
+                    costliest.estimatedCost().amountUsd(), clock.instant());
+            if (admission instanceof BudgetGate.Admission.Blocked blocked) {
+                throw budgetBlocked(call, route, unspent, cacheTier, blocked.resetsAt());
+            }
+            return ((BudgetGate.Admission.Admitted) admission).reservation();
+        } catch (GovernanceUnavailableException e) {
+            throw governanceUnavailable(call, route, unspent, cacheTier, e.reservationId(), e);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------
+    // Streaming (Phase 7, FLOWS.md flow 7)
+
+    /** Either a stream to run, or an answer that needs no stream (a replay of an earlier call). */
+    public sealed interface StreamOpening {
+
+        record Replayed(InvocationResult result) implements StreamOpening {
+        }
+
+        record Open(OpenStream stream) implements StreamOpening {
+        }
+    }
+
+    /**
+     * Everything before the first byte is the same governed path as a plain call and is synchronous, so a refusal
+     * (rate limit, key conflict, risk block, no model, budget) is an ordinary JSON error with its own status, not
+     * an event on a stream that was never going to start. A stream is not retried and not failed over once the
+     * provider has been asked: failover needs a clean "nothing happened", and a stream that has begun cannot say that.
+     */
+    public StreamOpening openStream(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
+        Prepared prepared = prepare(tenant, idempotencyKey, command, true);
+        if (prepared instanceof Prepared.Finished finished) {
+            return new StreamOpening.Replayed(finished.result());
+        }
+        Prepared.Ready ready = (Prepared.Ready) prepared;
+        try {
+            Route route = Route.of(ready.routed(), 1, false);
+            Reservation reservation = admit(ready.call(), ready.routed(), ready.routed(), route, ready.unspent(),
+                    ready.cacheTier());
+            return new StreamOpening.Open(new OpenStream(ready, route, reservation));
+        } catch (RuntimeException e) {
+            ready.close();
+            throw e;
+        }
+    }
+
+    /** Why a stream that did not finish cleanly ended, in words a client can act on. Never any output text. */
+    public record StreamError(String code, String message) {
+    }
+
+    /** The terminal fact of a stream: the one ledger row's id, its status, and what to tell the client. */
+    public record StreamOutcome(UUID ledgerId, UUID correlationId, InvocationStatus status, UsageReport usage,
+                                com.explore.aigateway.core.stream.StreamEnd end, StreamError error) {
+    }
+
+    /** One admitted stream: a reservation is held and a tenant permit is out. Run it, or abandon it, exactly once. */
+    public final class OpenStream {
+
+        private final Prepared.Ready ready;
+        private final Route route;
+        private final Reservation reservation;
+        private boolean used;
+
+        private OpenStream(Prepared.Ready ready, Route route, Reservation reservation) {
+            this.ready = ready;
+            this.route = route;
+            this.reservation = reservation;
+        }
+
+        public UUID correlationId() {
+            return ready.call().correlationId();
+        }
+
+        public String modelKey() {
+            return ready.routed().model().modelKey();
+        }
+
+        /**
+         * Streams to the sink, then writes the ledger row, settles the reservation and releases the permit, in
+         * that order, and returns what happened. Blocks until the stream is over.
+         */
+        public StreamOutcome run(StreamSink sink) {
+            claim();
+            try (Prepared.Ready held = ready) {
+                StreamRunner.Result result = new StreamRunner(guarded(held.routed()), held.request(),
+                        g.streaming(), held.call().correlationId()).run(sink);
+                StreamSettlement.Decision decision = StreamSettlement.decide(result.terminal(), result.chunks());
+                UsageAttribution usage = UsageAttribution.forOutcome(held.routed(), decision.certainty(),
+                        result.usage(), result.text(), estimator);
+                UUID ledgerId = finish(held.call(), decision.status(), decision.certainty(),
+                        route.withReason(decision.reason()), usage, null, reservation, result.providerMillis());
+                log.info("Invocation {} stream ended {} ({}) after {} chunk(s) on {}", held.call().correlationId(),
+                        decision.status(), result.terminal().end(), result.chunks(), modelKey());
+                return new StreamOutcome(ledgerId, held.call().correlationId(), decision.status(), usage.asReport(),
+                        result.terminal().end(), error(result.terminal(), decision, held.call().correlationId()));
+            }
+        }
+
+        /** The stream could not be started (nothing was sent): the row says so and the reservation is released. */
+        public void abandon() {
+            claim();
+            try (Prepared.Ready held = ready) {
+                finish(held.call(), InvocationStatus.NOT_SENT, ExecutionCertainty.NOT_EXECUTED,
+                        route.withReason("stream not started"), held.unspent(), null, reservation, null);
+            }
+        }
+
+        private void claim() {
+            if (used) {
+                throw new IllegalStateException("a stream is run or abandoned exactly once");
+            }
+            used = true;
+        }
+    }
+
+    private static StreamError error(com.explore.aigateway.core.stream.StreamLifecycle.Terminal terminal,
+                                     StreamSettlement.Decision decision, UUID correlationId) {
+        return switch (terminal.end()) {
+            case COMPLETED, CLIENT_DISCONNECTED -> null;
+            case OVERRUN -> new StreamError("STREAM_OVERRUN", "The stream was ended because it could not be delivered "
+                    + "fast enough or exceeded its size cap. What had been generated is billed as usage.");
+            case DEADLINE -> new StreamError("STREAM_DEADLINE", "The stream ran past its maximum duration and was "
+                    + "ended. What had been generated is billed as usage.");
+            case PROVIDER_FAILED -> decision.status() == InvocationStatus.PARTIAL_STREAM
+                    ? new StreamError("STREAM_INTERRUPTED", "The provider's stream ended abnormally after output "
+                    + "had begun. What had been generated is billed as usage.")
+                    : new StreamError(failureResponse(terminal.failure(), correlationId, null).code(),
+                    "The model could not serve this stream. See the status of the invocation.");
+        };
     }
 
     private com.explore.aigateway.core.provider.ModelProvider guarded(RoutedModel model) {

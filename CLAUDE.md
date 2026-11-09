@@ -65,6 +65,14 @@ Written in Phase 0, before any production code, deliberately.
 - Do not auto-configure `ChatClient` beans per provider. Provider selection is a request-time routing decision from the catalogue.
 - **Never add `spring-boot-starter-webflux`.** MVC + `SseEmitter` only.
 
+## Streaming
+
+- A stream that has started is **never retried and never failed over**: it cannot say "nothing happened". The idempotency key is held after `PARTIAL_STREAM` or an unknown outcome.
+- One terminal per stream: the first of disconnect, overrun, deadline and provider failure wins, and exactly one ledger row is written from it.
+- The buffer between provider and client is **bounded**; an overrun terminates the stream, it never grows the heap. Cancellation closes the provider connection.
+- Streamed text is a payload: never in the ledger, a log line, a metric tag or an event. Streams neither read nor write the caches.
+- Never read a provider stream through Reactor or `WebClient`. The OpenAI stream is read on the JDK client with the bounded reader.
+
 ## Prompt registry
 
 - Prompt versions are **immutable** after creation. Only `status`, `activated_at` and `activation_eval_run` may change, and only inside the promotion transaction.

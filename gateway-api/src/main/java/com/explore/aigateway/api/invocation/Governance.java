@@ -1,5 +1,6 @@
 package com.explore.aigateway.api.invocation;
 
+import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.resilience.ModelGuards;
 import com.explore.aigateway.core.budget.BudgetGate;
 import com.explore.aigateway.core.budget.BudgetStore;
@@ -31,7 +32,8 @@ public record Governance(BudgetGate budget,
                          Duration callDeadline,
                          RequestScreen screen,
                          TenantRateLimiter rateLimiter,
-                         SecurityAuditStore securityAudit) {
+                         SecurityAuditStore securityAudit,
+                         GatewayProperties.Streaming streaming) {
 
     public Governance {
         Objects.requireNonNull(budget, "budget");
@@ -47,5 +49,6 @@ public record Governance(BudgetGate budget,
         Objects.requireNonNull(screen, "screen");
         Objects.requireNonNull(rateLimiter, "rateLimiter");
         Objects.requireNonNull(securityAudit, "securityAudit");
+        Objects.requireNonNull(streaming, "streaming");
     }
 }

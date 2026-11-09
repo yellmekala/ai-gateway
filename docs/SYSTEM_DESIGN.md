@@ -396,6 +396,42 @@ has its evaluation check.
    one table the payload-leakage test does not search; everything an evaluation writes elsewhere holds codes only.
 
 ---
+## Phase 7 build notes
+
+Decisions made while building the streaming lifecycle. None changes an earlier ADR; ADR-12 (a post-send timeout is never
+retried) is the reason a started stream is never re-sent or failed over.
+
+1. **One governed path, two delivery shapes.** A stream takes the same steps as a plain call up to the provider (rate limit,
+   key claim, screening and masking, routing, eligibility, reservation). Two differences: routing needs `STREAMING`, and
+   the caches are neither read nor written, because a stream's text exists only as it is sent. Every refusal up to the
+   first byte is an ordinary JSON error with its own status. After the first byte the status is 200 and the end is an event.
+2. **Two threads and a bounded buffer.** One virtual thread reads the provider, another writes to the client, joined by a
+   fixed number of slots. A full buffer for too long ends the stream as an overrun; the text held for settlement is capped.
+   A blocking write on a single thread would also be bounded, but it would hide a slow client behind a provider read and a
+   quiet provider behind a vanished client.
+3. **First terminal wins.** One compare-and-set records why a stream ended. A disconnect, an overrun, the deadline and a
+   provider failure can race; the ledger row is written once, from the winner.
+4. **Cancellation closes the connection.** The adapter offers a handle that closes the provider connection, which is how
+   OpenAI is cancelled; a provider that polls `cancelled()` (the stub) stops at the next chunk; a provider that does
+   neither is interrupted after a bounded wait.
+5. **Settlement follows what was received.** Cut after at least one chunk: `PARTIAL_STREAM`, the provider ran it, the
+   reservation is settled, never released. Cut before the first chunk: `UNKNOWN_OUTCOME`, held, no actual cost, because
+   that is the state ADR-12 says to hold, not guess. Usage is the provider's if it reported any; otherwise an estimate of
+   the received text, labelled `ESTIMATED`, and the label is not upgraded later.
+6. **The key is held after a cut stream.** A resubmission with the same key is a 409, because it would pay a second time
+   for a half-delivered answer. The cost is that a client who simply wants to try again must choose a new key.
+7. **The OpenAI stream is read on the JDK HTTP client with a small bounded SSE reader**, not through Spring AI's reactive
+   streaming call. That call returns a `Flux` through `WebClient`, which would put Reactor and a second HTTP stack on a path
+   the egress rules, the timeouts and the cancellation rule all have to govern. The reader bounds a line, arms an idle
+   watchdog from the first byte, and reads only an error status and code from a failure body.
+8. **The model catalogue says which models stream.** V7 adds `STREAMING` to the OpenAI row in the same release that taught
+   the adapter to stream. A stream guard counts against the same breaker and bulkhead as a plain call; a client cancel
+   releases the breaker permit without scoring it as a success or a failure.
+9. **Plan wording, corrected.** The plan says an estimated number is "retained until reconciliation". There is no
+   provider billing feed in this repository to reconcile against, so nothing upgrades the label: the estimate is the figure
+   and says so.
+
+---
 ## Honest scope statements
 
 Written here so no reader, and no interview answer, overstates the system.
@@ -408,6 +444,9 @@ Written here so no reader, and no interview answer, overstates the system.
 | "Rate limiting protects the provider quota" | A token bucket per tenant per replica. With N replicas a tenant can reach about N times its rate. A shared limiter would put Redis in the request path |
 | "Debug capture is safe" | Only the gate is built. Nothing captures yet. The process refuses to start with capture on unless the environment is approved, data is synthetic, a key is present, retention is at most 24 hours and access auditing is on |
 | "Prompt injection protection" | Risk signalling producing allow/annotate/block. Tool execution is out of scope, so containment cannot be claimed from it. |
+| "Streaming usage is exact" | The provider's own numbers when it reports them (OpenAI reports usage in the last chunk only). When it does not, an estimate of the text the gateway received, labelled `ESTIMATED`. The provider may have generated and billed more than was received before a cancel took effect. |
+| "A disconnect is detected immediately" | It is noticed on the next failed write or keep-alive. A write into a socket buffer can still succeed after the client has gone. |
+| "Streams are retried or failed over" | Never, once the provider has been asked. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
 | "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
 | "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, no model-graded scoring — named as a future phase. A passing run says a candidate satisfied a few dozen assertions at one moment |

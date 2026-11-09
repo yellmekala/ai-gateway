@@ -56,6 +56,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/stream").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.GET, "/api/v1/invocations/**")
                         .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
                         // Platform operator actions: budgets and cache purge (Phase 4).

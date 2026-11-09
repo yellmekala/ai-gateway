@@ -34,9 +34,18 @@ public class GatewayExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayExceptionHandler.class);
 
+    /**
+     * Every error body is JSON whatever the client's Accept header says. Without an explicit content type, a
+     * client that sent {@code Accept: text/event-stream} to the stream endpoint (every EventSource does) would
+     * get a 406 instead of the refusal it earned.
+     */
+    private static ResponseEntity.BodyBuilder jsonStatus(org.springframework.http.HttpStatusCode status) {
+        return ResponseEntity.status(status).contentType(org.springframework.http.MediaType.APPLICATION_JSON);
+    }
+
     @ExceptionHandler(GatewayException.class)
     ResponseEntity<ApiError> gateway(GatewayException ex) {
-        ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status());
+        ResponseEntity.BodyBuilder response = jsonStatus(ex.status());
         if (ex.retryAfterSeconds() != null) {
             response.header("Retry-After", Long.toString(ex.retryAfterSeconds()));
         }
@@ -57,7 +66,7 @@ public class GatewayExceptionHandler {
 
     @ExceptionHandler(ConcurrentPromptChangeException.class)
     ResponseEntity<ApiError> concurrentPromptChange(ConcurrentPromptChangeException ex) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
+        return jsonStatus(HttpStatus.CONFLICT)
                 .body(ApiError.of("PROMPT_CHANGED_CONCURRENTLY", ex.getMessage()));
     }
 
@@ -99,23 +108,23 @@ public class GatewayExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     ResponseEntity<ApiError> typeMismatch(MethodArgumentTypeMismatchException ex) {
         // A malformed id is answered like a missing one, so the response says nothing about which ids exist.
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
+        return jsonStatus(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     ResponseEntity<ApiError> noResource(NoResourceFoundException ex) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
+        return jsonStatus(HttpStatus.NOT_FOUND).body(ApiError.of("NOT_FOUND", "Resource not found."));
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     ResponseEntity<ApiError> method(HttpRequestMethodNotSupportedException ex) {
-        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+        return jsonStatus(HttpStatus.METHOD_NOT_ALLOWED)
                 .body(ApiError.of("METHOD_NOT_ALLOWED", "This method is not supported here."));
     }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     ResponseEntity<ApiError> mediaType(HttpMediaTypeNotSupportedException ex) {
-        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+        return jsonStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
                 .body(ApiError.of("UNSUPPORTED_MEDIA_TYPE", "Send application/json."));
     }
 
@@ -126,11 +135,11 @@ public class GatewayExceptionHandler {
         }
         // Type only: an exception message can carry SQL or request content.
         log.error("Unhandled {}", ex.getClass().getName(), ex);
-        return ResponseEntity.internalServerError()
+        return jsonStatus(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiError.of("INTERNAL_ERROR", "Something went wrong on our side."));
     }
 
     private static ResponseEntity<ApiError> badRequest(String code, String message) {
-        return ResponseEntity.badRequest().body(ApiError.of(code, message));
+        return jsonStatus(HttpStatus.BAD_REQUEST).body(ApiError.of(code, message));
     }
 }

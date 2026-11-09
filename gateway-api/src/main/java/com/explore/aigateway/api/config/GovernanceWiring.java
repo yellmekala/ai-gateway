@@ -148,6 +148,6 @@ public class GovernanceWiring {
                           ModelGuards guards, GatewayProperties p, RequestScreen screen,
                           TenantRateLimiter rateLimiter, SecurityAuditStore securityAudit) {
         return new Governance(gate, store, cache, semanticCache, embeddings, policy, p.cache().semantic().ttl(),
-                limiter, guards, p.provider().callDeadline(), screen, rateLimiter, securityAudit);
+                limiter, guards, p.provider().callDeadline(), screen, rateLimiter, securityAudit, p.streaming());
     }
 }

@@ -233,32 +233,61 @@ sequenceDiagram
     participant P as Provider
     participant PG as Postgres
 
-    C->>A: POST /v1/chat/stream
-    A->>PG: reserve (as per flow 1)
-    A->>P: stream request
-    A-->>C: SSE ROUTED
-    loop tokens
-        P-->>A: chunk
-        A-->>C: SSE TOKEN
+    C->>A: POST /api/v1/chat/stream (Idempotency-Key)
+    A->>PG: claim key · screen · route (needs STREAMING) · eligibility · reserve (as flow 1; no cache step)
+    Note over A: every refusal up to here is an ordinary JSON error
+    A->>P: stream request (usage requested)
+    A-->>C: 200 text/event-stream · event routed
+    loop provider chunks
+        P-->>A: chunk (provider thread)
+        A->>A: bounded buffer, a full buffer for too long ends the stream as OVERRUN
+        A-->>C: event token (writer thread) · keep-alive comment when quiet
     end
-    alt client disconnects mid-stream
-        C--xA: connection closed
-        A->>P: cancel where supported
-        A->>PG: ledger PARTIAL_STREAM<br/>settle from usage reported so far
-        Note over A,PG: if provider reported no usage →<br/>usage_source = ESTIMATED, reconciler resolves
+    alt client disconnects
+        C--xA: a write fails, or the container reports it
+        A->>P: cancel: close the connection
+        A->>PG: ledger PARTIAL_STREAM · reservation settled at reported usage, else ESTIMATED
+        Note over A,PG: no chunk yet → UNKNOWN_OUTCOME, reservation held, no actual cost
     else completes
-        P-->>A: final chunk + usage
-        A-->>C: SSE COMPLETED (usage, cost)
-        A->>PG: settle · ledger OK
+        P-->>A: last chunk with usage, then the terminator
+        A->>PG: ledger OK · reservation settled
+        A-->>C: event completed (the ledger row already exists)
     end
 ```
 
-**Terminal status:** `OK` or `PARTIAL_STREAM`.
+**Events** (`text/event-stream`): `routed {correlationId, model}` · `token {text}` (the only event that carries output) ·
+`completed {invocationId, correlationId, status, usage}` · `error {code, message, invocationId, status, usage}`. A line
+starting with a colon is a keep-alive comment. A client that has gone receives neither `completed` nor `error`.
 
-A client disconnecting does not un-spend what the provider already generated. Settlement uses
-reported usage where available and is labelled `ESTIMATED` where not — the honest label rather than
-a plausible number. Backpressure is bounded by the emitter buffer; an overrun terminates the stream
-rather than growing heap.
+**Two threads, one bounded buffer.** A virtual thread reads the provider; the request thread's executor writes to the
+client. They share a fixed number of slots. A producer that finds the buffer full waits a bounded time and then ends the
+stream as an `OVERRUN` rather than letting a slow client turn into heap growth. The text held for settlement is capped
+too. A quiet provider does not hide a vanished client: the writer wakes on the heartbeat interval and writes.
+
+**First terminal wins.** A disconnect, an overrun, the deadline and a provider failure can fire within microseconds of
+each other. The lifecycle records the first and tells the rest they lost, so the ledger row is written once, from one cause.
+A client that leaves while a finished stream is still being delivered is a disconnect, with the usage the provider already
+reported, not a clean completion nobody received.
+
+**How each end settles** (`StreamSettlement`, asserted by `StreamLifecycleTest`):
+
+| End | Chunks received | Ledger status | Certainty | Reservation | Idempotency key |
+|---|---|---|---|---|---|
+| provider finished, all delivered | any | `OK` | executed | settled at reported usage, else `ESTIMATED` | completed |
+| client gone, overrun, or deadline | at least 1 | `PARTIAL_STREAM` | executed | settled at reported usage, else `ESTIMATED` | held (unknown) |
+| client gone, overrun, or deadline | 0 | `UNKNOWN_OUTCOME` | unknown | held, no actual cost | held (unknown) |
+| provider failed | at least 1 | `PARTIAL_STREAM` | executed | settled as above | held (unknown) |
+| provider failed | 0 | the adapter's classification | per classification | released if nothing was sent | per classification |
+| client gone before the stream started | 0 | `NOT_SENT` | not executed | released | released |
+
+**Not retried, not failed over.** Once the provider has been asked, a stream is never re-sent and never moved to another
+model; failover needs a clean "nothing happened". A client that wants to try again after `PARTIAL_STREAM` uses a new key,
+knowingly, because the first answer was partly delivered and paid for.
+
+A client disconnecting does not un-spend what the provider already generated. Settlement uses reported usage where there
+is any and is labelled `ESTIMATED` where there is none: the honest label rather than a plausible number. The estimate is
+of the text the gateway received, under the selected model's encoding, plus the pre-call input estimate. Detection of a
+disconnect is a failed write or a failed keep-alive, so it is not instantaneous.
 
 ---
 
@@ -342,8 +371,8 @@ whose fate nobody observed.
 | `NOT_SENT` | Flow 4 | `RELEASED` | No |
 | `RETRYABLE_FAILURE` (exhausted) | Flow 4 | `RELEASED` | No |
 | `PROVIDER_CONTRACT_FAILURE` | Flow 4 | `SETTLED` at actual | Yes |
-| `UNKNOWN_OUTCOME` | Flow 4 | held, then reconciled | Unknown → resolved by policy |
-| `PARTIAL_STREAM` | Flow 7 | `SETTLED` at reported or estimated | Yes |
+| `UNKNOWN_OUTCOME` | Flow 4, and Flow 7 when a stream is cut before its first chunk | held, then reconciled | Unknown → resolved by policy |
+| `PARTIAL_STREAM` | Flow 7 | `SETTLED` at reported or estimated (`ESTIMATED` label stays) | Yes |
 | `CACHE_DEGRADED` | annotation on another status | per that status | per that status |
 | `GOVERNANCE_UNAVAILABLE` | Flow 3 | `RELEASED` by reconciler | No |
 

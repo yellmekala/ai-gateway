@@ -42,7 +42,8 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Limits limits,
                                 @Valid @NotNull Egress egress,
                                 @Valid @NotNull DebugCapture debugCapture,
-                                @Valid @NotNull Eval eval) {
+                                @Valid @NotNull Eval eval,
+                                @Valid @NotNull Streaming streaming) {
 
     /**
      * The evaluation gate. The threshold is configuration, never a request field: a caller who could
@@ -51,6 +52,18 @@ public record GatewayProperties(@NotBlank String policyVersion,
     public record Eval(@DecimalMin("1.00") @jakarta.validation.constraints.DecimalMax("100.00") BigDecimal thresholdPct) {
     }
 
+
+    /**
+     * Streamed calls (Phase 7). {@code bufferChunks} is the bound between the provider thread and the writer;
+     * {@code overrunWait} is how long a full buffer is tolerated before the stream ends as an overrun;
+     * {@code maxDuration} caps one stream and must stay under the call deadline and the reservation TTL;
+     * {@code heartbeat} is the idle interval at which a comment is written, which is also how a client that
+     * vanished during a quiet stretch is noticed; {@code maxOutputChars} caps the text held for settlement.
+     */
+    public record Streaming(@Min(1) @Max(1024) int bufferChunks, @NotNull Duration overrunWait,
+                            @NotNull Duration maxDuration, @NotNull Duration heartbeat,
+                            @Min(1000) int maxOutputChars) {
+    }
 
     public record Idempotency(@NotNull Duration claimTtl) {
     }

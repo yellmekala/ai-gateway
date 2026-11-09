@@ -24,7 +24,49 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class FakeOpenAiServer implements AutoCloseable {
 
-    public record Behaviour(int status, String body, long delayMillis) {
+    /**
+     * What a streamed answer looks like on the wire: the text pieces, a pause before each, whether the final usage
+     * chunk and the [DONE] terminator are sent, and whether the connection is cut (no terminator) after the pieces.
+     */
+    public record StreamScript(List<String> pieces, long pieceDelayMillis, boolean usageChunk, boolean terminator,
+                               int promptTokens, int completionTokens) {
+    }
+
+    public record Behaviour(int status, String body, long delayMillis, StreamScript stream) {
+
+        public Behaviour(int status, String body, long delayMillis) {
+            this(status, body, delayMillis, null);
+        }
+    }
+
+    /** A well-formed event stream: pieces, a finish chunk, a usage chunk, then [DONE]. */
+    public static Behaviour streaming(List<String> pieces, long pieceDelayMillis, int promptTokens,
+                                      int completionTokens) {
+        return new Behaviour(200, "", 0,
+                new StreamScript(pieces, pieceDelayMillis, true, true, promptTokens, completionTokens));
+    }
+
+    /** As {@link #streaming} but the provider reports no usage, which is what a stream cut early looks like too. */
+    public static Behaviour streamingWithoutUsage(List<String> pieces, long pieceDelayMillis) {
+        return new Behaviour(200, "", 0, new StreamScript(pieces, pieceDelayMillis, false, true, 0, 0));
+    }
+
+    /** The connection ends after the pieces with no terminator: a provider that died mid-answer. */
+    public static Behaviour streamingTruncated(List<String> pieces) {
+        return new Behaviour(200, "", 0, new StreamScript(pieces, 0, false, false, 0, 0));
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger streamPiecesWritten = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicBoolean streamClientWentAway = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Pieces the server managed to write to the most recent stream before it ended or the client left. */
+    public int streamPiecesWritten() {
+        return streamPiecesWritten.get();
+    }
+
+    /** True if a write to the client failed: the client closed its connection mid-stream. */
+    public boolean streamClientWentAway() {
+        return streamClientWentAway.get();
     }
 
     public static Behaviour ok(String content, int promptTokens, int completionTokens, int cachedTokens) {
@@ -110,6 +152,10 @@ public final class FakeOpenAiServer implements AutoCloseable {
             if (b.delayMillis() > 0) {
                 Thread.sleep(b.delayMillis());
             }
+            if (b.stream() != null) {
+                writeStream(exchange, b.stream());
+                return;
+            }
             byte[] out = b.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(b.status(), out.length);
@@ -123,6 +169,43 @@ public final class FakeOpenAiServer implements AutoCloseable {
         } finally {
             exchange.close();
         }
+    }
+
+    private void writeStream(HttpExchange exchange, StreamScript script) throws InterruptedException {
+        streamPiecesWritten.set(0);
+        streamClientWentAway.set(false);
+        try {
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0); // chunked
+            OutputStream os = exchange.getResponseBody();
+            for (String piece : script.pieces()) {
+                if (script.pieceDelayMillis() > 0) {
+                    Thread.sleep(script.pieceDelayMillis());
+                }
+                line(os, "{\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,"
+                        + "\"delta\":{\"content\":\"" + piece + "\"},\"finish_reason\":null}]}");
+                streamPiecesWritten.incrementAndGet();
+            }
+            line(os, "{\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,"
+                    + "\"delta\":{},\"finish_reason\":\"stop\"}]}");
+            if (script.usageChunk()) {
+                line(os, "{\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":"
+                        + "{\"prompt_tokens\":" + script.promptTokens() + ",\"completion_tokens\":"
+                        + script.completionTokens() + ",\"total_tokens\":" + (script.promptTokens()
+                        + script.completionTokens()) + "}}");
+            }
+            if (script.terminator()) {
+                line(os, "[DONE]");
+            }
+            os.close();
+        } catch (IOException clientWentAway) {
+            streamClientWentAway.set(true);
+        }
+    }
+
+    private static void line(OutputStream os, String data) throws IOException {
+        os.write(("data: " + data + "\n\n").getBytes(StandardCharsets.UTF_8));
+        os.flush();
     }
 
     @Override

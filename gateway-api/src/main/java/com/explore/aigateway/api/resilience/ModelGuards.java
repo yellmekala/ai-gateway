@@ -155,7 +155,72 @@ public final class ModelGuards {
 
         @Override
         public void stream(NormalizedCompletionRequest request, StreamListener listener) {
-            delegate.stream(request, listener);
+            // The same two guards as a plain call, held for the whole stream. A refusal arrives through the
+            // listener as NOT_SENT, exactly as complete() would have thrown it.
+            try {
+                bulkhead.acquirePermission();
+            } catch (BulkheadFullException e) {
+                listener.onError(new Refused(OVERLOADED, "model " + request.modelKey() + " is at its concurrency limit"));
+                return;
+            }
+            try {
+                try {
+                    breaker.acquirePermission();
+                } catch (CallNotPermittedException e) {
+                    listener.onError(new Refused(CIRCUIT_OPEN, "circuit open for " + request.modelKey()));
+                    return;
+                }
+                long start = System.nanoTime();
+                java.util.concurrent.atomic.AtomicBoolean recorded = new java.util.concurrent.atomic.AtomicBoolean();
+                delegate.stream(request, new StreamListener() {
+                    @Override
+                    public void onOpen(Runnable cancel) {
+                        listener.onOpen(cancel);
+                    }
+
+                    @Override
+                    public void onChunk(String text) {
+                        listener.onChunk(text);
+                    }
+
+                    @Override
+                    public void onUsage(com.explore.aigateway.core.invocation.UsageReport usage) {
+                        listener.onUsage(usage);
+                    }
+
+                    @Override
+                    public void onComplete(CompletionResult result) {
+                        if (recorded.compareAndSet(false, true)) {
+                            breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+                        }
+                        listener.onComplete(result);
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        if (recorded.compareAndSet(false, true)) {
+                            FailureClassification c = delegate.classify(error, ExecutionCertainty.UNKNOWN);
+                            if (c.status() == InvocationStatus.PROVIDER_CONTRACT_FAILURE) {
+                                breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+                            } else {
+                                breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, error);
+                            }
+                        }
+                        listener.onError(error);
+                    }
+
+                    @Override
+                    public boolean cancelled() {
+                        return listener.cancelled();
+                    }
+                });
+                if (recorded.compareAndSet(false, true)) {
+                    // Cancelled by the client: the model neither succeeded nor failed, so the breaker is not told.
+                    breaker.releasePermission();
+                }
+            } finally {
+                bulkhead.onComplete();
+            }
         }
 
         @Override

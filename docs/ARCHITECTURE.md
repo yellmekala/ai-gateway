@@ -47,7 +47,7 @@ flowchart TD
         A3[orchestration + transaction boundaries]
     end
     subgraph evalm [gateway-eval — test/CI module, not deployable]
-        E1[datasets · deterministic evaluators · baseline CLI]
+        E1[datasets · loader · CI tests<br/>evaluators are in core · baseline comparison is a future phase]
     end
     subgraph aggm [usage-aggregator — second deployable, Kafka phase only]
         G1[idempotent consumers → rollups]
@@ -117,6 +117,10 @@ flowchart TD
     settle --> led
     led --> resp[Response + usage metadata]
 ```
+
+**Streaming (Phase 7)** is the same pipeline up to the provider call, with routing that needs `STREAMING` and no cache step,
+then a bounded two-thread delivery (see `FLOWS.md` flow 7). It ends in the same single ledger row, settled from the usage
+the provider reported or an estimate labelled `ESTIMATED`, and it is never retried or failed over once started.
 
 Six load-bearing properties:
 

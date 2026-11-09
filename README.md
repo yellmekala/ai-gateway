@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–4 built; Phases 5–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–7 built; Phases 8–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behaviour, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -64,7 +64,12 @@ blind spots, pinned by tests (`PatternDetectorTest`). Phase 6 puts an evaluation
 version that has never been active can only be promoted with an evaluation run that exists for the tenant, measured
 that exact version and checksum, and scored at or above a configured threshold. A deliberately degraded candidate is
 refused with its failing cases listed. What that does and does not establish is under "What evaluation does not
-cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+cover" below. Phase 7 adds `POST /api/v1/chat/stream`: the same governed path delivered as server-sent events,
+with a bounded buffer that ends a stream the client cannot keep up with, cancellation that closes the provider
+connection, and one ledger row for however the stream ends. A client that disconnects mid-stream does not un-spend
+what the provider produced: the row is `PARTIAL_STREAM`, the reservation is settled, and the usage is the provider's
+if it reported any and an estimate labelled `ESTIMATED` if not. What that does and does not establish is under
+"What streaming does not cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.
@@ -81,6 +86,7 @@ designed, not built.
 | **Prompts** | Immutable versions, checksum-bound to the evaluation that cleared them, promoted by a gated pointer change with no deploy |
 | **Evidence** | One ledger row per terminal outcome — blocked, cached, replayed, failed-over, unknown. An invisible call cannot be audited |
 | **Isolation** | Tenant in every query signature, cache key, budget key and vector query. Cross-tenant returns 404. Release-blocking negative tests |
+| **Streaming** | Server-sent events with a bounded buffer, cancellation that closes the provider connection, and one ledger row whichever way the stream ends. A disconnect is settled, not forgotten |
 | **Honesty** | Every control documents what it does *not* cover (see the ADRs in `docs/SYSTEM_DESIGN.md`) |
 
 ## Documentation
@@ -97,33 +103,35 @@ designed, not built.
 
 ## Quick start
 
+The full setup, with every command and the real responses, is `docs/FEATURE_TESTING_GUIDE.md` section 0. In short:
+
 ```bash
-cp .env.example .env                    # provider keys optional — stub profile is the default
-docker compose -f docker/docker-compose.yml up -d postgres redis
+docker run -d --name gw-pg -p 55432:5432 -e POSTGRES_DB=gateway -e POSTGRES_USER=gateway \
+  -e POSTGRES_PASSWORD=gateway pgvector/pgvector:pg16
+docker run -d --name gw-redis -p 6379:6379 redis:7-alpine
+./mvnw -B -ntp clean install -DskipTests
+TOKEN=$(bash scripts/dev-token.sh tenant-a)          # creates a throwaway key pair under private/dev-jwt/
+GATEWAY_DB_URL=jdbc:postgresql://localhost:55432/gateway \
+GATEWAY_JWT_PUBLIC_KEY_LOCATION=file:private/dev-jwt/public.pem \
+java -jar gateway-api/target/gateway-api-0.1.0-SNAPSHOT-exec.jar
 
-mvn clean install
-mvn -pl gateway-api spring-boot:run
+curl -s -X POST http://localhost:8080/api/v1/chat \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: demo-0001" -H "Content-Type: application/json" \
+  -d '{"taskClass":"SUMMARY","messages":[{"role":"USER","content":"Summarise break 42"}]}'
 
-TOKEN=$(demo/mint-jwt.sh consumer-1 TENANT_DEMO GATEWAY_CONSUMER)
-curl -X POST http://localhost:8080/api/v1/chat \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: $(uuidgen)" \
-  -H "Content-Type: application/json" \
-  -d '{"taskClass":"SUMMARY","messages":[{"role":"user","content":"..."}]}'
-
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/calls
+curl -N -X POST http://localhost:8080/api/v1/chat/stream \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: demo-0002" -H "Content-Type: application/json" \
+  -d '{"taskClass":"SUMMARY","messages":[{"role":"USER","content":"[[stub:chunks=5]] hello"}]}'
 ```
 
 **The default profile is deliberately small**: one process, Postgres, Redis, stub provider. That is
-the development loop. Everything else is opt-in:
+the development loop. Profiles:
 
-| Profile | Adds |
+| Profile | State |
 |---|---|
-| `real-provider` | live provider configuration |
-| `telemetry` | OTel collector, Prometheus, Grafana |
-| `events` | Kafka, `usage-aggregator` |
-| `console` | React operator UI |
-| `scaleout` | 3 replicas behind nginx — **demonstration only** |
+| `real-provider` | built (Phase 3): OpenAI, key from `OPENAI_API_KEY` in the environment only |
+| `it` | built: test defaults, loopback egress allowed, short stream timers |
+| `telemetry`, `events`, `console`, `scaleout` | not built: Phases 10, 8, 9 and 10 respectively |
 
 ## Repository layout
 
@@ -131,11 +139,14 @@ the development loop. Everything else is opt-in:
 gateway-core/        domain, ports, policies — no Spring, JPA, Redis or provider SDK
 gateway-adapters/    provider adapters, JPA, Flyway, Redis, pgvector, Kafka producer
 gateway-api/         the Spring Boot deployable: security, controllers, transactions
-gateway-eval/        datasets and deterministic evaluators — CI module, not a service
-usage-aggregator/    second deployable, from Phase 8 only
-gateway-console/     React + Vite operator UI
-docker/ deploy/aws/  compose profiles · ECS reference deployment
-demo/ load/ docs/    seed data and JWT minter · k6 · the document set
+gateway-eval/        evaluation datasets, loader and CI tests — CI module, not a service (evaluators are in core)
+scripts/             dev-token.sh: mints a local test JWT
+docs/                the document set
+-- not yet present (later phases) --
+usage-aggregator/    second deployable, Phase 8
+gateway-console/     React + Vite operator UI, Phase 9
+docker/ deploy/aws/  compose profiles · ECS reference deployment, Phases 10 and 11
+demo/ load/          seed data · k6, Phases 10 and 11
 ```
 
 ## Proposed additions
@@ -166,6 +177,25 @@ Read this before quoting anything from this repository.
 | Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
 | High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |
 | Microservices platform | One deployable with enforced internal seams, plus one second process from Phase 8 |
+
+### What streaming does not cover
+
+Phase 7 delivers a governed call as server-sent events and settles it however it ends. It does not provide:
+
+- **Exact accounting for a cut stream.** When the provider reports usage (OpenAI sends it in the last chunk only), the
+  row carries the provider's numbers. When it does not, the row carries an estimate of what the gateway *received*,
+  labelled `ESTIMATED`, and the label stays. The provider may have generated, and billed, more than was received before
+  the cancellation took effect. There is no provider billing feed here to reconcile against.
+- **Instant disconnect detection.** A client that has gone is noticed on the next failed write or the next keep-alive,
+  not at the moment it leaves.
+- **Retry or failover once a stream has started.** A stream that has begun cannot say "nothing happened", so it is never
+  re-sent and never moved to another model. A `PARTIAL_STREAM` or `UNKNOWN_OUTCOME` stream holds its idempotency key: a
+  retry is a new key chosen by the client.
+- **Caching or replay of streamed text.** A stream neither reads nor writes either cache, and the replay of a completed
+  key is the plain JSON replay with no output, because the text was never stored.
+- **A status code for a failure after the first byte.** Once the stream has started the status is 200 and the end is an
+  `error` event; everything before the first byte (rate limit, key conflict, risk block, budget, no model) is an ordinary
+  JSON error.
 
 ### What evaluation does not cover
 

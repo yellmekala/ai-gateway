@@ -87,8 +87,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 class LedgerCompletenessTest {
 
     /** Statuses that exist in the model but cannot occur until a later phase builds their path. */
-    private static final Map<InvocationStatus, Integer> DEFERRED = new EnumMap<>(Map.of(
-            InvocationStatus.PARTIAL_STREAM, 7));
+    private static final Map<InvocationStatus, Integer> DEFERRED = new EnumMap<>(InvocationStatus.class);
 
     private static final Set<InvocationStatus> REACHABLE = EnumSet.of(
             InvocationStatus.OK,
@@ -102,6 +101,7 @@ class LedgerCompletenessTest {
             InvocationStatus.CACHE_HIT_SEMANTIC,
             InvocationStatus.BUDGET_BLOCKED,
             InvocationStatus.RISK_BLOCKED,
+            InvocationStatus.PARTIAL_STREAM,
             InvocationStatus.GOVERNANCE_UNAVAILABLE);
 
     /**
@@ -148,6 +148,88 @@ class LedgerCompletenessTest {
         assertTrue(row.fallback());
         assertTrue(row.routingReason().startsWith("fallback from stub-echo"));
         assertEquals(List.of("eligibility", "cache", "reserve", "settle"), f.gov.calls);
+    }
+
+    @Test
+    @DisplayName("PARTIAL_STREAM: a client that leaves mid-stream is settled from an estimate, labelled, one row")
+    void partialStreamWritesOneRow() {
+        Fixture f = new Fixture();
+        InvocationService.OpenStream stream = open(f, "key-ps",
+                "[[stub:chunks=200]] [[stub:chunkdelay=2]] [[stub:usage=none]] hello");
+        TestStreamSink sink = TestStreamSink.leavesAfter(3);
+        InvocationService.StreamOutcome outcome = stream.run(sink);
+
+        assertEquals(InvocationStatus.PARTIAL_STREAM, outcome.status());
+        assertEquals(1, f.ledger.rows.size(), "one row for the whole stream");
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(InvocationStatus.PARTIAL_STREAM, row.status());
+        assertEquals(com.explore.aigateway.core.invocation.UsageSource.ESTIMATED, row.usageSource(),
+                "no usage was reported, so the number is an estimate and says so");
+        assertTrue(row.outputTokens() > 0 && row.outputTokens() < 200, "only what had been produced is counted");
+        assertTrue(row.actualCostUsd().signum() > 0, "what the provider produced is billed, not released");
+        assertEquals(List.of("eligibility", "reserve", "settle"), f.gov.calls,
+                "no cache step for a stream; the reservation is settled, not released");
+        assertEquals(IdempotencyState.UNKNOWN_OUTCOME, f.idempotency.records.get("tenant-ledger\u0000key-ps").state(),
+                "a resubmission must not pay twice for a half-delivered answer");
+    }
+
+    @Test
+    @DisplayName("a stream that completes is OK, settled at the provider's reported usage, one row")
+    void completedStreamWritesOneRow() {
+        Fixture f = new Fixture();
+        InvocationService.OpenStream stream = open(f, "key-sok", "[[stub:chunks=5]] hello");
+        TestStreamSink sink = new TestStreamSink();
+        InvocationService.StreamOutcome outcome = stream.run(sink);
+
+        assertEquals(InvocationStatus.OK, outcome.status());
+        assertEquals(5, sink.tokens.size());
+        assertEquals(1, f.ledger.rows.size());
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(com.explore.aigateway.core.invocation.UsageSource.PROVIDER_REPORTED, row.usageSource());
+        assertEquals(5, row.outputTokens());
+        assertEquals(List.of("eligibility", "reserve", "settle"), f.gov.calls);
+        assertEquals(IdempotencyState.COMPLETED, f.idempotency.records.get("tenant-ledger\u0000key-sok").state());
+    }
+
+    @Test
+    @DisplayName("a stream cut before its first chunk is UNKNOWN_OUTCOME: no tokens, no actual cost, reservation held")
+    void streamCutBeforeFirstChunkIsHeld() {
+        Fixture f = new Fixture();
+        InvocationService.OpenStream stream = open(f, "key-sun", "[[stub:chunks=5]] [[stub:cutafter=0]] hello");
+        InvocationService.StreamOutcome outcome = stream.run(new TestStreamSink());
+
+        assertEquals(InvocationStatus.UNKNOWN_OUTCOME, outcome.status());
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(null, row.actualCostUsd(), "unknown is not zero");
+        assertEquals(null, row.outputTokens());
+        assertEquals("hold", f.gov.calls.get(f.gov.calls.size() - 1));
+    }
+
+    @Test
+    @DisplayName("a stream that cannot start (nothing sent) is NOT_SENT and the reservation is released")
+    void abandonedStreamIsNotSent() {
+        Fixture f = new Fixture();
+        InvocationService.OpenStream stream = open(f, "key-sab", "hello");
+        stream.abandon();
+
+        assertEquals(1, f.ledger.rows.size());
+        assertEquals(InvocationStatus.NOT_SENT, f.ledger.rows.get(0).status());
+        assertEquals("release", f.gov.calls.get(f.gov.calls.size() - 1));
+        assertEquals(0, f.provider.calls);
+    }
+
+    @Test
+    @DisplayName("a stream is run or abandoned exactly once")
+    void streamIsSingleUse() {
+        Fixture f = new Fixture();
+        InvocationService.OpenStream stream = open(f, "key-sonce", "hello");
+        stream.run(new TestStreamSink());
+        assertThrows(IllegalStateException.class, stream::abandon);
+        assertEquals(1, f.ledger.rows.size());
+    }
+
+    private static InvocationService.OpenStream open(Fixture f, String key, String content) {
+        return ((InvocationService.StreamOpening.Open) f.service.openStream(TENANT, key, command(content))).stream();
     }
 
     @Test
@@ -659,7 +741,8 @@ class LedgerCompletenessTest {
     static final class OneModelCatalogue implements ModelCatalogue {
         private static final Map<String, ModelDescriptor> MODELS = Map.of(
                 "stub-echo", new ModelDescriptor("stub-echo", ProviderId.STUB, "stub-echo",
-                        Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, false, "o200k_base"),
+                        Set.of(Capability.CHAT, Capability.STREAMING), 128000, 4096, "local", ModelLifecycle.ACTIVE, false,
+                        "o200k_base"),
                 "stub-echo-b", new ModelDescriptor("stub-echo-b", ProviderId.STUB, "stub-echo-b",
                         Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, true, "o200k_base"));
 

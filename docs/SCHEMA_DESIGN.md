@@ -419,6 +419,11 @@ booleans were dropped: `capabilities[]` already says the same thing, and two sou
 eventually disagree. `token_encoding` was added, because a token is not a token and the estimate
 must use the selected model's tokeniser.
 
+**Built as (V7).** `UPDATE model_descriptor SET capabilities = ARRAY['CHAT','STREAMING']` for `openai-gpt-4o-mini`, in the same release
+that taught the OpenAI adapter to stream. No new table and no ledger column: a stream's end is the existing `status`, `usage_source`,
+`execution_certainty` and `routing_reason` (for example `stream client_disconnected after 7 chunk(s)`, bounded to 256 characters,
+no text).
+
 **Seed data.** Two zero-priced stub models for the development loop, and `openai-gpt-4o-mini` with
 the provider's published list price at the time of writing, recorded as `pricing_version =
 'openai-list-2024-07'`. That row is configuration copied from a public price page, not a

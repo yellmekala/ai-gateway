@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline — implementation not started |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–7 (see `PHASE_TRACKER.md`) |
 
 ---
 
@@ -27,7 +27,7 @@ ai-gateway/
 ├── gateway-api/            Spring Boot application: security, controllers,
 │                           SSE, orchestration, transaction boundaries,
 │                           wiring. Depends on core + adapters.
-├── gateway-eval/           datasets, deterministic evaluators, baseline
+├── gateway-eval/           datasets, loader, CI tests (evaluators live in core; baseline comparison is a future phase)
 │                           comparison CLI. Test/CI module, NOT a deployable.
 │                           Depends on core contracts only.
 ├── usage-aggregator/       separate deployable — created only when Kafka

@@ -234,4 +234,57 @@ class PayloadLeakageIT extends AbstractApiIT {
             assertFalse(rows.contains("Stub response"), "table " + table + " carries model output");
         }
     }
+
+    @Test
+    @DisplayName("a streamed answer, whether finished, cut by the provider or abandoned by the client, leaves no trace outside the stream")
+    void streamingDoesNotLeak() throws Exception {
+        String tenant = "tenant-leak-s-" + UUID.randomUUID().toString().substring(0, 8);
+        String out = "wombat" + UUID.randomUUID().toString().replace("-", "");
+        String token = TestTokens.consumer(tenant);
+
+        // 1. completes
+        try (com.explore.aigateway.api.support.SseClient c = com.explore.aigateway.api.support.SseClient.open(port,
+                "/api/v1/chat/stream", token, key(), objectMapper.writeValueAsString(chatBody(
+                        text("finish") + " [[stub:chunks=4]] [[stub:chunktext=" + out + "]]")))) {
+            c.readAll();
+        }
+        // 2. the provider dies after two chunks
+        try (com.explore.aigateway.api.support.SseClient c = com.explore.aigateway.api.support.SseClient.open(port,
+                "/api/v1/chat/stream", token, key(), objectMapper.writeValueAsString(chatBody(
+                        text("cut") + " [[stub:chunks=9]] [[stub:cutafter=2]] [[stub:chunktext=" + out + "]]")))) {
+            c.readAll();
+        }
+        // 3. the client leaves after one token
+        com.explore.aigateway.api.support.SseClient gone = com.explore.aigateway.api.support.SseClient.open(port,
+                "/api/v1/chat/stream", token, key(), objectMapper.writeValueAsString(chatBody(
+                        text("leave") + " [[stub:chunks=400]] [[stub:chunkdelay=10]] [[stub:chunktext=" + out + "]]")));
+        for (var e = gone.next(); e != null && !"token".equals(e.name()); e = gone.next()) {
+            // skip routed
+        }
+        gone.close();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        while (jdbc.queryForObject("SELECT count(*) FROM invocation_ledger WHERE tenant_id = ?", Integer.class, tenant) < 3
+                && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        Thread.sleep(300);
+
+        for (String line : everyLogLine()) {
+            assertFalse(line.contains(out), "a log line carries streamed output");
+            assertNoSecretIn("a log line", line);
+        }
+        for (Meter m : meters.getMeters()) {
+            assertFalse(m.getId().toString().contains(out), "a metric carries streamed output");
+            assertNoSecretIn("a metric", m.getId().toString());
+        }
+        for (String table : List.of("invocation_ledger", "outbox_event", "security_audit", "audit_event",
+                "idempotency_record", "budget_reservation")) {
+            String rows = String.join("\n", jdbc.queryForList(
+                    "SELECT row_to_json(t)::text FROM " + table + " t WHERE tenant_id = ?", String.class, tenant));
+            assertFalse(rows.contains(out), "table " + table + " carries streamed output");
+            assertNoSecretIn("table " + table, rows);
+        }
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM invocation_ledger WHERE tenant_id = ?",
+                Integer.class, tenant), "and each stream wrote its one row");
+    }
 }

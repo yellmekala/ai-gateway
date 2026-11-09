@@ -31,6 +31,16 @@ import java.util.List;
 @Configuration
 public class CoreWiring {
 
+    /**
+     * One virtual thread per stream writer. A stream spends nearly all its life waiting on a socket, which is what
+     * virtual threads are for; the bounds that matter are elsewhere (the tenant's concurrency cap, the model's
+     * bulkhead, the stream's buffer and maximum duration). Closed on shutdown, which waits for streams to finish.
+     */
+    @Bean(destroyMethod = "close")
+    java.util.concurrent.ExecutorService streamExecutor() {
+        return java.util.concurrent.Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("stream-writer-", 0).factory());
+    }
+
     @Bean
     Clock clock() {
         return Clock.systemUTC();

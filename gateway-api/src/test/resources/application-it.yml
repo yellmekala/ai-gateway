@@ -40,3 +40,9 @@ gateway:
       tenant-throttled-budget:
         requests-per-second: 0.2
         burst: 3
+  streaming:
+    # Short, so a test that disconnects or stalls a stream sees the control act within a second or two.
+    buffer-chunks: 16
+    overrun-wait: 500ms
+    max-duration: 20s
+    heartbeat: 200ms

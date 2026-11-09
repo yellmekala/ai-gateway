@@ -2,6 +2,9 @@
 
 > Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12) are planned additions, not yet part of the approved scope or built.
 
+**Build status (2026-11-09):** Phases 0–7 are built, tested and tagged or ready to tag; Phases 8–11 are not started. The
+per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
+
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says
 it is done. Git tags per phase.
 
@@ -183,6 +186,10 @@ different claim from one that works on the happy path.
 | 7.5 | Cancellation propagated where supported; bounded buffer; overrun terminates rather than grows heap | `CancellationTest`, `BackpressureTest` |
 
 > **Demo:** disconnect mid-stream; spend is still accounted for correctly and labelled honestly.
+>
+> **Built as:** the plan's `CancellationTest` and `BackpressureTest` are, respectively, `CancellationTest` (provider-facing, in
+> `gateway-api`) and `BackpressureTest` (the bounded buffer, in `gateway-core`) plus the overrun cases in `StreamRunnerTest`. "Retained
+> until reconciliation" in 7.4 became "the label stays": there is no provider billing feed to reconcile against. See `PHASE_TRACKER.md`.
 
 ---
 

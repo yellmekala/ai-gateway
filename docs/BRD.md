@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline — implementation not started |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–7 (see `PHASE_TRACKER.md`) |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -73,7 +73,7 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-06 | Prompt lifecycle | Versions immutable by checksum. Promotion locks the active pointer and requires a passing evaluation run referencing that exact checksum. |
 | FR-07 | Cache controls | Exact cache tenant-isolated and policy-versioned. Semantic cache opt-in, off by default, prohibited for regulated or action-taking task classes. |
 | FR-08 | Security screening | Pattern masking and injection risk classification are **signals and policies**, not claims of prevention. |
-| FR-09 | Streaming lifecycle | Capture start, completion, cancellation, partial stream and provider failure. Settle usage when reported; label `ESTIMATED_USAGE` honestly when not. |
+| FR-09 | Streaming lifecycle | Capture start, completion, cancellation, partial stream and provider failure. Settle usage when reported; label the usage `ESTIMATED` honestly when not. Built in Phase 7. |
 | FR-10 | Operational interface | Health, readiness, metrics and protected operator queries, with no prompt or response payload leakage. |
 | FR-11 | Idempotency | Every mutating request carries a client key. Concurrent same-key requests never execute twice — they wait, or receive `409`/`202`. |
 | FR-12 | **PROPOSED** Live-model evaluation run | A fixed question set runs against the real provider; a hand-scored sample is recorded; every cost and latency figure comes from this repository's ledger. |

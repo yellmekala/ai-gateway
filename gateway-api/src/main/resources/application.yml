@@ -121,6 +121,15 @@ gateway:
     retention: 1h
     access-audit: false
 
+  streaming:
+    # Per stream: slots between the provider thread and the writer, how long a full buffer is tolerated before
+    # the stream ends as an overrun, the stream's maximum life (under call-deadline and reservation-ttl), the
+    # idle interval at which a keep-alive comment is written, and the cap on text held for settlement.
+    buffer-chunks: 64
+    overrun-wait: 2s
+    max-duration: 75s
+    heartbeat: 5s
+    max-output-chars: 200000
   eval:
     # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
     # this. Not a request field: a caller could otherwise lower it for their own run.

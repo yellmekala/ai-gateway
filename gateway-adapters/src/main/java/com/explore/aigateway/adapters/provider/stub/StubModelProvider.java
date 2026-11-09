@@ -90,16 +90,98 @@ public class StubModelProvider implements ModelProvider {
                 "stub-" + UUID.randomUUID(), ExecutionCertainty.EXECUTED);
     }
 
+    /**
+     * A stream is the canned sentence one word at a time, or, with {@code [[stub:chunks=N]]}, N chunks of
+     * {@code tokI}. Directives, all honoured only here and only in a user message:
+     * <ul>
+     *   <li>{@code [[stub:chunkdelay=MS]]} waits MS milliseconds (max 10s) before each chunk, so a test can
+     *       disconnect mid-stream;</li>
+     *   <li>{@code [[stub:usage=none]]} reports no usage at all; {@code [[stub:usage=early]]} reports it
+     *       with the first chunk instead of the last;</li>
+     *   <li>{@code [[stub:cutafter=K]]} fails like a read timeout after K chunks;</li>
+     *   <li>{@code [[stub:chunktext=WORD]]} makes every chunk that word, so a test can plant a marker in the
+     *       <em>output</em> and prove it appears nowhere but the client's stream;</li>
+     *   <li>{@code [[stub:fail=MODE]]} fails before the first chunk, as for a non-streamed call.</li>
+     * </ul>
+     * The stub reads {@link StreamListener#cancelled()} between chunks, which is how it honours a cancel.
+     */
     @Override
     public void stream(NormalizedCompletionRequest request, StreamListener listener) {
         try {
-            CompletionResult result = complete(request);
-            for (String word : result.output().split(" ")) {
-                listener.onChunk(word + " ");
+            injectedFailure(request).ifPresent(mode -> {
+                throw new StubProviderException(mode);
+            });
+            int inputTokens = request.messages().stream().mapToInt(m -> words(m.content())).sum();
+            java.util.List<String> chunks = new java.util.ArrayList<>();
+            int count = intDirective(request, "chunks", -1);
+            if (count < 0) {
+                String canned = "Stub response for a " + request.taskClass().name().toLowerCase()
+                        + " request with " + request.messages().size() + " message(s).";
+                for (String word : canned.split(" ")) {
+                    chunks.add(word + " ");
+                }
+            } else {
+                String fixed = directive(request, "chunktext").orElse(null);
+                for (int i = 0; i < Math.min(count, 100_000); i++) {
+                    chunks.add(fixed != null ? fixed + " " : "tok" + i + " ");
+                }
             }
-            listener.onComplete(result);
+            long delay = Math.min(10_000, intDirective(request, "chunkdelay", 0));
+            int cutAfter = intDirective(request, "cutafter", -1);
+            String usageMode = directive(request, "usage").orElse("end");
+            UsageReport usage = usageMode.equals("none") ? null
+                    : new UsageReport(inputTokens, chunks.size(), 0, UsageSource.PROVIDER_REPORTED);
+            for (int i = 0; i < chunks.size(); i++) {
+                if (listener.cancelled()) {
+                    return;
+                }
+                if (i == cutAfter) {
+                    throw new StubProviderException(FailureMode.UNKNOWN);
+                }
+                if (delay > 0) {
+                    Thread.sleep(delay);
+                }
+                listener.onChunk(chunks.get(i));
+                if (i == 0 && usage != null && usageMode.equals("early")) {
+                    listener.onUsage(usage);
+                }
+            }
+            if (listener.cancelled()) {
+                return;
+            }
+            if (usage != null && !usageMode.equals("early")) {
+                listener.onUsage(usage);
+            }
+            listener.onComplete(new CompletionResult("", FinishReason.STOP, usage, "stub-" + UUID.randomUUID(),
+                    ExecutionCertainty.EXECUTED));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
-            listener.onError(e);
+            if (!listener.cancelled()) {
+                listener.onError(e);
+            }
+        }
+    }
+
+    private static Optional<String> directive(NormalizedCompletionRequest request, String name) {
+        String marker = "[[stub:" + name + "=";
+        for (Message message : request.messages()) {
+            int at = message.role() == MessageRole.USER ? message.content().indexOf(marker) : -1;
+            if (at >= 0) {
+                int end = message.content().indexOf("]]", at);
+                if (end > at) {
+                    return Optional.of(message.content().substring(at + marker.length(), end));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static int intDirective(NormalizedCompletionRequest request, String name, int fallback) {
+        try {
+            return directive(request, name).map(Integer::parseInt).orElse(fallback);
+        } catch (NumberFormatException malformed) {
+            return fallback;
         }
     }
 

@@ -45,6 +45,15 @@ class OpenAiErrorHandler implements ResponseErrorHandler {
 
     private static String errorCode(ClientHttpResponse response) {
         try (InputStream body = response.getBody()) {
+            return errorCode(body);
+        } catch (IOException | RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    /** At most {@link #MAX_BODY} bytes are read, the code is returned if it is a short identifier, the rest is dropped. */
+    static String errorCode(InputStream body) {
+        try {
             byte[] bytes = body.readNBytes(MAX_BODY);
             JsonNode error = JSON.readTree(bytes).path("error");
             for (String field : new String[]{"code", "type"}) {

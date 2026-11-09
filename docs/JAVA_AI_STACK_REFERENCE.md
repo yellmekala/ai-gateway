@@ -291,7 +291,7 @@ own precondition: that the configuration really is the broken one.
 | Provider SDK types leaking into `gateway-core` | The framework-free claim becomes false | ArchUnit forbidden-import rule |
 | Logging a request object that holds the prompt | Payload leak through an innocuous `toString()` | `PayloadLeakageTest`; no `toString()` on payload-bearing records |
 | Metric labelled with `tenantId` | Cardinality explosion as tenants grow | `MetricCardinalityTest` |
-| Assuming streaming advisor symmetry | Compile failure late in Phase 7 | Verify in Phase 0 |
+| Assuming streaming advisor symmetry | Compile failure late in Phase 7 | Verified in Phase 0 (`AdvisorShapeVerificationTest`); resolved in Phase 7 by not using advisors or Spring AI's streaming call at all, see `DEPENDENCY_RATIONALE.md` |
 | A tenant filter in the `WHERE` of an HNSW query | The graph search returns `ef_search` candidates first and the filter then removes the other tenants' rows: a crowded neighbourhood gives a false miss, or fewer rows than asked for | `SET LOCAL hnsw.iterative_scan = strict_order` (pgvector 0.8+); `VectorTenantIsolationIT` fails without it, and `docs/HNSW_SWEEP.md` measures the effect |
 | Reading Resilience4j `OPEN` as "the circuit is shut" | `FORCED_OPEN` is a separate state; a circuit held open by an operator still counts as healthy | `ModelGuards.accepting` excludes both |
 | Overriding a base class's `@DynamicPropertySource` property in a subclass | The base class's value wins and the override silently does nothing; a fail-open test then passes against a healthy dependency | Env-style placeholders in the base, defaults in a profile file, and an assertion on the precondition |

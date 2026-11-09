@@ -129,3 +129,13 @@ hostname check is the JDK's own. Phase 6 added one, to one module.
 | Dependency | Version | Scope | Why this, and what was not chosen |
 |---|---|---|---|
 | Jackson databind | from the Boot BOM | compile, `gateway-eval` only | The reference datasets are JSON files, and the loader reads them into the same `gateway-core` records the API builds. The module is a CI module and is never packaged into the service, so this does not touch the "core has no library but JTokkit" rule: core's evaluators, scoring and gate are plain Java. A YAML or custom format was not chosen: a dataset file is exactly the body the API accepts, so it can be uploaded with `curl -d @file` |
+
+## Phase 7 additions
+
+No new dependency. Streaming from OpenAI is read with the JDK `HttpClient` already used for egress and Jackson already present,
+rather than through Spring AI's `chatCompletionStream`, which returns a Reactor `Flux` over `WebClient`. Reasons: the egress rules
+(https, allow-list, no redirects, hostname verification) are built into the JDK client the gateway constructs, the cancellation rule
+is "close the connection", which is one `close()` on an `InputStream`, and `CLAUDE.md` forbids adding the reactive stack as a
+dependency of the request path. `spring-ai-openai` is still used for the request record (`ChatCompletionRequest`, including
+`StreamOptions.INCLUDE_USAGE`), so a change in the wire shape stops compiling instead of silently changing the request.
+

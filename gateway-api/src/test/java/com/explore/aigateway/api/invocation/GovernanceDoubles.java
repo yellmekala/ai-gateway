@@ -77,7 +77,9 @@ final class GovernanceDoubles {
                 semanticOptIn.isEmpty() ? Map.of() : Map.of("tenant-ledger", semanticOptIn), new BigDecimal("0.95"),
                 Map.of());
         governance = new Governance(gate, store, cache, semantic, new HashingEmbeddingProvider(), policy,
-                Duration.ofMinutes(10), limiter, guards, Duration.ofSeconds(90), screen, rateLimiter, securityAudit);
+                Duration.ofMinutes(10), limiter, guards, Duration.ofSeconds(90), screen, rateLimiter, securityAudit,
+                new com.explore.aigateway.api.config.GatewayProperties.Streaming(16, Duration.ofMillis(300),
+                        Duration.ofSeconds(20), Duration.ofMillis(100), 100_000));
     }
 
     /** Drains the tenant's bucket so the next call is refused. */

@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-09, end of Phase 6. Test counts are from the last full
+Last updated: 2026-11-09, end of Phase 7. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -22,7 +22,8 @@ from the real one, the real one is listed.
 | 4 Cache, budget, resilience | `phase4` (to tag) | 11/11, with recorded deviations | green | ✅ §4.1–4.10 | ✅ pending your commit |
 | 5 Masking, risk, privacy, egress, rate limit | `phase5` (to tag) | 8/8, with recorded deviations | green | ✅ §5.1–5.8 | ✅ pending your commit |
 | 6 Evaluation gate | `phase6` (to tag) | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ pending your commit |
-| 7–11 | — | — | — | — | ⬜ Phase 7 next, on your go |
+| 7 Streaming lifecycle | `phase7` (to tag) | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ pending your commit |
+| 8–11 | — | — | — | — | ⬜ Phase 8 next, on your go |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -211,7 +212,58 @@ been stopped by its recorded PID.
 
 ---
 
-## Totals at the end of Phase 6
+## Phase 7 — Streaming lifecycle
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 7.1 | SSE endpoint with lifecycle events | `POST /api/v1/chat/stream` (`SseEmitter`, virtual-thread executor). Everything to the first byte is synchronous and refuses as plain JSON; then `routed`, `token`, one `completed` or `error`, and `: keep-alive` comments. A `STREAMING` capability and `ModelRouter.routeForStream` | `StreamingIT` (13), `StreamRoutingTest` (2), `OpenAiStreamingIT` (13) | ✅ §7.1, §7.2 |
+| 7.2 | `PARTIAL_STREAM` state persisted | `StreamLifecycle` (first terminal wins by compare-and-set), `StreamSettlement.decide`; a started stream that ends early is settled, never released; key held | `StreamLifecycleTest` (11), `StreamRunnerTest` (10), `LedgerCompletenessTest` (38, `PARTIAL_STREAM` reachable) **blocking** | ✅ §7.3 |
+| 7.3 | Disconnect settles from reported usage | Failed write or failed heartbeat ends the stream as `CLIENT_DISCONNECTED`; usage reported by the provider is used as reported | `DisconnectSettlementIT` (4) **blocking** | ✅ §7.4 |
+| 7.4 | No usage reported: `ESTIMATED` | Pre-call input estimate plus a count of the received text; the label stays | `EstimatedUsageIT` (3) | ✅ §7.5, §7.6 |
+| 7.5 | Cancellation, bounded buffer, overrun terminates | `StreamBuffer` (bounded queue, `overrunWait`), text cap, provider handle closed on cancel, interrupt after 2 s join, breaker permit returned on a client cancel | `CancellationTest` (7), `BackpressureTest` (6) | ✅ §7.7 (tests only) |
+| extra | No payload in streams | Streams never read or write the caches; text is not in the ledger, logs, metrics or events | `PayloadLeakageIT.streamingDoesNotLeak` | ✅ §7.8 |
+| demo | Disconnect mid-stream; spend still accounted for and labelled | Stub: 107 chunks received, `PARTIAL_STREAM`, provider-reported 404 tokens settled; with no usage reported, `ESTIMATED`. Real OpenAI: 162 chunks generated before the disconnect was noticed, `PARTIAL_STREAM`, `ESTIMATED`, $0.00010260, key held, retry refused with 409 | `DisconnectSettlementIT`, `EstimatedUsageIT` | ✅ §7.4, §7.5, §7.10 |
+
+**Deviations in Phase 7 (recorded in `SYSTEM_DESIGN.md` "Phase 7 build notes", `FLOWS.md`, `SCHEMA_DESIGN.md`):**
+- The migration is **V7**: it adds `STREAMING` to the OpenAI catalogue row.
+- OpenAI streaming is read on the JDK `HttpClient` with a hand-written bounded SSE reader (`OpenAiStreamReader`), not through
+  Spring AI's `Flux` / `WebClient` path: `CLAUDE.md` bans WebFlux, and cancel, idle timeout and line cap need to be explicit.
+- Streams bypass both caches and are never retried or failed over once started.
+- The idempotency key is held after `PARTIAL_STREAM` and `UNKNOWN_OUTCOME`; a completed key replays as plain JSON with no output.
+- The plan said `ESTIMATED` is "retained until reconciliation". There is no billing feed to reconcile against, so the built
+  behaviour is "the label stays".
+- `BackpressureTest` is in `gateway-core` (the buffer is core); `CancellationTest` is in `gateway-api`; the overrun cases that
+  drive a whole stream are in `StreamRunnerTest`.
+- `GatewayExceptionHandler` forces `application/json` on every error body, so `Accept: text/event-stream` gets a JSON error, not a 406.
+- Disconnect detection is by a failed write or heartbeat, so it is not instantaneous. The README says so.
+
+**Defects found and fixed:**
+- The OpenAI idle watchdog was armed only after the first line, so a silent provider was never timed out (`OpenAiStreamingIT`).
+- The `routed` event was designed and not sent (`StreamingIT` failed two cases).
+- A wrong assertion in `DisconnectSettlementIT` (assumed 500 tokens per stream).
+- The first stub demo and the first live demo did not disconnect (a buffered `curl | tr | head` pipe let the stream finish); the captures now use `curl --max-time`.
+
+**Spend.** 7 real `gpt-4o-mini` calls on the live run, $0.00051510 by the ledger (a full stream $0.00004170; a full 300-token
+control $0.00018540; the cut stream $0.00010260, `ESTIMATED`; the replays and the risk refusal cost nothing). An earlier attempt
+with a revoked key was refused by OpenAI with 401 and cost nothing. Cumulative about $0.0050 of the $0.05 cap for Phases 4 to 7.
+
+**Disclosure.** No process was stopped by a name pattern in this phase. The app was stopped by its recorded PID, and only the
+three containers I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`) were removed.
+
+---
+
+## Totals at the end of Phase 7
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 247 | — |
+| gateway-adapters | 27 | 101 (3 skipped without a key) |
+| gateway-api | 65 | 118 (+1 opt-in `LiveRunIT`) |
+| gateway-eval | 5 | — |
+
+Total 563 run, 3 skipped.
+
+## Totals at the end of Phase 6 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|

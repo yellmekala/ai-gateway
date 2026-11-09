@@ -49,14 +49,19 @@ import java.util.Set;
  * {@link #classify}.
  * <p>
  * Requests are sent with {@code store=false}: the provider is asked not to retain the completion for
- * its own dashboards. Streaming arrives in Phase 7.
+ * its own dashboards. Streaming (Phase 7) reads the event stream directly, see {@link OpenAiStreamReader}.
  */
 public class OpenAiModelProvider implements ModelProvider {
 
     private final OpenAiApi api;
+    private final OpenAiSettings settings;
+    private final java.net.http.HttpClient streamClient;
 
     public OpenAiModelProvider(OpenAiSettings settings) {
         this.api = buildApi(settings);
+        this.settings = settings;
+        // The same egress rules as the non-streaming client: HTTP/1.1, no redirects, hostname verification.
+        this.streamClient = EgressHttpClients.create(settings.connectTimeout());
     }
 
     /** Shared with the embedding client: same timeouts, same error handler, never the app's mapper. */
@@ -83,7 +88,7 @@ public class OpenAiModelProvider implements ModelProvider {
 
     @Override
     public Set<Capability> capabilities(String modelKey) {
-        return EnumSet.of(Capability.CHAT);
+        return EnumSet.of(Capability.CHAT, Capability.STREAMING);
     }
 
     @Override
@@ -95,7 +100,30 @@ public class OpenAiModelProvider implements ModelProvider {
 
     @Override
     public void stream(NormalizedCompletionRequest request, StreamListener listener) {
-        throw new UnsupportedOperationException("streaming through the OpenAI adapter arrives in Phase 7");
+        try {
+            String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(toProvider(request, true));
+            java.net.http.HttpRequest http = java.net.http.HttpRequest.newBuilder(
+                            java.net.URI.create(settings.baseUrl() + "/v1/chat/completions"))
+                    .timeout(settings.readTimeout())
+                    .header("Authorization", "Bearer " + settings.apiKey())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(json))
+                    .build();
+            java.net.http.HttpResponse<java.io.InputStream> response = streamClient.send(http,
+                    java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+            OpenAiStreamReader.read(response, settings.readTimeout(), listener);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            if (!listener.cancelled()) {
+                listener.onError(interrupted);
+            }
+        } catch (Exception failure) {
+            // Nothing was read yet: connect, TLS, a response-header timeout, or a request that could not be built.
+            if (!listener.cancelled()) {
+                listener.onError(failure);
+            }
+        }
     }
 
     @Override
@@ -104,6 +132,10 @@ public class OpenAiModelProvider implements ModelProvider {
     }
 
     static ChatCompletionRequest toProvider(NormalizedCompletionRequest request) {
+        return toProvider(request, false);
+    }
+
+    static ChatCompletionRequest toProvider(NormalizedCompletionRequest request, boolean stream) {
         List<ChatCompletionMessage> messages = request.messages().stream().map(OpenAiModelProvider::message).toList();
         GenerationSettings s = request.settings();
         List<String> stop = s.stopSequences().isEmpty() ? null : s.stopSequences();
@@ -128,8 +160,8 @@ public class OpenAiModelProvider implements ModelProvider {
                 seed(s.seed()),
                 null,                       // service_tier
                 stop,
-                Boolean.FALSE,              // stream
-                null,                       // stream_options
+                stream,                     // stream
+                stream ? ChatCompletionRequest.StreamOptions.INCLUDE_USAGE : null, // usage arrives in the last chunk
                 decimal(s.temperature()),
                 decimal(s.topP()),
                 null,                       // tools: never offered

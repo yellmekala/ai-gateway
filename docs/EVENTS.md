@@ -155,6 +155,10 @@ operators to ignore the topic.
 Also `gateway.prompt.rolled-back` and `gateway.prompt.promotion.refused` — the refusal is as much an
 audit fact as the promotion, and a topic that only carries successes is an incomplete record.
 
+**Built (Phase 7).** A stream ends in exactly one ledger row and therefore one `gateway.call.recorded` outbox event, with status
+`OK`, `PARTIAL_STREAM`, `UNKNOWN_OUTCOME` or a failure status. There is no event per token and none for a stream starting: the
+event describes the terminal fact only, with identifiers, counts and the usage label, never text.
+
 **Built (Phase 6).** `evalRunId`, `scorePct` and `thresholdPct` are present on `gateway.prompt.promoted` when the
 promotion was cleared by a run. They are absent on `gateway.prompt.rolled-back`: a rollback to a version that was
 active before needs no run. The refusal event carries `refusalReason`, which now includes `EVAL_REQUIRED`,
