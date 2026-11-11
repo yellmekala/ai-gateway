@@ -2,7 +2,7 @@
 
 > Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12) are planned additions, not yet part of the approved scope or built.
 
-**Build status (2026-11-09):** Phases 0–7 are built, tested and tagged or ready to tag; Phases 8–11 are not started. The
+**Build status (2026-11-11):** Phases 0–9 are built, tested and tagged or ready to tag (Phase 9 awaits its commit); Phase 10 is next; Phases 10–11 and the PROPOSED Phase 12 are not started. The
 per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
 
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says
@@ -211,7 +211,7 @@ Outbox already exists from Phase 2 and SQL rollups already work. Kafka is added 
 
 ---
 
-## Phase 9 — Console (`phase9`)
+## Phase 9 — Console (`phase9`) — built; deviations in `PHASE_TRACKER.md`
 
 | # | Increment | Done when |
 |---|---|---|

@@ -1,6 +1,10 @@
 package com.explore.aigateway.api.security;
 
+import com.explore.aigateway.api.config.ConsoleProperties;
 import com.explore.aigateway.api.config.GatewayProperties;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import com.explore.aigateway.api.error.ApiErrorWriter;
 import com.explore.aigateway.core.prompt.PromptAuthoringPolicy;
 import org.springframework.context.annotation.Bean;
@@ -48,8 +52,10 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             JsonSecurityErrorHandler errors,
                                             ApiErrorWriter errorWriter,
-                                            GatewayProperties properties) throws Exception {
+                                            GatewayProperties properties,
+                                            ConsoleProperties console) throws Exception {
         http
+                .cors(cors -> cors.configurationSource(corsSource(console)))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -62,6 +68,8 @@ public class SecurityConfig {
                         // The caller's own usage, rolled up from the ledger (Phase 8). Tenant from the token.
                         .requestMatchers(HttpMethod.GET, "/api/v1/usage/**")
                         .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
+                        // The console live feed (Phase 9): hints about the caller's own tenant only.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/feed").hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
                         // Platform operator actions: budgets, cache purge (Phase 4), outbox backlog (Phase 8).
                         .requestMatchers("/api/v1/admin/**").hasRole(ROLE_OPERATOR)
                         // Prompt text is readable by the people who author it, not by operators.
@@ -80,6 +88,26 @@ public class SecurityConfig {
                 .addFilterBefore(new RequestSizeLimitFilter(properties.limits().maxRequestBytes(), errorWriter),
                         TenantOverrideRejectionFilter.class);
         return http.build();
+    }
+
+    /**
+     * Cross-origin access for the console (Phase 9). No configured origin means no CORS configuration at all, so a
+     * browser on another origin is refused. Bearer tokens only, never cookies, so credentials are not allowed.
+     */
+    static CorsConfigurationSource corsSource(ConsoleProperties console) {
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        if (console.allowedOrigins().isEmpty()) {
+            return source;
+        }
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOrigins(console.allowedOrigins());
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+        config.setExposedHeaders(List.of("Retry-After", "Location"));
+        config.setAllowCredentials(false);
+        config.setMaxAge(600L);
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
     }
 
     @Bean

@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-09, end of Phase 8. Test counts are from the last full
+Last updated: 2026-11-11, end of Phase 9. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -24,7 +24,9 @@ from the real one, the real one is listed.
 | 6 Evaluation gate | `phase6` (to tag) | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ pending your commit |
 | 7 Streaming lifecycle | `phase7` (to tag) | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ pending your commit |
 | 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` (to tag) | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ pending your commit |
-| 9–11 | — | — | — | — | ⬜ Phase 9 next, on your go |
+| 9 Console, ledger explorer, live feed | `phase9` (to tag) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ pending your commit |
+| 10 Observability and profiles | — | 0/7 (+10.8 PROPOSED) | — | — | ⬜ next |
+| 11 Cloud, Bedrock, real consumer; 12 `ops-agent` (separate repo) | — | — | — | — | ⬜ not started; see "Planned, not built" |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -309,7 +311,59 @@ I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`, `gw-kafka`) were remove
 
 ---
 
-## Totals at the end of Phase 8
+## Phase 9 — Console
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 9.1 | Auth, API client, error handling | `gateway-console` (React 19, Vite 8, TypeScript 7). A pasted bearer token held in the tab's memory; claims read only to choose screens. One `Api` client; every non-2xx becomes an `ApiError` with the gateway's `code`, `message`, `correlationId` and `Retry-After`, shown in one `ErrorBox` with advice. CORS on the gateway for configured origins only (`gateway.console.allowed-origins`, default none; bearer only, no credentials) | `api.test.ts` error handling (3) and session/screens (2), `CorsIT` (3) | ✅ §9.1, §9.2; evidence `docs/evidence/phase9/01–02` |
+| 9.2 | Usage and cost views from rollups | Usage screen over `GET /api/v1/usage/rollups` (Phase 8 SQL rollups): tiles, calls and tokens per bucket as plain SVG bars, model-by-status table, status breakdown. Money shown as sent, never summed in the browser | `api.test.ts` formatting (2); the golden path asserts the chart renders from real data | ✅ §9.3; `03-usage.png` |
+| 9.3 | Budget administration and prompt lifecycle through the protected API | Budgets screen: `GET`/`PUT /api/v1/admin/budgets/{tenant}`. Prompts screen: register a version, register an eval dataset, evaluate, promote with the passing run's id. No console-only endpoint; the audit rows are the API's (`BUDGET_LIMIT_CHANGED`, `PROMPT_REGISTERED`, `EVAL_DATASET_REGISTERED`, `EVAL_RUN_RECORDED`, `PROMPT_PROMOTED`, actor = token subject) | golden path tests 1 and 3; the API's own `OperatorIT`, `PromptRegistryIT`, `EvalGateIT` | ✅ §9.4, §9.5; `06-budget.png`, `07-prompts.png` |
+| 9.4 | Ledger explorer with status filters and query-time bounds | New core port `LedgerSearch` and `JdbcLedgerSearch`; `GET /api/v1/invocations?from&to&status*&limit&cursor` for the caller's tenant: range ≤ 31 days, page ≤ 200, keyset cursor `(created_at, id)`, newest first. Explorer screen with Blocked / Cached / Unknown shortcuts and a row detail (`GET /api/v1/invocations/{id}`) | `LedgerSearchQueryTest` (4), `InvocationCursorTest` (2), `InvocationExplorerIT` (4) | ✅ §9.6; `04`, `05-ledger-blocked-detail.png` |
+| 9.5 | Best-effort live feed; ledger authoritative after reconnect | `FeedingLedgerStore` publishes a hint after the ledger commit to Redis channel `gw:feed:<tenant>` (bounded queue, discard on overflow or Redis down). `GET /api/v1/feed` (SSE) subscribes to the caller's own tenant; capped per tenant per replica (dead connections probed and dropped at the cap); maximum life; heartbeat. The console keeps a watermark and reads the ledger after every connect, reconnect and hint burst; a hint is "unconfirmed" until the ledger returns the row | `ConsoleReconnectIT` (5), `feed.test.ts` (5), golden path test 4 | ✅ §9.7; `08–10-live*.png` |
+| 9.6 | Playwright e2e over the golden path | `gateway-console/e2e/golden-path.spec.ts`: 4 serial tests against a running gateway (real-provider profile in the recorded run). Tokens minted in the test from the git-ignored dev key. Not in CI: needs a gateway and a provider key | 4 passed on each of three runs (the last after the feed-cap fix) | ✅ §9.8 |
+| demo | The governance story from the browser | Register → evaluate (3 real calls, 100%, promotable) → promote; consumer calls (prompt call, plain call, exact cache hit, risk block); usage and explorer show them; budget saved and audited; live feed hint, disconnect, two missed calls, reconnect, ledger fills the gap | the golden path and the screenshot run (`capture/walkthrough.spec.ts`) | ✅ §9.3–§9.7 |
+
+**Deviations in Phase 9 (recorded in `SYSTEM_DESIGN.md` "Phase 9 build notes"):**
+- The plan's `ConsoleReconnectIT` is an API-level test in `gateway-api`: hint delivered, nothing replayed after a reconnect, the ledger has every row. The browser side of the same claim is golden-path test 4. The two together are the proof; neither alone would be.
+- The console's live feed has no `Last-Event-ID` and no server buffer, deliberately, so it cannot be mistaken for a record.
+- Sign-in is "paste a token": there is no identity provider in this repository, and inventing a login page against a fake one would overstate what exists. A `scripts/dev-token.sh` token is the local flow.
+- `security_audit` still has no read endpoint; the console does not show detector counts (`SCHEMA_DESIGN.md` §8). It would want its own role and is not needed for the golden path.
+- CI runs the console's typecheck, Vitest and build (`console` job). The Playwright golden path and the screenshot run are local, recorded here and in the guide.
+- Node toolchain added: Node 24, Vite 8.3.7, React 19.3.1, TypeScript 7.0.2, Vitest 5.1.0, Playwright 1.65.0 (exact versions pinned in `package.json`; `npm audit --omit=dev` clean on 2026-11-10).
+
+**Defects found and fixed:**
+- **A closed feed held the cap.** A servlet notices a gone client only on its next write (the 15 s heartbeat), so a tab that closed and reconnected within that window got `429 FEED_LIMIT`. Found by the screenshot run, which reconnected faster than a heartbeat. The feed now probes the tenant's connections at the cap (two writes 50 ms apart: the first write to a closed peer succeeds and only provokes the reset) and drops the dead ones. `ConsoleReconnectIT.closedFeedsReleaseTheCap` reproduces it (failed before the fix, 429 on the second round; passes after).
+- **A gone client was logged as an unhandled error.** Completing an emitter whose client had left raised `AsyncRequestNotUsableException` into the global handler, which logged it at ERROR with a stack trace. It is now a DEBUG line: it is the normal end of a feed.
+- **Console: a reload cleared the notice.** "Registered v1" vanished because the reload after it ran through the same wrapper that clears notices. Found by golden-path test 1.
+- **Console: the feed did not come back on its own** after the server closed it (maximum life) or refused it (429). It now retries after `Retry-After`, or 1 s after a server close; a 401 or 403 is final.
+- **e2e, a test bug, not a gateway bug:** a prompt call with `settings` is 400 by design (settings come from the prompt version). The test was wrong; the gateway was right.
+- Cosmetic: a single rollup bucket drew as one full-width bar; bar width is now capped.
+
+**Spend.** 20 real `gpt-4o-mini` calls across the three golden-path runs and the two screenshot runs: $0.00012945 by the ledger. Cumulative about $0.0054 of the $0.05 cap for Phases 4 to 9. `./mvnw clean install` used no key.
+
+**Not done, said plainly.** `private/scratch/verify_guide.sh` was not re-run for Phase 9 (no earlier endpoint changed; the automated build covers them). The golden path is not in CI. No `SECURITY_AUDITOR` read endpoint. The console has no identity provider integration. The full build ran once at default CPU. Money reaches the browser as a JSON number (shown exactly up to 15 significant digits with `toFixed(8)`); a decimal string would remove the limit but change an API in use since Phase 3, so it is recorded, not changed (`BUGS.md`).
+
+**Disclosure.** The gateway was stopped by its recorded PID twice (once to pick up the feed-cap fix). Docker Desktop later stopped on its own, which stopped every container; for the guide's `curl` captures on 2026-11-11 I restarted `gw-pg` and recreated my two Redis containers on ports 46379/46380 (Windows had reserved 56305–56704), ran the gateway on the stub, stopped it by PID and removed only my three containers. Another project's containers on this machine were left alone.
+
+---
+
+## Totals at the end of Phase 9
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 270 | — |
+| gateway-adapters | 28 | 110 (3 skipped without a key) |
+| gateway-api | 67 | 138 (+1 opt-in `LiveRunIT`) |
+| gateway-eval | 5 | — |
+| usage-aggregator | 16 | 15 |
+
+Total 649 run, 3 skipped (`./mvnw -B -ntp clean install`, 2026-11-10). New in Phase 9: `LedgerSearchQueryTest` 4,
+`InvocationCursorTest` 2, `ConsoleReconnectIT` 5, `InvocationExplorerIT` 4, `CorsIT` 3.
+
+`gateway-console` (outside Maven, CI job `console`): 12 Vitest tests (`api.test.ts` 7, `feed.test.ts` 5). Playwright golden
+path: 4 tests, local only (needs a running gateway).
+
+## Totals at the end of Phase 8 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|
@@ -357,6 +411,26 @@ Total 563 run, 3 skipped.
 | gateway-adapters | 27 | 71 (3 skipped without a key) |
 | gateway-api | 37 | 54 (+1 opt-in `LiveRunIT`) |
 
+## Planned, not built (PROPOSED items and the next phases)
+
+Nothing below is built. Each lands only in its own phase, mocks first, real credentials last and only with the owner's
+go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
+
+| Item | What | Where it is specified | Status |
+|---|---|---|---|
+| 10.1–10.7 | Bounded-label metrics, OTel traces, JSON logs, dashboards, alert rules with owners, fault demos, evidence | `IMPLEMENTATION_PLAN.md` Phase 10 | ⬜ next |
+| 10.8 | **PROPOSED** Alertmanager email, mail-capture container locally | plan 10.8, TDD §15.2, BRD FR-13 | ⬜ |
+| 11.1 | Bedrock adapter spike with contract tests (recorded Converse responses first) | plan 11.1 | ⬜ |
+| 11.2–11.8 | Image, Fargate + ALB, RDS + ElastiCache, Secrets Manager, CloudWatch alarms, teardown, sibling consumer | plan Phase 11 | ⬜ |
+| 11.9 | **PROPOSED** OpenAI vs Bedrock on the same `gateway-eval` set: property pass rate, measured latency and cost | plan 11.9, TDD §15.3, BRD FR-14 | ⬜ |
+| 11.10–11.11 | **PROPOSED** Terraform, GitHub OIDC (no stored keys), deploy, record, destroy | plan 11.10–11.11, TDD §15.4 | ⬜ |
+| 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ⬜ |
+| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ⬜ after Phase 10 |
+
+**Considered and not scheduled for this repository:** Google ADK (agents are out of scope here; only if a target role asks),
+SageMaker embedding fine-tuning (no corpus; retrieval is not this system's concern, ADR-1), a reranker (same reason),
+Keycloak (JWT validation by issuer and key already exists). Tool calling and agents never run inside the gateway.
+
 ## How to update this file at the end of a phase
 
 1. Run `./mvnw -B -ntp clean install`, then copy the per-class counts from the
@@ -364,7 +438,8 @@ Total 563 run, 3 skipped.
 2. Fill in the phase's table: plan item, how it was built, real test names, and manual status.
 3. Capture real requests and responses for the new features in `FEATURE_TESTING_GUIDE.md`, then mark
    Manual ✅.
-4. Record deviations and any defect found.
+4. Record deviations and any defect found, and add each defect to `BUGS.md`.
+5. Commit and tag as in `GIT_GUIDE.md`.
 
 ## Phase 8 — key-gated tests, run with the real key (2026-11-10)
 

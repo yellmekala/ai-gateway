@@ -3,8 +3,8 @@
 How to exercise every built feature by hand, what to send, what comes back, where the evidence
 lands, which automated test proves it, and how to explain it in an interview.
 
-**Updated at the end of every phase.** Covers Phases 1–8. Every response below was captured from a
-real local run on 2026-11-09 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8). Ids, timestamps and checksums will differ
+**Updated at the end of every phase.** Covers Phases 1–9. Every response below was captured from a
+real local run on 2026-11-09 to 2026-11-11 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8; Phase 9 in a real browser against the real provider, with `curl` captures on the stub, §9). Ids, timestamps and checksums will differ
 on your machine; status codes, `code` values and ledger shapes will not.
 
 ---
@@ -41,7 +41,9 @@ Stop with `Ctrl+C` and `docker rm -f gw-pg`.
 key into that shell only: `set -a && . ./.env && set +a`. Never echo it.
 
 **Automated, all phases:** `./mvnw -B -ntp clean install` runs everything with no keys
-(core 266, adapters 28 + 110 IT with 3 skipped without a key, api 65 + 126 IT, gateway-eval 5, usage-aggregator 16 + 15 IT, at the end of Phase 8).
+(core 270, adapters 28 + 110 IT with 3 skipped without a key, api 67 + 138 IT, gateway-eval 5, usage-aggregator 16 + 15 IT: 649 run, 3 skipped, at the end of Phase 9).
+The console: `cd gateway-console && npm ci && npm run typecheck && npm test && npm run build` (12 Vitest tests, no gateway needed);
+the Playwright golden path needs a running gateway (§9.8).
 `gateway-eval` also runs alone, with no Docker and no key: `./mvnw -B -ntp -pl gateway-eval -am test`.
 
 ---
@@ -1399,6 +1401,226 @@ expected word, as in `LIVE_RUN_REPORT.md`). Command: `set -a; . ./.env; set +a; 
 
 ---
 
+## Phase 9 — Console, ledger explorer, live feed
+
+The browser run was recorded on 2026-11-10 against the **real OpenAI model** (`gpt-4o-mini`, profile `real-provider`). The
+Playwright golden path made the calls, tenant `tenant-console-1794252267` in the final run. The `curl` captures below were taken
+on 2026-11-11 against the same database with the **stub** provider. They read the real run's ledger and audit rows, and the one
+new call they make (§9.7) is a free stub call. Screenshots: `docs/evidence/phase9/01–10`.
+
+```bash
+# the gateway, with the console's origin allowed (empty by default: no cross-origin access at all)
+GATEWAY_CONSOLE_ORIGINS=http://localhost:5173 GATEWAY_DB_URL=jdbc:postgresql://localhost:55432/gateway \
+GATEWAY_JWT_PUBLIC_KEY_LOCATION=file:private/dev-jwt/public.pem \
+  java -jar gateway-api/target/gateway-api-0.1.0-SNAPSHOT-exec.jar --spring.profiles.active=real-provider \
+  --gateway.redis.budget-url=redis://localhost:46379 --gateway.redis.cache-url=redis://localhost:46380
+# the console
+cd gateway-console && npm ci && npm run dev          # http://localhost:5173
+# a token to paste in (local only; there is no identity provider in this repository)
+bash scripts/dev-token.sh tenant-console-1794252267 GATEWAY_OPERATOR,PROMPT_ADMIN console-admin
+```
+
+> **Windows note.** After a reboot Windows may reserve TCP ports 56305–56704 for Hyper-V (`netsh int ipv4 show
+> excludedportrange protocol=tcp`), so the Redis ports used in earlier sections (56379, 56380) can fail to bind. This run used
+> 46379 and 46380.
+
+### 9.1 Sign in, and what the console does with the token
+
+Paste a token. The console decodes the claims **only to choose which screens to show** (`01-sign-in.png`). It keeps the token in
+the tab's memory, never in `localStorage` or a cookie, so closing the tab signs out. Every request carries it as a bearer header
+and the gateway decides, every time. A token the gateway refuses comes back as the gateway's own error shape, shown in one place
+with its correlation id (`02-rejected-token.png`):
+
+```
+GET /api/v1/usage/rollups?...   Authorization: Bearer not-a-jwt
+-> 401 {"code":"UNAUTHENTICATED","message":"A valid bearer token is required.","timestamp":"2026-11-11T02:03:56.253667500Z"}
+
+GET /api/v1/admin/budgets/tenant-console-1794252267   (consumer token: the console hides the tab, the gateway still refuses)
+-> 403 {"code":"FORBIDDEN","message":"This token does not carry a role allowed to call this endpoint.", ...}
+```
+
+CORS, from the console's origin and from any other:
+```
+OPTIONS /api/v1/invocations   Origin: http://localhost:5173
+HTTP/1.1 200
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE
+Access-Control-Allow-Headers: authorization
+Access-Control-Expose-Headers: Retry-After, Location
+Access-Control-Max-Age: 600
+
+OPTIONS /api/v1/invocations   Origin: https://evil.example
+HTTP/1.1 403
+```
+No `Access-Control-Allow-Credentials`: the console sends a bearer header, never a cookie, so there is nothing ambient for another
+site to ride on.
+**Tests:** `CorsIT` (3), `api.test.ts` error handling (3) and session/screens (2).
+
+**Interview take-away.** *"The console is just another API client. It has no endpoint of its own and no server, so it cannot skip
+RBAC or the audit row. I keep the token in the tab's memory, not localStorage, because anything in storage can be read by any
+script on the page. The console reads the roles only to hide tabs; the gateway still answers 403. That is UX, not security."*
+
+### 9.2 Errors the user can act on
+
+Every non-2xx becomes one `ApiError` with the gateway's `code`, `message`, `correlationId` and `Retry-After`. One `ErrorBox`
+shows them with advice per code: sign in again for 401, ask an admin for 403, wait for 429/503. A non-JSON body (a proxy page)
+still becomes a typed error. A 403 is never retried.
+**Tests:** `api.test.ts` (`keeps the gateway code, message, correlation id and Retry-After`, `a non-JSON error body still becomes
+a typed error`, `sends the bearer token, and a 403 is surfaced, never retried`).
+
+### 9.3 Usage from the rollups
+
+The usage screen (`03-usage.png`) reads the Phase 8 SQL rollups and nothing else:
+```
+GET /api/v1/usage/rollups?from=2026-11-09T00:00:00Z&to=2026-11-11T00:00:00Z&granularity=DAY
+-> {"tenantId":"tenant-console-1794252267","granularity":"DAY","source":"ledger","calls":11,"actualCostUsd":0.00005295,
+    "buckets":[{"bucketStart":"2026-11-09T00:00:00Z","modelKey":"","status":"RISK_BLOCKED","calls":1,...,"actualCostUsd":0E-8},
+               {"bucketStart":"2026-11-09T00:00:00Z","modelKey":"openai-gpt-4o-mini","status":"CACHE_HIT_EXACT","calls":1,...},
+               {"bucketStart":"2026-11-09T00:00:00Z","modelKey":"openai-gpt-4o-mini","status":"OK","calls":9,
+                "inputTokens":153,"outputTokens":50,"actualCostUsd":0.00005295,"estimatedCalls":0}]}
+```
+Tiles, bars for calls and tokens per bucket, and a model-by-status table. **The browser adds integer counts only.** The cost
+total on screen is the gateway's `actualCostUsd`, never a browser sum, because a JavaScript number is a binary float.
+
+Known limit, stated plainly: the API sends money as a JSON number (Jackson's `BigDecimal`), so `JSON.parse` turns it into a float
+before display. `toFixed(8)` gives back the exact 8-decimal value for anything up to 15 significant digits, which is every cost
+below $10,000,000. Sending money as a decimal string would remove the limit. That would change an API in use since Phase 3, so it
+is noted here, not done.
+
+### 9.4 Prompt lifecycle from the browser
+
+The prompts screen (`07-prompts.png`) uses the same endpoints as Phases 2 and 6: register v1, register a one-case eval dataset,
+evaluate (three real calls, temperature 0), promote with the passing run's id. The audit rows were written by the API and carry the
+token subject as actor:
+```
+ actor         | action                  | target                    | details (excerpt)
+ console-admin | PROMPT_REGISTERED       | account-summary@1         | {"version": 1, "checksum": "81821f55893e…", …}
+ console-admin | EVAL_DATASET_REGISTERED | account-summary#1         | {"cases": 1, "datasetVersion": 1}
+ console-admin | EVAL_RUN_RECORDED       | account-summary@1         | {"failed": 0, "scorePct": "100.00", "thresholdPct": "90.00", …}
+ console-admin | PROMPT_PROMOTED         | account-summary@1         | {"evalRunId": "86366d79-…", "toVersion": 1, "candidateChecksum": "81821f55…"}
+ console-admin | BUDGET_LIMIT_CHANGED    | tenant-console-1794252267 | {"tokenLimit": 150000, "enforcement": "HARD_STOP", "windowSeconds": 86400, "costCeilingUsd": "5"}
+```
+**Tests:** golden-path test 1; the API's own `PromptRegistryIT`, `EvalGateIT`, `PromotionTransactionIT`.
+
+### 9.5 Budget round-trip
+
+The budgets screen (`06-budget.png`) loads, edits and saves through `GET`/`PUT /api/v1/admin/budgets/{tenant}` (role
+`GATEWAY_OPERATOR`). After the golden path set 150,000 tokens:
+```
+GET /api/v1/admin/budgets/tenant-console-1794252267
+-> {"tokenLimit":150000,"costCeilingUsd":5.00000000,"windowSeconds":86400,"enforcement":"HARD_STOP",
+    "windowStart":"2026-11-11T00:00:00Z","resetsAt":"2026-11-12T00:00:00Z","settledTokens":11,"settledCostUsd":0E-8,
+    "reservedTokens":0,"reservedCostUsd":0E-8,"availableTokens":149989,"availableCostUsd":5.00000000}
+```
+`settledTokens: 11` is today's window: the one stub call from §9.7. "Available" is the gateway's figure
+(limit − settled − reserved); the console does not compute it. **Tests:** golden-path test 3; `ReservationSequenceIT`.
+
+### 9.6 The ledger explorer: bounded by the server
+
+`GET /api/v1/invocations?from&to&status*&limit&cursor` lists the caller's own tenant, newest first, through a new core port
+(`LedgerSearch`), separate from the append-only `LedgerStore`. Page 1 with `limit=3` (`04-ledger.png`):
+```
+{"from":"2026-11-09T00:00:00Z","to":"2026-11-11T00:00:00Z","rows":[
+  {"id":"99ab55bb-…","taskClass":"SUMMARY","status":"OK","modelKey":"openai-gpt-4o-mini","provider":"OPENAI","inputTokens":13,
+   "outputTokens":2,"actualCostUsd":0.00000315,"executionCertainty":"EXECUTED","cacheTier":null,"fallback":false,
+   "gatewayLatencyMs":1513,"createdAt":"2026-11-09T19:25:14.191222Z"}, … ],
+ "nextCursor":"<epoch-micros>_<uuid>"}
+```
+Page 2 (`&cursor=…`) continues where page 1 stopped, by `(created_at, id)`, so a row written in between neither repeats nor
+shifts the page. The **Blocked** shortcut (`status=RISK_BLOCKED`) and the row detail (`05-ledger-blocked-detail.png`):
+```
+{"rows":[{"id":"5f95b119-…","status":"RISK_BLOCKED","modelKey":null,"provider":null,"actualCostUsd":0E-8,
+          "executionCertainty":"NOT_EXECUTED","gatewayLatencyMs":7, …}],"nextCursor":null}
+GET /api/v1/invocations/5f95b119-…
+-> {"invocationId":"5f95b119-…","status":"RISK_BLOCKED","usageSource":"ESTIMATED","actualCostUsd":0E-8,"executionCertainty":"NOT_EXECUTED", …}
+```
+The bounds, all enforced by the server:
+```
+32-day range           -> 400 {"code":"INVALID_REQUEST","message":"range is wider than 31 days"}
+limit=500              -> 400 {"code":"INVALID_REQUEST","message":"limit must be between 1 and 200"}
+tenantId=tenant-b      -> 400 {"code":"TENANT_OVERRIDE_REJECTED","message":"Tenant is taken from the access token only. Remove the tenant header or parameter."}
+cursor=abc             -> 400 {"code":"INVALID_REQUEST","message":"cursor is malformed"}
+status=NOPE            -> 400 {"code":"INVALID_PARAMETER","message":"The status parameter has an invalid value."}
+the same id, tenant-b  -> 404 {"code":"NOT_FOUND","message":"Invocation not found."}
+the list, tenant-b     -> 200 {"rows":[],"nextCursor":null}
+```
+No prompt or response text appears in any row: the ledger has none.
+**Tests:** `LedgerSearchQueryTest` (4), `InvocationCursorTest` (2), `InvocationExplorerIT` (4, including the cross-tenant case).
+
+**Interview take-away.** *"An explorer is the easiest way to hurt a ledger database: one wide query and the partitions all get
+scanned. So the bounds live on the server, not in the UI: 31 days, 200 rows, and a keyset cursor on (created_at, id) instead of
+OFFSET, which gets slower with every page and skips or repeats rows while new ones are written. There is no tenant parameter to
+forget to check. Another tenant's invocation id is a 404, the same as an id that doesn't exist."*
+
+### 9.7 The live feed is a hint; the ledger is the record
+
+`GET /api/v1/feed` is SSE over Redis pub/sub, for the caller's own tenant only. One stub call while the feed is open:
+```
+event:hello
+retry:2000
+data:{"live":true,"serverTime":"2026-11-11T02:03:57.555128500Z","delivery":"best-effort; read the ledger after reconnecting"}
+
+event:call
+data:{"id":"1567e05e-e0e2-46cf-840f-1c74ad84c602","status":"OK","taskClass":"SUMMARY","modelKey":"stub-echo","at":"2026-11-11T02:03:58.906124500Z"}
+```
+The message carries an id, enums and a time. No tenant (the channel `gw:feed:<tenant>` carries it), no text, no cost. It is
+published **after** the ledger transaction commits, from a bounded queue that drops on overflow or when Redis is down, so a slow
+Redis never slows a call. There is no `Last-Event-ID` and no replay, on purpose: the feed cannot be mistaken for a record.
+
+The reconnect story, from the golden path's real run (`08-live.png`, `09-live-disconnected.png`, `10-live-reconnected.png`):
+1. Live. A real call arrives as a hint, listed **unconfirmed**. The console then reads the ledger from its watermark, and the row
+   becomes confirmed with the ledger's status.
+2. Disconnect. Two more real calls are made. Nothing appears, because pub/sub has no memory of a disconnected client.
+3. Reconnect. The console reads the ledger from a second before its last confirmed time: *"reconnected: 3 row(s) read from the
+   ledger"*. Both missed calls appear, from the ledger, not from the feed.
+
+Limits: at most 5 feeds per tenant per replica (`429 FEED_LIMIT` with `Retry-After: 5`), a 15 s heartbeat, a 10 min maximum life.
+The console reconnects by itself after a server close or a 429, and stops on 401/403.
+**Tests:** `ConsoleReconnectIT` (5: `ledgerIsAuthoritativeAfterReconnect`, `feedIsTenantScoped`, `feedNeedsIdentity`,
+`feedConnectionsAreCapped`, `closedFeedsReleaseTheCap`), `feed.test.ts` (5), golden-path test 4.
+
+**Interview take-away.** *"I treat the live feed as a doorbell, not a delivery. Redis pub/sub loses anything published while you're
+away, so the UI never trusts it: a hint shows as unconfirmed until the ledger returns the row, and after every reconnect the console
+reads the ledger from its watermark. I proved it end to end: disconnect, make two real calls, reconnect, and the two rows come from
+the ledger. I chose not to add Last-Event-ID and a replay buffer. That would turn a best-effort hint into a second, weaker record."*
+
+### 9.8 The golden path, in a real browser
+
+`gateway-console/e2e/golden-path.spec.ts`, Playwright, 4 serial tests against a running gateway. It mints its own tokens from the
+git-ignored dev key:
+```bash
+# gateway running as above, then:
+cd gateway-console && E2E_TENANT=tenant-console-$(date +%s) npm run e2e
+  ok 1 › prompt lifecycle through the console: register, dataset, evaluate, promote (9.5s)
+  ok 2 › calls appear in usage and in the ledger explorer, with cached and blocked rows findable (5.1s)
+  ok 3 › budget administration round-trips through the protected API (1.5s)
+  ok 4 › live feed: a hint, then a disconnect, missed calls, a reconnect, and the ledger fills the gap (8.6s)
+  4 passed (30.5s)
+```
+On `real-provider` one run makes about nine metered calls (three of them are the evaluation). The final run's ledger for its tenant: **9 OK, 1 CACHE_HIT_EXACT,
+1 RISK_BLOCKED**, 153 input and 50 output tokens, **$0.00005295**. The screenshots come from a second spec,
+`capture/walkthrough.spec.ts` (`npx playwright test -c playwright.capture.config.ts`).
+
+CI runs the console's typecheck, 12 Vitest tests and the production build (job `console`). The golden path is **not** in CI,
+because it needs a running gateway. Run it locally before tagging.
+
+**Interview take-away.** *"The unit tests prove the pieces; the golden path proves the story a reviewer will try first. It also
+found a real server bug: a closed browser tab kept holding a feed slot until the next heartbeat, so a quick reconnect got a 429.
+The servlet only notices a gone client when it writes, so the fix probes the tenant's connections at the cap, writing twice
+50 ms apart, because the first write to a closed socket usually succeeds. There is an API-level test that reproduces it."*
+
+### 9.9 Re-checking earlier phases for this phase
+
+Phase 9 added endpoints (`/api/v1/invocations` list, `/api/v1/feed`), CORS and a ledger decorator that publishes after commit. It
+did not change the invocation path's decisions. The full automated build, `./mvnw -B -ntp clean install`: **649 tests run,
+3 skipped** (the key-gated ones). `private/scratch/verify_guide.sh` was **not** re-run for this phase.
+
+**Spend.** 20 real `gpt-4o-mini` calls across three golden-path runs and two screenshot runs, **$0.00012945** by the ledger
+(three test tenants: $0.00005295 + $0.00005040 + $0.00002610). Cumulative about $0.0054 of the $0.05 cap for Phases 4 to 9. The
+2026-11-11 `curl` captures used the stub provider and cost nothing.
+
+---
+
 ## Defects found while writing this guide
 
 - **The packaged jar did not start** (snakeyaml missing from the runtime classpath).
@@ -1447,3 +1669,17 @@ expected word, as in `LIVE_RUN_REPORT.md`). Command: `set -a; . ./.env; set +a; 
 - **Phase 8, three small build faults** found by the first compile and the first run of the aggregator tests: a missing validation
   starter, a too-narrow exception catch in `EventParser`, and a test that compared a JSON number to a string. A `/rollups` test also
   showed a malformed `granularity` returning 404, now 400 `INVALID_PARAMETER`.
+- **Phase 9, a closed browser tab held a feed slot.** A servlet notices a gone client only on its next write (the 15 s heartbeat), so
+  a tab that closed and reconnected inside that window got `429 FEED_LIMIT`. The screenshot run found it because it reconnects faster
+  than a heartbeat. At the cap the feed now probes the tenant's connections, writing twice 50 ms apart (the first write to a closed
+  peer usually succeeds and only provokes the reset), and drops the dead ones. `ConsoleReconnectIT.closedFeedsReleaseTheCap` failed
+  before the fix and passes after.
+- **Phase 9, a normal disconnect logged as an error.** Completing an emitter whose client had gone raised
+  `AsyncRequestNotUsableException` into the catch-all handler, which logged it at ERROR with a stack trace. It is now a DEBUG line.
+- **Phase 9, console: a reload cleared the notice.** "Registered v1" vanished because the list reload after it ran through the
+  wrapper that clears notices. Found by golden-path test 1.
+- **Phase 9, console: the feed did not come back by itself** after the server closed it (maximum life) or refused it (429). It now
+  retries after `Retry-After`, or 1 s after a close; 401 and 403 are final.
+- **Phase 9, a test bug.** The e2e prompt call sent `settings` and got 400. The gateway was right (settings come from the prompt
+  version); the test was wrong.
+- **Phase 9, cosmetic.** A single rollup bucket drew as one full-width bar; bar width is now capped.

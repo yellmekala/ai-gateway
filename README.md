@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–8 built; Phases 9–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–9 built; Phases 10–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -69,7 +69,7 @@ with a bounded buffer that ends a stream the client cannot keep up with, cancell
 connection, and one ledger row for however the stream ends. A client that disconnects mid-stream does not un-spend
 what the provider produced: the row is `PARTIAL_STREAM`, the reservation is settled, and the usage is the provider's
 if it reported any and an estimate labelled `ESTIMATED` if not. What that does and does not establish is under
-"What streaming does not cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+"What streaming does not cover" below. Phase 8 publishes the outbox to Kafka through a relay and keeps rollups in a second deployable, `usage-aggregator`, idempotent by event id, with a dead-letter queue whose replay and discard take two people. Phase 9 adds `gateway-console`, a React operator console that is a client of the protected API and nothing more: usage from the rollups, a ledger explorer bounded by the server (31 days, 200 rows, keyset cursor, tenant from the token), budget and prompt administration through the audited endpoints, and a live feed that is only a hint. Redis pub/sub over SSE loses what it publishes while a tab is away, so the console reads the ledger after every reconnect, and a Playwright golden path proves the missed calls come back from the ledger. What that does and does not establish is under "What the console does not cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.
@@ -100,6 +100,8 @@ designed, not built.
 | [System design + ADRs](docs/SYSTEM_DESIGN.md) | decisions and the cost each accepts |
 | [Events](docs/EVENTS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | topics and delivery guarantees · 11 phases plus a PROPOSED Phase 12 |
 | [Stack reference](docs/JAVA_AI_STACK_REFERENCE.md) · [CLAUDE.md](CLAUDE.md) | verified API shapes · standing rules for AI assistants |
+| [Phase tracker](docs/PHASE_TRACKER.md) · [Feature testing guide](docs/FEATURE_TESTING_GUIDE.md) | status per plan item · how to exercise each feature by hand |
+| [Bugs](docs/BUGS.md) · [Git guide](docs/GIT_GUIDE.md) | every defect found, with the test that pins it · commit, tag and CI routine |
 
 ## Quick start
 
@@ -132,7 +134,8 @@ the development loop. Profiles:
 | `real-provider` | built (Phase 3): OpenAI, key from `OPENAI_API_KEY` in the environment only |
 | `it` | built: test defaults, loopback egress allowed, short stream timers |
 | events (relay) | built (Phase 8): off by default; `GATEWAY_OUTBOX_RELAY_ENABLED=true` and `GATEWAY_KAFKA_BOOTSTRAP_SERVERS` turn it on |
-| `telemetry`, `console`, `scaleout` | not built: Phases 10, 9 and 10 respectively |
+| console | built (Phase 9): `gateway-console` (React + Vite) on its own origin; `GATEWAY_CONSOLE_ORIGINS=http://localhost:5173` lets the browser call the API. Empty (default): no cross-origin access |
+| `telemetry`, `scaleout` | not built: Phase 10 |
 
 ## Repository layout
 
@@ -142,10 +145,10 @@ gateway-adapters/    provider adapters, JPA, Flyway, Redis, pgvector, Kafka prod
 gateway-api/         the Spring Boot deployable: security, controllers, transactions
 gateway-eval/        evaluation datasets, loader and CI tests — CI module, not a service (evaluators are in core)
 usage-aggregator/    second deployable (Phase 8): consumes gateway.calls.v1, idempotent rollups, DLQ with two-person replay
+gateway-console/     operator console (Phase 9): React + Vite + TypeScript, talks only to the protected API; Vitest unit tests, Playwright golden path
 scripts/             dev-token.sh: mints a local test JWT
 docs/                the document set
 -- not yet present (later phases) --
-gateway-console/     React + Vite operator UI, Phase 9
 docker/ deploy/aws/  compose profiles · ECS reference deployment, Phases 10 and 11
 demo/ load/          seed data · k6, Phases 10 and 11
 ```
@@ -192,6 +195,19 @@ Phase 8 publishes one fact per terminal call to Kafka and keeps rollups from it 
 - **An automatic DLQ.** A record the consumer refuses is parked and alerts on the first entry; replay and discard each
   need a second person. Nothing replays on its own.
 - **A broker cluster.** The demonstration profile is one KRaft node (`apache/kafka:3.9.1`) with replication factor 1.
+
+### What the console does not cover
+
+Phase 9 is an operator console over the existing API. It does not provide:
+
+- **A sign-in flow.** You paste a token (`scripts/dev-token.sh` locally). There is no identity provider in this repository.
+- **A live record.** The feed is a best-effort hint with no replay and no `Last-Event-ID`. The ledger is the record, and the
+  console reads it after every connect.
+- **Browser-side money.** Totals are the gateway's. Money arrives as a JSON number and is shown with `toFixed(8)`, exact up to
+  15 significant digits (every cost below $10,000,000); sending it as a decimal string would remove even that limit.
+- **A security-audit view.** `security_audit` has no read endpoint yet; it would want its own role.
+- **The golden path in CI.** CI runs the console's typecheck, unit tests and build. The Playwright run needs a gateway and is
+  run locally (`docs/FEATURE_TESTING_GUIDE.md` §9.8).
 
 ### What streaming does not cover
 

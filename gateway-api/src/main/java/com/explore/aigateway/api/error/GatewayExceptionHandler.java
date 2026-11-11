@@ -132,6 +132,15 @@ public class GatewayExceptionHandler {
                 .body(ApiError.of("UNSUPPORTED_MEDIA_TYPE", "Send application/json."));
     }
 
+    /**
+     * The client went away from an open stream (a closed console tab, a reconnect). Nobody is left to answer, so
+     * nothing is written and nothing is logged as an error: it is the normal end of a live feed.
+     */
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    void clientGone(Exception ex) {
+        log.debug("Stream client disconnected ({})", ex.getClass().getSimpleName());
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception ex) throws Exception {
         if (ex instanceof AccessDeniedException || ex instanceof AuthenticationException) {

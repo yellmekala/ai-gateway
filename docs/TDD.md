@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–7 (see `PHASE_TRACKER.md`) |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–9 (see `PHASE_TRACKER.md`); Phase 10 next |
 
 ---
 
@@ -33,7 +33,9 @@ ai-gateway/
 ├── usage-aggregator/       separate deployable (Phase 8, built) — created only when Kafka
 │                           arrives. Event contract only, no compile
 │                           dependency on the gateway.
-├── gateway-console/        React + Vite operator UI.
+├── gateway-console/        React 19 + Vite + TypeScript operator console (Phase 9, built).
+│                           A client of the protected API only; Vitest unit
+│                           tests, Playwright golden path. Not a Maven module.
 ├── docker/ deploy/aws/ demo/ load/ docs/
 ```
 
@@ -156,7 +158,7 @@ ones most systems omit, and they are what distinguishes this design in a technic
 | 7 | Budget **reservation** | The §2 sequence. Postgres authoritative, then Redis projection. Projection failure → `GOVERNANCE_UNAVAILABLE`, no provider call. |
 | 8 | Provider executor | Invoke under timeout, bulkhead, bounded queue, per-tenant concurrency cap and circuit breaker. Classify any failure **before** deciding to retry. |
 | 9 | Settlement | Persist outcome, actual usage and cost, reservation transition, ledger row and outbox event in one Postgres transaction. Project to Redis. |
-| 10 | Response + telemetry | Return the result or an explicit status. Privacy-safe logs, traces and metrics. Best-effort console event. |
+| 10 | Response + telemetry | Return the result or an explicit status. Privacy-safe logs, traces and metrics. Best-effort console hint, published only after the ledger transaction commits (Phase 9). |
 
 **Ordering rationale** — the likely deep-dive question:
 
@@ -290,6 +292,23 @@ outbox lag.
 turn an intentional failover into an outage. Cache loss does not affect readiness; budget-controller
 loss does.
 
+### 10.1 Console and live feed (Phase 9, built)
+
+- **Explorer.** A read-only core port `LedgerSearch`, separate from the append-only `LedgerStore`, implemented by
+  `JdbcLedgerSearch`: tenant in the `WHERE` clause, time range at most 31 days, page at most 200, keyset cursor
+  `(created_at, id) < (:at, :id)` encoded as `<epoch-micros>_<uuid>`, newest first. Bounds are checked in the core
+  query type, so the API cannot forget them.
+- **Feed.** `FeedingLedgerStore` (a `@Primary` decorator over the ledger store) registers an after-commit
+  synchronisation, so a hint never announces a row that rolled back. Publishing goes through one bounded queue that
+  discards on overflow or when Redis is down; serving never waits for it. Channel `gw:feed:<tenant>`; message: id,
+  status, task class, model key, time.
+- **Subscriptions.** `GET /api/v1/feed` (SSE, consumer or operator) subscribes to the caller's tenant only. At most 5
+  per tenant per replica (`429 FEED_LIMIT`, `Retry-After: 5`); at the cap, connections are probed twice 50 ms apart
+  and dead ones dropped; 15 s heartbeat; 10 min maximum life. A gone client is logged at DEBUG.
+- **Reconcile.** The console keeps a watermark, the last confirmed ledger time, and reads the ledger from one second
+  before it after every connect, reconnect and hint burst. A hint is unconfirmed until the ledger returns its row.
+- **CORS.** Only `gateway.console.allowed-origins` (empty by default), bearer header, no credentials.
+
 ---
 
 ## 11. Data Operations
@@ -313,6 +332,7 @@ loss does.
 | Integration | Testcontainers Postgres + Redis, Flyway, JWT tenant isolation, row-lock reservation under concurrency, projection failure, idempotency races, outbox retry and dedupe |
 | Provider contract | Stubbed HTTP fixtures per adapter: request shape, normalized usage, error mapping, streaming lifecycle |
 | Evaluation | Deterministic property checks in CI; pinned settings; explicit nondeterminism policy |
+| Console | Vitest for the API client, session, SSE parser and reconcile state (CI job `console`); API-level `ConsoleReconnectIT`, `InvocationExplorerIT`, `CorsIT`; Playwright golden path against a running gateway (local) |
 | Operational | Load and fault tests before any scalability claim; verify trace/log redaction and metric cardinality limits |
 
 **Release-blocking:** cross-tenant isolation · ledger completeness on every status · idempotency
@@ -327,7 +347,8 @@ cardinality bounded.
 
 **Default profile is small**: one Spring Boot process, Postgres with Flyway, Redis, deterministic
 stub provider. Optional profiles add one real provider · OTel collector with Prometheus and Grafana ·
-Kafka with the aggregator · the console. Three replicas is a **demonstration profile only**, sharing
+Kafka with the aggregator · the console (built in Phase 9; `GATEWAY_CONSOLE_ORIGINS` opens CORS for its origin). The telemetry
+and three-replica profiles arrive in Phase 10. Three replicas is a **demonstration profile only**, sharing
 one machine, disk and kernel — it shows statelessness and fan-out and proves nothing about
 availability.
 

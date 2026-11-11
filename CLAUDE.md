@@ -89,13 +89,24 @@ Written in Phase 0, before any production code, deliberately.
 - **DLQ replay and discard take two different people** (token subject), enforced in the service and by a CHECK constraint. Discard takes a reason *code* and a ticket id, never free text. There is no discard for outbox rows. Requeue of an outbox row is single-operator and audited.
 - **No tenant, event id or reason text as a metric label.** Plain `kafka-clients`; never spring-kafka.
 
+## The console and the live feed (Phase 9)
+
+- **The console is a client of the protected API and nothing else.** No console-only endpoint, no server component, no path that skips RBAC or the audit row. If a screen needs data the API does not expose, add the endpoint to the API with its role and its tests, then use it.
+- **The token lives in the tab's memory.** Never `localStorage`, never a cookie. The console reads claims only to choose screens; the gateway decides on every request.
+- **The live feed is a hint, never the record.** Redis pub/sub over SSE: no ordering, no replay, no memory of a disconnected client. The console shows a hint as unconfirmed until the ledger returns the row, and reads the ledger from its last confirmed time after every connect. Do not add replay, `Last-Event-ID`, or anything that would let the feed claim its own truth.
+- **Feed messages carry identifiers, enums and a time.** The channel carries the tenant; the message never does. No text, no cost.
+- **The explorer is bounded by the server**, not the client: 31 days, 200 rows, keyset cursor, tenant from the token. There is no tenant parameter.
+- **No money arithmetic in the browser.** A JavaScript number is a float. Show what the gateway sent; every total is the gateway's.
+- CORS allows only the configured console origins, bearer tokens only, no credentials. Empty means none.
+
 ## Phasing — do not pull work forward
 
 - Phase 1: modules, stub provider, ledger, idempotency, JWT. **No real provider, no budget, no cache, no AI framework beyond the port.**
 - Phase 2: prompt registry, template safety, outbox. Still stub-only.
 - Phase 3: first real provider, cost engine, failure classification.
 - Phase 4: cache, budget reservation, resilience, semantic cache, HNSW sweep.
-- Phase 8 (built): outbox relay, Kafka, `usage-aggregator`, SQL rollups, DLQ. **No console before Phase 9.**
+- Phase 8 (built): outbox relay, Kafka, `usage-aggregator`, SQL rollups, DLQ.
+- Phase 9 (built): `gateway-console`, ledger explorer endpoint, console live feed. **No telemetry stack before Phase 10.**
 - Each phase must build green and pass its tests before the next begins.
 
 ## Testing

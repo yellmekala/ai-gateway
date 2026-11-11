@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–7 (see `PHASE_TRACKER.md`) |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–9 (see `PHASE_TRACKER.md`); Phase 10 next |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -61,7 +61,8 @@ principle — that is the difference between a platform and a distributed monoli
 | SRE | Operate, observe and degrade it predictably |
 
 ## 5. Functional Requirements
-> FR-12 to FR-16 are **PROPOSED**: planned additions placed in Phases 3, 10, 11 and 12 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise.
+> FR-12 to FR-16 are **PROPOSED**: planned additions placed in Phases 3, 10, 11 and 12 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
+> **Built status:** FR-01 to FR-11 are built (Phases 1–9; see `PHASE_TRACKER.md`). FR-10's traces and dashboards arrive in Phase 10. FR-17 and FR-18 are built in Phase 9.
 
 | ID | Requirement | Acceptance criterion |
 |---|---|---|
@@ -80,6 +81,8 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-13 | **PROPOSED** Alert delivery | Alert rules deliver email through Alertmanager; each forced scenario produces one message naming the rule and its owner. |
 | FR-14 | **PROPOSED** Cross-provider comparison | The same evaluation set runs through OpenAI and Bedrock; results are deterministic property pass rate, measured latency and measured cost. No quality claim. |
 | FR-15 | **PROPOSED** Ledger metadata export | Optional export of ledger checksums and bounded metadata to object storage; tenant-prefixed keys; no prompt or response text; the ledger itself stays append-only. |
+| FR-17 | Operator console | A browser console that is a client of the protected API only: the same bearer token, RBAC and audit rows as any caller; no console-only endpoint. The token is held in the tab's memory. A live feed may hint at new calls; the ledger is the record, read after every reconnect. Built in Phase 9. |
+| FR-18 | Bounded ledger explorer | Operators list their own tenant's invocations by time and status. The server enforces a range of at most 31 days, at most 200 rows per page and a keyset cursor; the tenant comes from the token and a tenant parameter is refused. Built in Phase 9. |
 | FR-16 | **PROPOSED** Incident triage by an external consumer | A separate service (`ops-agent`) investigates alerts with read-only tools and emails findings. The gateway adds no agent code; it exposes metrics, health, readiness and runs as a normal consumer. |
 
 ## 6. Non-Functional Requirements
@@ -138,6 +141,8 @@ environment. "Local only" is not a control.
 | Telemetry leaks data | Privacy exposure | No body capture by default, redaction, sampling, cardinality controls |
 | Evaluation flakiness | Unsafe promotion, unreliable CI | Deterministic stubbed suites, pinned settings, explicit nondeterminism policy |
 | Prompt template abuse | Injection via template or system-message capability | Variable validation, no arbitrary expressions, deterministic rendering, checksum over the fully resolved prompt |
+| Live feed mistaken for the record | An operator acts on a call that was never recorded, or misses one | The feed carries no replay and no `Last-Event-ID`; hints are shown unconfirmed until the ledger returns the row; the console reads the ledger after every reconnect |
+| Console token exposure | A stolen token acts as the operator | Token held in tab memory only (no storage, no cookie); CORS limited to configured origins with no credentials; short-lived tokens from the identity provider in a real deployment |
 
 ## 10. Release Acceptance
 
@@ -149,7 +154,7 @@ An independent reviewer can, from the repository alone:
 4. Kill the budget controller and watch the service reject rather than serve ungoverned traffic.
 5. Force a post-send timeout and confirm one charge, not two.
 6. Promote a prompt version, watch the gate refuse a regression, and roll back without a deploy.
-7. Read a complete trace and a dashboard of cost per tenant per model.
+7. Read a complete trace and a dashboard of cost per tenant per model (Phase 10). Cost per tenant per model is already readable from the ledger rollups and the console's usage screen (Phase 9).
 8. Find an honest statement separating implemented controls, local demonstrations and production prerequisites.
 
 ## 11. Claim Discipline

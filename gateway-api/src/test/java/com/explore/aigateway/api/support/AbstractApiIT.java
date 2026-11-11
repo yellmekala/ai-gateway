@@ -50,6 +50,8 @@ public abstract class AbstractApiIT {
         REDIS.start();
     }
 
+    public static final String CONSOLE_ORIGIN = "http://localhost:5173";
+
     protected static String redisUrl() {
         return "redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379);
     }
@@ -76,6 +78,8 @@ public abstract class AbstractApiIT {
         // gateway.* name here would win over the subclass instead.
         registry.add("GATEWAY_REDIS_BUDGET_URL", AbstractApiIT::redisUrl);
         registry.add("GATEWAY_REDIS_CACHE_URL", AbstractApiIT::redisUrl);
+        // Phase 9: one console origin, so CorsIT can check both an allowed and a refused origin in this one context.
+        registry.add("GATEWAY_CONSOLE_ORIGINS", () -> CONSOLE_ORIGIN);
     }
 
     protected record Reply(int status, JsonNode body, Map<String, java.util.List<String>> headers) {

@@ -1,0 +1,59 @@
+# Bugs found and fixed
+
+Every defect found while building and demonstrating Phases 0–9, in one place. The full wording stays where it was first
+recorded: each phase's "Defects found and fixed" in `PHASE_TRACKER.md`, and "Defects found while writing this guide" in
+`FEATURE_TESTING_GUIDE.md`. This file is the index. Add a row at the end of every phase.
+
+**Found by:** *test* is a new automated test failing first · *demo* is the manual run for the feature testing guide ·
+*CI* is GitHub Actions only, never locally · *review* is re-reading the guide against the system.
+**Kind:** *code* is a gateway bug · *test* is a wrong or weak test · *setup* is environment or tooling · *doc* is a stale or
+wrong statement.
+
+| # | Phase | Kind | Symptom | Cause | Fix | Pinned by | Found by |
+|---|---|---|---|---|---|---|---|
+| 1 | 3 | code | The packaged jar did not start | A `test`-scoped `spring-boot-starter` in `gateway-api/pom.xml` demoted the starter (and snakeyaml) out of the runtime classpath; the tests ran on the test classpath and passed | Removed the declaration | starting the built jar in the guide's setup | demo |
+| 2 | 4 | code | Readiness reported healthy with a breaker forced open | `ModelGuards.accepting()` treated `FORCED_OPEN` as accepting | Forced-open counts as not accepting | `ConcurrencyIsolationIT` | test |
+| 3 | 4 | test | A test property silently kept its default | Two `@DynamicPropertySource` methods registering the same property do not compose | Base class registers env-style names; `application-it.yml` supplies defaults | the IT suite | test |
+| 4 | 4 | code | A semantic-cache lookup could run without `hnsw.iterative_scan` | Outside a transaction the setting was not guaranteed to be in effect for the query | Set and read back per lookup; refuse to run without it | `SemanticCacheIT` | test |
+| 5 | 5 | code | `0000000000000` masked as a card number | An all-zero digit run passes Luhn | Single-digit runs rejected | `PatternDetectorTest` | test (false-positive corpus) |
+| 6 | 5 | test | `PayloadLeakageIT` failed with exactly three log lines | Asserted "more than three" captured lines | Asserts the three known lines | `PayloadLeakageIT` | test |
+| 7 | 6 | test | The pathological-regex test proved nothing | `(a+)+$` is optimised by the JDK and never hit the read budget | A probed pattern that does exceed it | `AssertionEvaluatorTest` | test |
+| 8 | 6 | test | `EvalRunnerIT` expected 2 ledger rows, got 6 | The prompt did not pin temperature 0, so the policy rightly ran 3 repeats | Tests pin temperature 0 where one run is meant | `EvalRunnerIT` | test |
+| 9 | 6 | doc | The guide named `prompt_version` and showed a promotion Phase 6 refuses | Stale after Phase 6 | Corrected; Phases 1–5 re-checked by script (52 of 52) | `private/scratch/verify_guide.sh` | review |
+| 10 | 7 | code | A silent provider stream was never timed out | The idle watchdog was armed only after the first line | Armed as soon as the response starts | `OpenAiStreamingIT.idleWatchdog` | test |
+| 11 | 7 | code | The `routed` event was designed and never sent | Missing in the runner | Sent first; a failed write there ends as `NOT_SENT` | `StreamingIT` (2 cases) | test |
+| 12 | 7 | test | `DisconnectSettlementIT` assumed 500 tokens per stream | Streams carry 300 + 5 input | Asserts the exact ledger sum (6 × 305) | `DisconnectSettlementIT` | test |
+| 13 | 7 | test | `CancellationTest.stubbornProviderIsInterrupted` red on CI only | Read the interrupt flag before the interrupted thread ran its `catch` | Runner waits up to 500 ms for the thread; the test waits for the flag | `CancellationTest` | CI (run #6) |
+| 14 | 7 | test | `CancellationTest.containerReportedDisconnectIsNoticed` red on CI only | Disconnected on a 150 ms timer before any chunk existed | Disconnects after 5 chunks | `CancellationTest` | CI (run #7) |
+| 15 | 7 | setup | The first disconnect demos did not disconnect | A buffered `curl \| tr \| head` pipe let the stream finish | `curl --max-time` | the guide's §7 captures | demo |
+| 16 | 8 | code | Kafka producer refused its configuration | `delivery.timeout.ms` smaller than linger + request timeout | Values corrected | `OutboxRelayIT.brokerOutageDefersWithoutPoisoning` | test |
+| 17 | 8 | code | A bad `granularity` returned 404 | A `@RequestParam` type mismatch was mapped like a malformed id | 400 `INVALID_PARAMETER` for query parameters | `UsageRollupIT.rangeValidated` | test |
+| 18 | 8 | test | `UsageRollupIT.tenantFromTheTokenOnly` asserted the wrong code | The existing filter already answers 400 `TENANT_OVERRIDE_REJECTED` | Test corrected | `UsageRollupIT` | test |
+| 19 | 8 | code | The aggregator did not compile | Missing validation starter; `EventParser` caught too narrow an exception | Both fixed | `EventParserTest` | test (first compile) |
+| 20 | 8 | test | `AggregatorOutageIT` compared a JSON number to a string | Wrong assertion | Fixed | `AggregatorOutageIT` | test |
+| 21 | 8 | setup | `gateway.calls.v1` created with 1 partition and no retention | The aggregator started first and the broker auto-created the topic | Broker runs with auto-create off; the producer owns topics (`EVENTS.md` §2) | demo script | demo |
+| 22 | 8 | setup | A "stop" that did not stop; two aggregators in one group | `taskkill //PID` rejected by the shell | `Stop-Process -Id`; environment rebuilt, run repeated | — | demo |
+| 23 | 8 | setup | Kafka CLI tools could not reach the broker from inside the container | They used the advertised host address | An internal listener on 19092 | demo script | demo |
+| 24 | 9 | code | A quick reconnect got `429 FEED_LIMIT` | A closed tab held its feed slot until the next 15 s heartbeat; a servlet notices a gone client only on a write | At the cap, probe the tenant's connections twice 50 ms apart and drop dead ones | `ConsoleReconnectIT.closedFeedsReleaseTheCap` (failed before, passes after) | demo (screenshot run) |
+| 25 | 9 | code | A normal feed disconnect logged at ERROR with a stack trace | `AsyncRequestNotUsableException` reached the catch-all handler | Dedicated handler, DEBUG | log inspection | demo |
+| 26 | 9 | code | Console: "Registered v1" vanished | The list reload ran through the wrapper that clears notices | Separate fetch paths | golden-path test 1 | test |
+| 27 | 9 | code | Console: the feed stayed down after a server close or a 429 | No retry | Retries after `Retry-After`, or 1 s after a close; 401/403 final | golden-path test 4 | demo |
+| 28 | 9 | test | e2e prompt call got 400 | The test sent `settings`; settings come from the prompt version (the gateway was right) | Test corrected | golden-path test 2 | test |
+| 29 | 9 | code | One rollup bucket drew as a full-width bar | Bar width not capped | Capped | screenshot `03-usage.png` | demo |
+
+Known and not fixed:
+- Phase 8: stopping the aggregator's consumer interrupts its thread, so the Kafka client logs `Failed to close coordinator`
+  at ERROR on shutdown. Cosmetic.
+- Phase 9: money is sent as a JSON number, so the browser parses it as a float. It is shown exactly up to 15 significant digits.
+  Changing it to a string would change an API in use since Phase 3 (`FEATURE_TESTING_GUIDE.md` §9.3).
+
+## Lessons that changed how the work is done
+
+1. **Test the artifact you ship.** The jar that would not start passed every test (#1). The guide now starts the packaged jar.
+2. **Trigger concurrency tests on observed progress, not a clock,** and run them CPU-limited before pushing (#13, #14).
+3. **A demo has to demonstrate.** Two disconnect demos recorded `OK` because the pipe buffered (#15). Check the evidence shows
+   the failure you meant to cause.
+4. **Re-check the guide against the system**, by script, when a phase changes earlier behaviour (#9).
+5. **The fast path finds what the slow path hides.** The feed-cap bug (#24) appeared only when a client reconnected faster
+   than a heartbeat. The screenshot run did that by accident; a test now does it on purpose.
+6. **Stop processes by PID, never by name** (#22, and the Phase 6 disclosure in `PHASE_TRACKER.md`).

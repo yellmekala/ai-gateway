@@ -9,6 +9,8 @@ import io.lettuce.core.SocketOptions;
 import io.lettuce.core.TimeoutOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.pubsub.RedisPubSubAdapter;
+import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.RedisCodec;
 import io.lettuce.core.codec.StringCodec;
@@ -46,6 +48,7 @@ public final class RedisConnector implements AutoCloseable {
     private final Object connectLock = new Object();
     private volatile StatefulRedisConnection<String, String> strings;
     private volatile StatefulRedisConnection<String, byte[]> bytes;
+    private volatile StatefulRedisPubSubConnection<String, String> pubSub;
     /** nanoTime has an arbitrary origin and may be negative, so "now" is the starting point, not zero. */
     private volatile long retryNotBeforeNanos = System.nanoTime();
 
@@ -88,6 +91,31 @@ public final class RedisConnector implements AutoCloseable {
         }
     }
 
+    /** Fire-and-forget fan-out. The number of receivers is returned; zero is normal and not an error. */
+    public long publish(String channel, String message) {
+        return strings().publish(channel, message);
+    }
+
+    /**
+     * Subscribes to every channel matching {@code pattern} and calls {@code listener} with (channel, message). The
+     * connection is created once and Lettuce re-subscribes it after a reconnect; messages published while it was
+     * disconnected are gone, which is the contract of pub/sub and why the console treats the feed as a hint.
+     */
+    public void psubscribe(String pattern, java.util.function.BiConsumer<String, String> listener) {
+        synchronized (connectLock) {
+            if (pubSub == null || !pubSub.isOpen()) {
+                pubSub = connect(() -> client.connectPubSub(StringCodec.UTF8));
+                pubSub.addListener(new RedisPubSubAdapter<String, String>() {
+                    @Override
+                    public void message(String pattern, String channel, String message) {
+                        listener.accept(channel, message);
+                    }
+                });
+            }
+            pubSub.sync().psubscribe(pattern);
+        }
+    }
+
     /** Called with the lock held: at most one connect attempt at a time, and none inside the back-off. */
     private <T> T connect(java.util.function.Supplier<T> attempt) {
         if (System.nanoTime() - retryNotBeforeNanos < 0) {
@@ -105,6 +133,9 @@ public final class RedisConnector implements AutoCloseable {
     public void close() {
         if (strings != null) {
             strings.close();
+        }
+        if (pubSub != null) {
+            pubSub.close();
         }
         if (bytes != null) {
             bytes.close();

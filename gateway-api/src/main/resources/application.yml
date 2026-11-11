@@ -150,6 +150,13 @@ gateway:
       replay-window: 7d
       interval: 1h
       batch-limit: 5000
+  console:
+    # Browser origins allowed to call the API (comma-separated). Empty: none, so no cross-origin browser access.
+    allowed-origins: ${GATEWAY_CONSOLE_ORIGINS:}
+    # The live feed is a best-effort hint over Redis pub/sub; the ledger is the record. Per tenant per replica.
+    feed-max-per-tenant: 5
+    feed-max-life: 10m
+    feed-heartbeat: 15s
   eval:
     # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
     # this. Not a request field: a caller could otherwise lower it for their own run.

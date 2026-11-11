@@ -152,13 +152,13 @@ Java services in `gateway-core`, invocable with no `ChatClient` present. ADR-13.
 | Idempotency | Postgres | races resolved across replicas |
 | L1 / L2 cache | Caffeine / Redis | content store, never audit |
 | Active prompt version | Postgres partial unique index | one `ACTIVE` per tenant per prompt |
-| Console live feed | Redis pub/sub | **best-effort only**: no ordering, no replay, no reconnect recovery, no exactly-once. The ledger is authoritative after any reconnect |
+| Console live feed | Redis pub/sub | **best-effort only**: no ordering, no replay, no memory of a disconnected client. The feed itself does not recover a reconnect; the console does, by reading the ledger, which is authoritative (built in Phase 9) |
 | Event publication | `outbox_event` + `SKIP LOCKED` | at-least-once; consumers deduplicate |
 
 ## 7. Deployment
 
 **Local.** Default profile is `gateway-api` + Postgres + Redis + stub provider. Profile-driven
-additions: `real-provider`, `telemetry`, `events`, `console`, `scaleout`. Three replicas on one
+additions: `real-provider`, `events` and `console` (built), `telemetry` and `scaleout` (Phase 10). Three replicas on one
 laptop share a machine, disk and kernel — a demonstration of statelessness, not availability.
 
 **Cloud (final phase).** ECS Fargate + ALB + RDS + ElastiCache + Secrets Manager with task-role

@@ -467,7 +467,7 @@ Separate from the ledger deliberately: different retention, different access rol
 matched. `match_count` must be positive, `risk_score` is between 0 and 1 and set only on `INJECTION` rows, and
 `action` is checked against `ALLOW | ANNOTATE | BLOCK | MASK`. A trigger rejects `UPDATE`; retention may delete
 whole rows by age. Rows are written in the same transaction as the invocation's ledger row and share its
-`correlation_id`. There is no read endpoint yet (the console reads it in Phase 9), so the `SECURITY_AUDITOR` role
+`correlation_id`. There is still no read endpoint (Phase 9 built the console without one: a detector-count view was not needed for the golden path and would want its own role), so the `SECURITY_AUDITOR` role
 is not used by any route.
 
 ---
