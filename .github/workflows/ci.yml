@@ -84,3 +84,32 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # Phase 10: the telemetry configuration. Prometheus config and alert rules are checked and the rules' unit tests
+  # run (each rule fires in one case and stays quiet in another); the Alertmanager config and the compose file are
+  # validated. No stack is started and no secret is used: the compose check passes a throwaway cache key.
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prometheus config and alert rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/p" -w /p/rules prom/prometheus:v3.5.0 \
+            check config /p/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/p" -w /p/rules prom/prometheus:v3.5.0 \
+            test rules gateway.rules.test.yml
+
+      - name: Alertmanager config
+        run: |
+          docker run --rm --entrypoint amtool -v "$PWD/deploy/alertmanager:/a" prom/alertmanager:v0.28.1 \
+            check-config /a/alertmanager.yml
+
+      - name: Compose file
+        run: |
+          GATEWAY_CACHE_KEY=ci-placeholder docker compose -f deploy/compose.yaml \
+            --profile telemetry --profile events --profile console --profile scaleout --profile grants config --quiet
+
+      - name: Grafana dashboard is valid JSON
+        run: python3 -c "import json; json.load(open('deploy/grafana/dashboards/ai-gateway.json'))"

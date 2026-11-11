@@ -1,0 +1,1 @@
+{"status":"success","data":{"alerts":[{"labels":{"alertname":"AggregatorDeadLetters","owner":"usage-platform-oncall","severity":"ticket"},"annotations":{"runbook":"docs/RUNBOOK.md#aggregatordeadletters","summary":"1.016 event(s) dead-lettered; replay or discard takes two people"},"state":"firing","activeAt":"2026-11-11T03:42:59.72246462Z","value":"1.0160382667416994e+00"}]}}

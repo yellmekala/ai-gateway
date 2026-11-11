@@ -3,6 +3,7 @@ package com.explore.aigateway.aggregator.config;
 import com.explore.aigateway.aggregator.api.JsonSecurityErrorHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -21,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -46,12 +48,15 @@ public class SecurityConfig {
     public static final String ROLES_CLAIM = "roles";
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonSecurityErrorHandler errors) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonSecurityErrorHandler errors,
+                                            Environment environment) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Phase 10: metrics on the management port only, as in the gateway (no shared code).
+                        .requestMatchers(prometheusOnManagementPort(environment)).permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/usage/**")
                         .hasAnyRole(ROLE_CONSUMER, ROLE_OPERATOR)
@@ -69,6 +74,20 @@ public class SecurityConfig {
                         .accessDeniedHandler(errors))
                 .exceptionHandling(e -> e.authenticationEntryPoint(errors).accessDeniedHandler(errors));
         return http.build();
+    }
+
+    /**
+     * {@code /actuator/prometheus} only when the request arrived on the management port
+     * ({@code management.server.port}). With no separate management port this never matches: metrics are then served
+     * nowhere rather than on the API port.
+     */
+    static RequestMatcher prometheusOnManagementPort(Environment environment) {
+        return request -> {
+            String managementPort = environment.getProperty("local.management.port");
+            return managementPort != null
+                    && Integer.parseInt(managementPort) == request.getLocalPort()
+                    && "/actuator/prometheus".equals(request.getRequestURI());
+        };
     }
 
     @Bean

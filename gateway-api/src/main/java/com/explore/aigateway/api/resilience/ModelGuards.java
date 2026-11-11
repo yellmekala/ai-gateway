@@ -95,6 +95,16 @@ public final class ModelGuards {
         return state != CircuitBreaker.State.OPEN && state != CircuitBreaker.State.FORCED_OPEN;
     }
 
+    /**
+     * Breaker and bulkhead state as metrics (Phase 10), tagged by name, which is the model key: bounded by the
+     * catalogue. Breakers created later, on a model's first call, are bound when they are created.
+     */
+    public void bindTo(io.micrometer.core.instrument.MeterRegistry meters) {
+        io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(breakers)
+                .bindTo(meters);
+        io.github.resilience4j.micrometer.tagged.TaggedBulkheadMetrics.ofBulkheadRegistry(bulkheads).bindTo(meters);
+    }
+
     /** Test and operations hook: force a model's circuit open or closed. */
     public CircuitBreaker breaker(String modelKey) {
         return breakers.circuitBreaker(modelKey);

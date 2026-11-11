@@ -2,6 +2,7 @@ package com.explore.aigateway.api.security;
 
 import com.explore.aigateway.api.config.ConsoleProperties;
 import com.explore.aigateway.api.config.GatewayProperties;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -10,6 +11,7 @@ import com.explore.aigateway.core.prompt.PromptAuthoringPolicy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -53,13 +55,16 @@ public class SecurityConfig {
                                             JsonSecurityErrorHandler errors,
                                             ApiErrorWriter errorWriter,
                                             GatewayProperties properties,
-                                            ConsoleProperties console) throws Exception {
+                                            ConsoleProperties console,
+                                            Environment environment) throws Exception {
         http
                 .cors(cors -> cors.configurationSource(corsSource(console)))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Phase 10: metrics on the management port only. On the API port this path is denied.
+                        .requestMatchers(prometheusOnManagementPort(environment)).permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat/stream").hasRole(ROLE_CONSUMER)
@@ -88,6 +93,22 @@ public class SecurityConfig {
                 .addFilterBefore(new RequestSizeLimitFilter(properties.limits().maxRequestBytes(), errorWriter),
                         TenantOverrideRejectionFilter.class);
         return http.build();
+    }
+
+    /**
+     * {@code /actuator/prometheus}, but only when the request arrived on the management port
+     * ({@code management.server.port}, which a deployment does not publish beyond its own network). With no separate
+     * management port there is no {@code local.management.port} and this never matches, so metrics are served nowhere
+     * rather than on the public API port. Bounded labels keep tenants out of metrics; this keeps metrics away from
+     * tenants.
+     */
+    static RequestMatcher prometheusOnManagementPort(Environment environment) {
+        return request -> {
+            String managementPort = environment.getProperty("local.management.port");
+            return managementPort != null
+                    && Integer.parseInt(managementPort) == request.getLocalPort()
+                    && "/actuator/prometheus".equals(request.getRequestURI());
+        };
     }
 
     /**

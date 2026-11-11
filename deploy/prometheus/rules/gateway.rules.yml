@@ -1,0 +1,160 @@
+# Alert rules for the gateway and the usage aggregator. Every rule has:
+#   owner     the team mailbox Alertmanager routes it to (deploy/alertmanager/alertmanager.yml)
+#   severity  page | ticket
+#   runbook   the section of docs/RUNBOOK.md that says what to check and what not to do
+#
+# The `for` durations and thresholds are sized to the demonstration profile (scrape every 5s, budget reconciliation
+# every 15s) so that demo/run_faults.sh sees each rule fire within a couple of minutes. They are starting values, not
+# tuned against production traffic. promtool tests: gateway.rules.test.yml (run in CI).
+#
+# Labels used here are the bounded ones only: provider, model, status, task_class, tier, state, outcome, code, job.
+# There is no tenant label to group by, by design: per-tenant detail is in the ledger and the rollups.
+groups:
+  # Rare events are counted from series the gateway creates on first use: the first budget denial creates the
+  # BUDGET_BLOCKED series already at its value, with no zero before it. Prometheus 3 does not extrapolate increase()
+  # back to zero, so a plain increase() over that series is 0 and the alert would never fire for the first incident.
+  # The recording rules count a series that did not exist 2m ago at its whole value, and otherwise use increase().
+  # Each sits first in the group that reads it: rules in one group are evaluated in order, so the alert always reads
+  # this evaluation's value (in a separate group it could read the previous one). Found by demo/run_faults.sh and a
+  # flaky promtool run; covered by the "born" series in gateway.rules.test.yml.
+  - name: gateway-budget
+    rules:
+      - record: status:gateway_invocations:increase2m
+        expr: |
+          sum by (status) (
+              (gateway_invocations_total unless gateway_invocations_total offset 2m)
+            or
+              increase(gateway_invocations_total[2m])
+          )
+
+      - alert: GatewayBudgetDenials
+        # A tenant reaching its limit is policy working, not a fault, so this is a ticket: the owner looks at whether
+        # the limit or the usage is wrong. A burst of denials across tenants is the pattern worth seeing.
+        expr: status:gateway_invocations:increase2m{status="BUDGET_BLOCKED"} > 0
+        for: 0s
+        labels: {owner: budget-oncall, severity: ticket}
+        annotations:
+          summary: "{{ $value | humanize }} call(s) refused by budget in the last 2 minutes"
+          runbook: docs/RUNBOOK.md#gatewaybudgetdenials
+
+      - alert: GatewayUnknownOutcomesHeld
+        # A post-send timeout holds its reservation until an operator settles it. Held is correct; held for long is not.
+        expr: max(gateway_budget_reservations_held{state="UNKNOWN_OUTCOME"}) > 0
+        for: 30s
+        labels: {owner: budget-oncall, severity: ticket}
+        annotations:
+          summary: "{{ $value }} reservation(s) held in UNKNOWN_OUTCOME"
+          runbook: docs/RUNBOOK.md#gatewayunknownoutcomesheld
+
+      - alert: GatewayBudgetReconcileStale
+        # The reconciler repairs the Redis projection from Postgres. Four missed runs (interval 15s here) is stale.
+        # The gauge counts from the last clean run, so it keeps rising while every run fails.
+        expr: max(gateway_budget_reconcile_last_success_age_seconds) > 60
+        for: 15s
+        labels: {owner: budget-oncall, severity: page}
+        annotations:
+          summary: "No clean budget reconciliation for {{ $value | humanizeDuration }}"
+          runbook: docs/RUNBOOK.md#gatewaybudgetreconcilestale
+
+      - alert: GatewayGovernanceUnavailable
+        # Budget fails closed: with the budget store unreachable every call is refused. That is the design, and it is
+        # an outage for every tenant, so it pages.
+        expr: status:gateway_invocations:increase2m{status="GOVERNANCE_UNAVAILABLE"} > 0
+        for: 0s
+        labels: {owner: budget-oncall, severity: page}
+        annotations:
+          summary: "{{ $value | humanize }} call(s) refused because governance was unavailable in the last 2 minutes (budget fails closed)"
+          runbook: docs/RUNBOOK.md#gatewaygovernanceunavailable
+
+  - name: gateway-providers
+    rules:
+      - record: gateway_cache_degraded:increase2m
+        expr: |
+          sum(
+              (gateway_cache_degraded_total unless gateway_cache_degraded_total offset 2m)
+            or
+              increase(gateway_cache_degraded_total[2m])
+          )
+
+      - alert: GatewayProviderErrorRatio
+        # Share of provider-bound calls whose recorded result was a failure. Cache hits and policy refusals are
+        # excluded from both sides: they never reached a provider.
+        expr: |
+          sum by (provider, model) (rate(gateway_invocations_total{status=~"RETRYABLE_FAILURE|UNKNOWN_OUTCOME|PROVIDER_CONTRACT_FAILURE|NOT_SENT|PARTIAL_STREAM"}[2m]))
+            /
+          sum by (provider, model) (rate(gateway_invocations_total{status=~"OK|FALLBACK_OK|RETRYABLE_FAILURE|UNKNOWN_OUTCOME|PROVIDER_CONTRACT_FAILURE|NOT_SENT|PARTIAL_STREAM"}[2m]))
+            > 0.2
+        for: 30s
+        labels: {owner: gateway-oncall, severity: page}
+        annotations:
+          summary: "{{ $labels.provider }}/{{ $labels.model }}: {{ $value | humanizePercentage }} of provider calls failed"
+          runbook: docs/RUNBOOK.md#gatewayprovidererrorratio
+
+      - alert: GatewayBreakerOpen
+        expr: max by (name) (resilience4j_circuitbreaker_state{state=~"open|forced_open"}) == 1
+        for: 0s
+        labels: {owner: gateway-oncall, severity: ticket}
+        annotations:
+          summary: "Circuit breaker for model {{ $labels.name }} is open; calls fail over or are refused"
+          runbook: docs/RUNBOOK.md#gatewaybreakeropen
+
+      - alert: GatewayCacheDegraded
+        # Cache fails open: calls still succeed, at full provider cost. A ticket, not a page.
+        expr: gateway_cache_degraded:increase2m > 0
+        for: 0s
+        labels: {owner: gateway-oncall, severity: ticket}
+        annotations:
+          summary: "{{ $value | humanize }} call(s) bypassed an unavailable cache in the last 2 minutes"
+          runbook: docs/RUNBOOK.md#gatewaycachedegraded
+
+      - alert: GatewayTargetDown
+        expr: up{job=~"gateway|gateway-replicas"} == 0
+        for: 15s
+        labels: {owner: gateway-oncall, severity: page}
+        annotations:
+          summary: "Prometheus cannot scrape {{ $labels.instance }}"
+          runbook: docs/RUNBOOK.md#gatewaytargetdown
+
+  - name: usage-pipeline
+    rules:
+      - record: aggregator_dead_lettered:increase5m
+        expr: |
+          sum(
+              (aggregator_events_total{outcome="dead_lettered"} unless aggregator_events_total{outcome="dead_lettered"} offset 5m)
+            or
+              increase(aggregator_events_total{outcome="dead_lettered"}[5m])
+          )
+
+      - alert: GatewayOutboxLag
+        # Events wait in the outbox while the broker is unreachable; nothing is lost, the rollups fall behind.
+        expr: max(gateway_outbox_oldest_pending_age_seconds) > 30
+        for: 15s
+        labels: {owner: usage-platform-oncall, severity: ticket}
+        annotations:
+          summary: "Oldest unpublished outbox event is {{ $value | humanizeDuration }} old"
+          runbook: docs/RUNBOOK.md#gatewayoutboxlag
+
+      - alert: GatewayOutboxPoisoned
+        # A row that failed the payload policy or could not be serialised. It needs a person: requeue or fix.
+        expr: max(gateway_outbox_poisoned) > 0
+        for: 0s
+        labels: {owner: usage-platform-oncall, severity: ticket}
+        annotations:
+          summary: "{{ $value }} poisoned outbox row(s)"
+          runbook: docs/RUNBOOK.md#gatewayoutboxpoisoned
+
+      - alert: AggregatorConsumerLag
+        expr: max(aggregator_consumer_lag) > 100
+        for: 1m
+        labels: {owner: usage-platform-oncall, severity: ticket}
+        annotations:
+          summary: "Aggregator is {{ $value }} records behind"
+          runbook: docs/RUNBOOK.md#aggregatorconsumerlag
+
+      - alert: AggregatorDeadLetters
+        expr: aggregator_dead_lettered:increase5m > 0
+        for: 0s
+        labels: {owner: usage-platform-oncall, severity: ticket}
+        annotations:
+          summary: "{{ $value | humanize }} event(s) dead-lettered; replay or discard takes two people"
+          runbook: docs/RUNBOOK.md#aggregatordeadletters

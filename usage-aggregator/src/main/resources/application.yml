@@ -54,10 +54,18 @@ aggregator:
     clock-skew: 30s
 
 management:
+  # Phase 10: Prometheus metrics on the management port only (MANAGEMENT_SERVER_PORT); SecurityConfig denies them
+  # on the API port.
   endpoints:
     web:
       exposure:
-        include: health,metrics,prometheus
+        include: health,prometheus
   endpoint:
     health:
       show-details: never
+
+logging:
+  # Phase 10: ECS JSON on the console, as in the gateway. AGGREGATOR_LOG_FORMAT= (empty) for plain text.
+  structured:
+    format:
+      console: ${AGGREGATOR_LOG_FORMAT:ecs}

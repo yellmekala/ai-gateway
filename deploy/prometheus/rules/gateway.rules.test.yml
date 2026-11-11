@@ -1,0 +1,172 @@
+# promtool unit tests for gateway.rules.yml. Run:
+#   docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus/rules:/rules" prom/prometheus:v3.5.0 \
+#     test rules /rules/gateway.rules.test.yml
+# Each rule has a case where it fires and a case where it stays quiet.
+rule_files:
+  - gateway.rules.yml
+evaluation_interval: 5s
+
+tests:
+  # ---- budget -------------------------------------------------------------------------------------------------
+  - interval: 15s
+    input_series:
+      # born at 8: the first scrape after eight denials already sees 8 (no zero sample before it)
+      - series: 'gateway_invocations_total{provider="STUB",model="stub-echo",status="BUDGET_BLOCKED",task_class="SUMMARY"}'
+        values: '_ _ _ 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8'
+      - series: 'gateway_budget_reservations_held{state="UNKNOWN_OUTCOME"}'
+        values: '0 0 1 1 1 1 1'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: GatewayBudgetDenials, exp_alerts: []}
+      - eval_time: 60s
+        alertname: GatewayBudgetDenials
+        exp_alerts:
+          - exp_labels: {owner: budget-oncall, severity: ticket, status: BUDGET_BLOCKED}
+            exp_annotations:
+              summary: "8 call(s) refused by budget in the last 2 minutes"
+              runbook: docs/RUNBOOK.md#gatewaybudgetdenials
+      # no new denial for more than 2 minutes: quiet again
+      - {eval_time: 4m, alertname: GatewayBudgetDenials, exp_alerts: []}
+      # held from 30s; `for: 30s` makes it fire at 60s and not before
+      - {eval_time: 45s, alertname: GatewayUnknownOutcomesHeld, exp_alerts: []}
+      - eval_time: 75s
+        alertname: GatewayUnknownOutcomesHeld
+        exp_alerts:
+          - exp_labels: {owner: budget-oncall, severity: ticket}
+            exp_annotations:
+              summary: "1 reservation(s) held in UNKNOWN_OUTCOME"
+              runbook: docs/RUNBOOK.md#gatewayunknownoutcomesheld
+
+  - interval: 15s
+    input_series:
+      # clean runs keep the age low, then every run fails and the age climbs
+      - series: 'gateway_budget_reconcile_last_success_age_seconds{instance="gateway:9464",job="gateway"}'
+        values: '5 10 3 18 33 48 63 78 93'
+      - series: 'gateway_invocations_total{provider="none",model="none",status="GOVERNANCE_UNAVAILABLE",task_class="SUMMARY"}'
+        values: '_ _ _ _ _ 3 3 3 3'
+    alert_rule_test:
+      - {eval_time: 90s, alertname: GatewayBudgetReconcileStale, exp_alerts: []}
+      - eval_time: 105s
+        alertname: GatewayBudgetReconcileStale
+        exp_alerts:
+          - exp_labels: {owner: budget-oncall, severity: page}
+            exp_annotations:
+              summary: "No clean budget reconciliation for 1m 18s"
+              runbook: docs/RUNBOOK.md#gatewaybudgetreconcilestale
+      - {eval_time: 60s, alertname: GatewayGovernanceUnavailable, exp_alerts: []}
+      - eval_time: 75s
+        alertname: GatewayGovernanceUnavailable
+        exp_alerts:
+          - exp_labels: {owner: budget-oncall, severity: page, status: GOVERNANCE_UNAVAILABLE}
+            exp_annotations:
+              summary: "3 call(s) refused because governance was unavailable in the last 2 minutes (budget fails closed)"
+              runbook: docs/RUNBOOK.md#gatewaygovernanceunavailable
+
+  # ---- providers ----------------------------------------------------------------------------------------------
+  - interval: 15s
+    input_series:
+      # stub-echo: 10 OK per step, then 10 OK + 10 RETRYABLE_FAILURE per step (50% failed)
+      - series: 'gateway_invocations_total{provider="STUB",model="stub-echo",status="OK",task_class="SUMMARY"}'
+        values: '0+10x20'
+      - series: 'gateway_invocations_total{provider="STUB",model="stub-echo",status="RETRYABLE_FAILURE",task_class="SUMMARY"}'
+        values: '0x8 10+10x12'
+      # cache hits are not provider calls and must not dilute the ratio
+      - series: 'gateway_invocations_total{provider="STUB",model="stub-echo",status="CACHE_HIT_EXACT",task_class="SUMMARY"}'
+        values: '0+1000x20'
+      # stub-echo-b: healthy throughout
+      - series: 'gateway_invocations_total{provider="STUB",model="stub-echo-b",status="OK",task_class="SUMMARY"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: GatewayProviderErrorRatio, exp_alerts: []}
+      - eval_time: 4m
+        alertname: GatewayProviderErrorRatio
+        exp_alerts:
+          - exp_labels: {owner: gateway-oncall, severity: page, provider: STUB, model: stub-echo}
+            exp_annotations:
+              summary: "STUB/stub-echo: 50% of provider calls failed"
+              runbook: docs/RUNBOOK.md#gatewayprovidererrorratio
+
+  - interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{name="stub-echo",state="open"}'
+        values: '0 0 1 1'
+      - series: 'resilience4j_circuitbreaker_state{name="stub-echo",state="closed"}'
+        values: '1 1 0 0'
+      - series: 'resilience4j_circuitbreaker_state{name="stub-echo-b",state="open"}'
+        values: '0 0 0 0'
+      - series: 'gateway_cache_degraded_total{task_class="SUMMARY"}'
+        values: '_ _ 1 2'
+      - series: 'up{job="gateway",instance="gateway:9464"}'
+        values: '1 1 0 0 0'
+      - series: 'up{job="aggregator",instance="aggregator"}'
+        values: '0 0 0 0 0'
+    alert_rule_test:
+      - {eval_time: 15s, alertname: GatewayBreakerOpen, exp_alerts: []}
+      - eval_time: 30s
+        alertname: GatewayBreakerOpen
+        exp_alerts:
+          - exp_labels: {owner: gateway-oncall, severity: ticket, name: stub-echo}
+            exp_annotations:
+              summary: "Circuit breaker for model stub-echo is open; calls fail over or are refused"
+              runbook: docs/RUNBOOK.md#gatewaybreakeropen
+      - {eval_time: 15s, alertname: GatewayCacheDegraded, exp_alerts: []}
+      - eval_time: 45s
+        alertname: GatewayCacheDegraded
+        exp_alerts:
+          - exp_labels: {owner: gateway-oncall, severity: ticket}
+            exp_annotations:
+              summary: "2 call(s) bypassed an unavailable cache in the last 2 minutes"
+              runbook: docs/RUNBOOK.md#gatewaycachedegraded
+      # down from 30s, `for: 15s`; the aggregator job is not this rule's concern
+      - {eval_time: 30s, alertname: GatewayTargetDown, exp_alerts: []}
+      - eval_time: 45s
+        alertname: GatewayTargetDown
+        exp_alerts:
+          - exp_labels: {owner: gateway-oncall, severity: page, job: gateway, instance: "gateway:9464"}
+            exp_annotations:
+              summary: "Prometheus cannot scrape gateway:9464"
+              runbook: docs/RUNBOOK.md#gatewaytargetdown
+
+  # ---- usage pipeline -----------------------------------------------------------------------------------------
+  - interval: 15s
+    input_series:
+      - series: 'gateway_outbox_oldest_pending_age_seconds'
+        values: '0 0 15 30 45 60 75'
+      - series: 'gateway_outbox_poisoned'
+        values: '0 0 1 1'
+      - series: 'aggregator_consumer_lag'
+        values: '0 500 500 500 500 500 500'
+      - series: 'aggregator_events_total{outcome="dead_lettered"}'
+        values: '0 0 1 1'
+    alert_rule_test:
+      - {eval_time: 45s, alertname: GatewayOutboxLag, exp_alerts: []}
+      - eval_time: 75s
+        alertname: GatewayOutboxLag
+        exp_alerts:
+          - exp_labels: {owner: usage-platform-oncall, severity: ticket}
+            exp_annotations:
+              summary: "Oldest unpublished outbox event is 1m 0s old"
+              runbook: docs/RUNBOOK.md#gatewayoutboxlag
+      - {eval_time: 15s, alertname: GatewayOutboxPoisoned, exp_alerts: []}
+      - eval_time: 30s
+        alertname: GatewayOutboxPoisoned
+        exp_alerts:
+          - exp_labels: {owner: usage-platform-oncall, severity: ticket}
+            exp_annotations:
+              summary: "1 poisoned outbox row(s)"
+              runbook: docs/RUNBOOK.md#gatewayoutboxpoisoned
+      - {eval_time: 45s, alertname: AggregatorConsumerLag, exp_alerts: []}
+      - eval_time: 90s
+        alertname: AggregatorConsumerLag
+        exp_alerts:
+          - exp_labels: {owner: usage-platform-oncall, severity: ticket}
+            exp_annotations:
+              summary: "Aggregator is 500 records behind"
+              runbook: docs/RUNBOOK.md#aggregatorconsumerlag
+      - {eval_time: 15s, alertname: AggregatorDeadLetters, exp_alerts: []}
+      - eval_time: 30s
+        alertname: AggregatorDeadLetters
+        exp_alerts:
+          - exp_labels: {owner: usage-platform-oncall, severity: ticket}
+            exp_annotations:
+              summary: "1 event(s) dead-lettered; replay or discard takes two people"
+              runbook: docs/RUNBOOK.md#aggregatordeadletters

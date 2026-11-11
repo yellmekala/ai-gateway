@@ -1,0 +1,45 @@
+global:
+  # Short, so a demonstration sees a forced scenario within seconds. A deployment would scrape every 15s to 30s.
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+# Metrics are served on the management port only (9464 gateway, 9465 aggregator), never on the API port.
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [gateway:9464]
+  # DNS discovery, not static targets: a replica that is not running (no scaleout profile) resolves to nothing and is
+  # simply absent, instead of a target that is "down" and pages someone for a container nobody started.
+  - job_name: gateway-replicas
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [gateway-2, gateway-3]
+        type: A
+        port: 9464
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: instance
+  # present only in the events profile
+  - job_name: aggregator
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [aggregator]
+        type: A
+        port: 9465
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: instance
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]

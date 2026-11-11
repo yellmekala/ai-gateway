@@ -3,8 +3,8 @@
 How to exercise every built feature by hand, what to send, what comes back, where the evidence
 lands, which automated test proves it, and how to explain it in an interview.
 
-**Updated at the end of every phase.** Covers Phases 1–9. Every response below was captured from a
-real local run on 2026-11-09 to 2026-11-11 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8; Phase 9 in a real browser against the real provider, with `curl` captures on the stub, §9). Ids, timestamps and checksums will differ
+**Updated at the end of every phase.** Covers Phases 1–10. Every response below was captured from a
+real local run on 2026-11-09 to 2026-11-11 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8; Phase 9 in a real browser against the real provider, with `curl` captures on the stub, §9; Phase 10 on the stub in the `deploy/compose.yaml` stack, §10). Ids, timestamps and checksums will differ
 on your machine; status codes, `code` values and ledger shapes will not.
 
 ---
@@ -41,7 +41,8 @@ Stop with `Ctrl+C` and `docker rm -f gw-pg`.
 key into that shell only: `set -a && . ./.env && set +a`. Never echo it.
 
 **Automated, all phases:** `./mvnw -B -ntp clean install` runs everything with no keys
-(core 270, adapters 28 + 110 IT with 3 skipped without a key, api 67 + 138 IT, gateway-eval 5, usage-aggregator 16 + 15 IT: 649 run, 3 skipped, at the end of Phase 9).
+(core 270, adapters 28 + 111 IT with 3 skipped without a key, api 78 + 151 IT, gateway-eval 5, usage-aggregator 16 + 16 IT: 675 run, 3 skipped, at the end of Phase 10).
+The telemetry configuration: `promtool test rules` as in `GIT_GUIDE.md`; the running stack: `demo/run_faults.sh` (§10).
 The console: `cd gateway-console && npm ci && npm run typecheck && npm test && npm run build` (12 Vitest tests, no gateway needed);
 the Playwright golden path needs a running gateway (§9.8).
 `gateway-eval` also runs alone, with no Docker and no key: `./mvnw -B -ntp -pl gateway-eval -am test`.
@@ -1621,6 +1622,207 @@ did not change the invocation path's decisions. The full automated build, `./mvn
 
 ---
 
+## Phase 10 — Observability, alerts and the demonstration stack
+
+Recorded on 2026-11-11 against the **stub provider** only. No key was used and nothing was spent. The stack is
+`deploy/compose.yaml`; every capture below comes from it. Evidence: `docs/evidence/phase10/` (screenshots `01`–`04`,
+`faults.log`, `alerts.json`, `mails.json`, `collector/traces.jsonl`).
+
+```bash
+BUILD=1 demo/up.sh telemetry events      # builds the jars, generates a throwaway cache key, waits for healthy
+demo/run_faults.sh                       # about eight minutes; exits 0 only if every check passed
+node demo/capture_evidence.mjs <traceId> # optional: the screenshots, using the console's Playwright
+demo/down.sh                             # removes this project's containers and volumes, nothing else
+```
+
+| URL | What |
+|---|---|
+| `localhost:8080` / `:9464` | gateway API / management port (metrics, probes) |
+| `localhost:3000` | Grafana, dashboard *AI Gateway* (anonymous Viewer in the demo only) |
+| `localhost:9090` · `:9093` | Prometheus · Alertmanager |
+| `localhost:16686` · `:8025` | Jaeger · Mailpit (captures mail, delivers nothing) |
+
+### 10.1 Metrics with bounded labels
+
+```bash
+curl -s localhost:9464/actuator/prometheus | grep '^gateway_invocations_total'
+gateway_invocations_total{model="stub-echo",provider="STUB",status="CACHE_HIT_EXACT",task_class="SUMMARY"} 1.0
+gateway_invocations_total{model="stub-echo",provider="STUB",status="OK",task_class="SUMMARY"} 1.0
+gateway_invocations_total{model="stub-echo",provider="STUB",status="UNKNOWN_OUTCOME",task_class="SUMMARY"} 1.0
+gateway_invocations_total{model="stub-echo-b",provider="STUB",status="RETRYABLE_FAILURE",task_class="SUMMARY"} 1.0
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/actuator/prometheus     # 401: never on the API port
+```
+Four labels, all bounded: provider and status are enums, task class is an enum, the model comes from the catalogue through
+a cap of 20 values. There is no tenant label and no cost metric. The counter is incremented from the **committed ledger row**,
+so a refused call, a cache hit and an unknown outcome are each counted once, and a call that rolled back is not counted.
+
+**Proved by:** `MetricCardinalityTest` (5, release-blocking: 10 000 tenants produce the same meters as one),
+`MetricCardinalityIT` (2: 25 new tenants add no series; nothing in a meter contains a tenant or request text),
+`MetricLedgerAgreementIT` (counters equal ledger rows per status, tokens equal ledger sums), `PrometheusEndpointIT`
+(management port only; `/actuator/env` refused on both ports), `BudgetMetricsTest` (3), `AggregatorPrometheusIT`.
+
+**Interview answer.** *"I count from the ledger row after commit, not from the code path, because every terminal path
+already writes exactly one row. That makes the counters checkable: a test compares them with the ledger per status. The
+labels are four bounded enums. Per-tenant questions go to the ledger and the rollups, which are built for them; putting a
+tenant in a label turns a metrics system into an expensive, leaky database. Money is not a metric either: a meter is a
+double, and I never let money be a double."*
+
+### 10.2 One call's trace
+
+The retry-then-failover call (`[[stub:fail=RETRYABLE]]`), trace `d6cb32ad…`, read back from the collector's file export
+(`docs/evidence/phase10/collector/traces.jsonl`) and shown in `04-jaeger-trace.png`:
+```
+http post /api/v1/chat
+  gateway.invocation      error.type=RETRYABLE_FAILURE  gateway.fallback=true  gateway.status=RETRYABLE_FAILURE
+  gateway.cache.lookup    gateway.cache.result=miss
+  gateway.budget.reserve
+  chat stub-echo          gen_ai.request.model=stub-echo    error.type=RETRYABLE_FAILURE
+  chat stub-echo          gen_ai.request.model=stub-echo    error.type=RETRYABLE_FAILURE
+  chat stub-echo-b        gen_ai.request.model=stub-echo-b  error.type=RETRYABLE_FAILURE
+  chat stub-echo-b        gen_ai.request.model=stub-echo-b  error.type=RETRYABLE_FAILURE
+  gateway.ledger.write
+```
+Each attempt is its own CLIENT span, so the order the gateway tried things is visible: two attempts on the primary, then
+failover. An unknown outcome produces exactly one attempt span: it is never retried. The server span's URL is the route
+template (`/api/v1/admin/budgets/{tenantId}`), never the tenant's id.
+
+Searching the whole export (32 batches, every call of both fault runs and the scale-out test) for the prompt texts sent,
+the tenant ids, `Bearer` and `eyJ` finds **0** matches. Exception events carry the failure code (`NOT_SENT`,
+`BUDGET_BLOCKED`, …) as the message, never a provider's text. The collector's `redaction` processor removed one key from
+each exception event (`redaction.redacted.count = 1`, the stack trace, which is not on its allow-list): the second layer
+doing its job.
+
+**Proved by:** `InvocationTraceIT` (7: success, cache hit, retry then failover in order, unknown outcome is one attempt,
+risk block has no reserve span, the log line's `traceId` equals the span's, the server span is redacted), `TracePrivacyIT`
+(markers sent through every path, including a registry prompt and a stream, appear in no span; gateway spans carry only
+allow-listed keys).
+
+**Interview answer.** *"The attempt spans are the failover story in one picture: two tries on the primary, two on the
+fallback, and the reason on each. For an unknown outcome there is exactly one, which is the double-charge rule made
+visible. Privacy is two allow-lists: the gateway only sets keys it declared, and the collector drops anything else."*
+
+### 10.3 Logs
+
+```json
+{"@timestamp":"2026-11-11T03:20:15.208Z","log":{"level":"ERROR","logger":"com.explore.aigateway.api.error.GatewayExceptionHandler"},
+ "service":{"name":"ai-gateway"},"message":"Unhandled jakarta.validation.ConstraintViolationException",
+ "traceId":"50230c15e11397935e609891c5f8af02","spanId":"54f9c87639f7b5ea",
+ "error":{"type":"jakarta.validation.ConstraintViolationException","message":"chat.idempotencyKey: size must be between 8 and 128","stack_trace":"…"}}
+```
+ECS JSON, one line per event, the trace id on every line, the exception on the same line. This particular line is a bug the
+demo found (§10.7): it is kept here because it shows the format. `GATEWAY_LOG_FORMAT=` (empty) gives plain text locally.
+
+**Proved by:** `LogFormatTest` (3), `PayloadLeakageIT` (its log search covers the JSON format).
+
+### 10.4 The dashboard
+
+`01-grafana-dashboard.png`, the last 30 minutes after `run_faults.sh`. Rows: *Now* (calls/s, budget denials, unknown
+outcomes held, seconds since a clean reconcile, oldest unpublished event, firing alerts); *Invocations* (by status;
+latency p50/p95/p99 from the histogram); *Provider error ratio by model* and *Failover safety* (fallback answers,
+retryable failures, unknown outcomes, breaker state); *Budget and cache*; *Usage pipeline* (outbox, relay, aggregator);
+*Cost per tenant per model* and an alert list.
+
+The cost table reads `usage_agg.usage_rollup` through `grafana_reader`, a role that can read that table and nothing else,
+and sums money in Postgres, cast to text:
+```
+tenant              model        calls  input tokens  output tokens  cost USD
+evidence-tenant     stub-echo-b     26            10             45  0.00000000
+faults-1794368232   stub-echo       15            27             99  0.00000000
+…
+```
+Cost is zero because the stub is free; the column is the rollup's own decimal string. The latency panel shows stub timings
+and is not a latency figure for anything real.
+
+### 10.5 Alert rules with owners, and the forced scenarios
+
+Twelve rules, `deploy/prometheus/rules/gateway.rules.yml`, each with `owner`, `severity` and a link to its section of
+`docs/RUNBOOK.md`. `demo/run_faults.sh`, second run (`faults.log`):
+```
+03:37:23  budget limit set: 200; calls against a 60-token limit: 429 429 429 429 429 429 429 429
+03:37:37  PASS  alert GatewayBudgetDenials fired
+03:37:48  retryable failures (each fails over, then fails): 503 503 503 503 503 503 503 503 503 503 503 503
+03:37:50  calls while the breaker is open: 503 503 503
+03:37:51  PASS  alert GatewayBreakerOpen fired
+03:38:25  PASS  alert GatewayProviderErrorRatio fired
+03:38:25  post-send timeout: 504 (held, not retried)
+03:39:17  PASS  alert GatewayUnknownOutcomesHeld fired
+03:39:28  redis-cache stopped; calls: 200 200 200   readiness: 200
+03:39:38  PASS  alert GatewayCacheDegraded fired
+03:39:42  redis-budget stopped; calls: 503 503 503   readiness: 503
+03:39:56  PASS  alert GatewayGovernanceUnavailable fired
+03:41:03  PASS  alert GatewayBudgetReconcileStale fired
+03:41:07  redis-budget started; readiness 200 again after 3s (the gateway reconnects on its own)
+03:41:11  kafka stopped; calls: 200 200 200  (the ledger row and the outbox row commit; publishing waits)
+03:42:17  PASS  alert GatewayOutboxLag fired
+03:42:32  PASS  broker back: the outbox drained
+03:42:46  PASS  alert GatewayOutboxPoisoned fired
+        last_error: PAYLOAD_POLICY: note: no declared kind
+03:43:06  PASS  alert AggregatorDeadLetters fired
+03:43:08  gateway stopped
+03:43:35  PASS  alert GatewayTargetDown fired
+03:44:12  gateway started; readiness: 200
+03:44:47  passed 34, failed 0
+```
+Eleven of twelve rules fired against the running system. `AggregatorConsumerLag` is covered by its promtool test only: a
+stopped aggregator drops out of discovery rather than reporting lag (the runbook records the gap). Every rule also has a
+firing case and a quiet case in `gateway.rules.test.yml`, run by CI.
+
+Read the two failure policies side by side: **cache down, calls 200, readiness 200** (fails open); **budget store down,
+calls 503, readiness 503** (fails closed). Broker down: calls still 200, because the event waits in the outbox. All eight
+budget calls were refused, the first included: the reservation is the estimated input plus the output ceiling of the
+costliest eligible model, which on the demo catalogue is already above 60 tokens. The breaker opening made the next three
+plain calls 503 (no eligible model) until it half-opened. The poisoned row's error names the key (`note`), never the value.
+
+**Interview answer.** *"Every alert has an owner and a runbook section, and I proved each one by causing it: a stopped
+Redis, a stopped broker, a stopped gateway, a malformed record. The fault run is a script that exits non-zero if any alert
+does not fire, so it is a test, not a demo. It found a real bug in my own rules: the gateway creates a counter the first
+time something happens, so the series is born at its value and Prometheus 3's `increase()` saw nothing. The first budget
+denial would never have paged anyone. The promtool tests had passed, because my test series started at zero. They now start
+the way real series do."*
+
+### 10.6 Alert mail to the owning team (10.8)
+
+`03-mailpit-inbox.png`. From `mails.json`, second run: 12 mails for 11 rules, each to its owner's mailbox:
+```
+[FIRING] GatewayBudgetReconcileStale (page) owner=budget-oncall -> budget-oncall@gateway.invalid
+[FIRING] GatewayOutboxLag (ticket) owner=usage-platform-oncall -> usage-platform-oncall@gateway.invalid
+[FIRING] GatewayTargetDown (page) owner=gateway-oncall -> gateway-oncall@gateway.invalid
+…
+```
+One per rule, except `GatewayBreakerOpen`, which sent two: the second model's breaker opened a few seconds later and
+joined the same alert group, and Alertmanager mails a group again when it changes. The SMTP server is Mailpit, which
+captures and delivers nothing. Real SMTP was not tried: that would need credentials, and this phase is key-free.
+
+### 10.7 Profiles: console and scale-out
+
+```bash
+demo/up.sh telemetry events console scaleout
+# nine calls through the balancer on :8088
+      3 X-Upstream: 172.22.0.14:8080
+      4 X-Upstream: 172.22.0.15:8080
+      2 X-Upstream: 172.22.0.16:8080
+# one Idempotency-Key sent three times, each answered by a different replica
+264af34a-… OK                 X-Upstream: 172.22.0.15:8080
+1677d45b-… IDEMPOTENT_REPLAY  X-Upstream: 172.22.0.14:8080
+313af44c-… IDEMPOTENT_REPLAY  X-Upstream: 172.22.0.16:8080
+```
+The idempotency claim is in the shared Postgres, so a retry that lands on another replica is a replay, not a second call.
+Prometheus discovers `gateway-2` and `gateway-3` by DNS and scrapes all three. The console is served on `:5173` (200), and
+the gateway's CORS preflight answers `Access-Control-Allow-Origin: http://localhost:5173`. Three replicas on one laptop
+is a demonstration profile: it shows statelessness, not availability.
+
+### 10.8 Re-checking earlier phases for this phase
+
+Phase 10 changed the ledger decorator (Phase 9's `FeedingLedgerStore` became `ObservedLedgerStore` with listeners), the
+exception handler, the budget store (a read of held reservations) and the aggregator's configuration. The full build,
+`./mvnw -B -ntp clean install`: **675 tests run, 3 skipped** (the key-gated ones), BUILD SUCCESS. `private/scratch/verify_guide.sh` was **not** re-run.
+The §4.2 capture (three calls succeeding under a 60-token limit) may no longer reproduce on the current catalogue; it is
+listed for re-check, not re-captured.
+
+**Spend.** None. Stub provider only. Cumulative still about $0.0054 of the $0.05 cap.
+
+---
+
 ## Defects found while writing this guide
 
 - **The packaged jar did not start** (snakeyaml missing from the runtime classpath).
@@ -1683,3 +1885,22 @@ did not change the invocation path's decisions. The full automated build, `./mvn
 - **Phase 9, a test bug.** The e2e prompt call sent `settings` and got 400. The gateway was right (settings come from the prompt
   version); the test was wrong.
 - **Phase 9, cosmetic.** A single rollup bucket drew as one full-width bar; bar width is now capped.
+- **Phase 10, a 500 for a client mistake.** A seven-character `Idempotency-Key` returned 500: the class-level `@Validated`
+  controller throws `ConstraintViolationException`, which nothing mapped. Now 400 `INVALID_REQUEST`, value not echoed
+  (`ChatEndpointIT.idempotencyKeyLengthIsAClientError`). Found by the first `curl` against the demo stack.
+- **Phase 10, a rule that could not fire.** `GatewayBudgetDenials` never fired for the first denials: the counter series is
+  born at its value, and Prometheus 3 does not extrapolate `increase()` to zero. Recording rules now count a series born
+  inside the window at its whole value; the promtool tests start series the same way.
+- **Phase 10, scrape and compose setup.** Prometheus asked for `/metrics` (401 on every target); replicas that were not
+  started showed as down; `up --wait` failed on the one-shot grant container's exit 0. Fixed with `metrics_path`, DNS
+  discovery and a separate `grants` profile.
+- **Phase 10, a script that checked the wrong thing.** The first fault run waited for Docker's health status after
+  restarting Redis; it still said healthy from before, so the next call ran before the gateway had reconnected. The script
+  now waits for the gateway's own readiness (back 3 s after Redis returned).
+- **Phase 10, evidence.** The first screenshots were an empty Grafana page and Jaeger's Compare tab; the cost table was
+  empty because the hourly bucket that contains the range start was filtered out. All three fixed before capture.
+- **Phase 10, a test that passed alone.** `LogFormatTest.plainTextOnRequest` failed only in the full build: Spring Boot does not
+  reconfigure Logback while an earlier, still-open test context holds it, so the test inherited JSON. It now releases the logging
+  system before each start.
+- **Phase 10, a flaky rule test.** One promtool run expected a count of 2 and saw 1: the recording rules were in their own group,
+  evaluated independently of the alerts that read them. They now sit first in the group that reads them.

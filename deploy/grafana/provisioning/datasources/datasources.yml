@@ -1,0 +1,24 @@
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s
+  # Cost per tenant per model. Money is not a metric here (a metric is a double, and money is never a double): the
+  # dashboard reads the aggregator's rollup, as text, through a role that can read that one table.
+  - name: Rollups
+    uid: rollups
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: grafana_reader
+    secureJsonData:
+      password: grafana_reader
+    jsonData:
+      database: gateway
+      sslmode: disable
+      postgresVersion: 1600

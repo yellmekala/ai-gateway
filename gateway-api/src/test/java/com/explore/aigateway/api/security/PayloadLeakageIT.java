@@ -37,8 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (application loggers at DEBUG, root at INFO), the meter registry, and every table that could hold
  * text are searched for the marker and for each identifier.
  * <p>
- * Scope, stated: there are no traces yet (Phase 10 adds them, with this test extended to spans).
- * The caches hold the payload by design and are encrypted; they are tested in {@code CacheControlsIT}.
+ * Scope, stated: spans (Phase 10) are covered by {@code TracePrivacyIT}, which runs the same synthetic markers through
+ * every path and searches every span, and by its attribute allow-list. The logs here are the ECS JSON lines' source
+ * events, so the log search covers the JSON format too. The caches hold the payload by design and are encrypted; they are tested in {@code CacheControlsIT}.
  * A search proves the absence of these strings on these paths, not of every possible leak.
  */
 @DisplayName("No payload in logs, metrics, events or evidence tables (plan 5.4, release-blocking)")

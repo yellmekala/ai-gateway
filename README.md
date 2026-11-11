@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–9 built; Phases 10–11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–10 built; Phase 11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -69,7 +69,7 @@ with a bounded buffer that ends a stream the client cannot keep up with, cancell
 connection, and one ledger row for however the stream ends. A client that disconnects mid-stream does not un-spend
 what the provider produced: the row is `PARTIAL_STREAM`, the reservation is settled, and the usage is the provider's
 if it reported any and an estimate labelled `ESTIMATED` if not. What that does and does not establish is under
-"What streaming does not cover" below. Phase 8 publishes the outbox to Kafka through a relay and keeps rollups in a second deployable, `usage-aggregator`, idempotent by event id, with a dead-letter queue whose replay and discard take two people. Phase 9 adds `gateway-console`, a React operator console that is a client of the protected API and nothing more: usage from the rollups, a ledger explorer bounded by the server (31 days, 200 rows, keyset cursor, tenant from the token), budget and prompt administration through the audited endpoints, and a live feed that is only a hint. Redis pub/sub over SSE loses what it publishes while a tab is away, so the console reads the ledger after every reconnect, and a Playwright golden path proves the missed calls come back from the ledger. What that does and does not establish is under "What the console does not cover" below. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+"What streaming does not cover" below. Phase 8 publishes the outbox to Kafka through a relay and keeps rollups in a second deployable, `usage-aggregator`, idempotent by event id, with a dead-letter queue whose replay and discard take two people. Phase 9 adds `gateway-console`, a React operator console that is a client of the protected API and nothing more: usage from the rollups, a ledger explorer bounded by the server (31 days, 200 rows, keyset cursor, tenant from the token), budget and prompt administration through the audited endpoints, and a live feed that is only a hint. Redis pub/sub over SSE loses what it publishes while a tab is away, so the console reads the ledger after every reconnect, and a Playwright golden path proves the missed calls come back from the ledger. What that does and does not establish is under "What the console does not cover" below. Phase 10 makes it observable without widening what it reveals: metrics counted from the committed ledger row with four bounded labels (provider, model, status, task class; never a tenant, and never cost, which is not a double), a trace per call whose attempt spans show retry and failover in order and carry `gen_ai.*` attributes but no text, ECS JSON logs with the trace id on every line, a Grafana dashboard, twelve alert rules each with an owning team and a runbook section (`docs/RUNBOOK.md`), and Alertmanager mail to a local capture container. `demo/up.sh` starts the stack in profiles; `demo/run_faults.sh` stops Redis, the broker and a gateway, checks each alert fires and its mail arrives, and puts everything back. The thresholds are sized to the demonstration, not tuned against traffic. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
 `docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
 by hand, with real captured responses. Items
 marked PROPOSED (see below) are planned additions, not approved scope.
@@ -102,6 +102,7 @@ designed, not built.
 | [Stack reference](docs/JAVA_AI_STACK_REFERENCE.md) · [CLAUDE.md](CLAUDE.md) | verified API shapes · standing rules for AI assistants |
 | [Phase tracker](docs/PHASE_TRACKER.md) · [Feature testing guide](docs/FEATURE_TESTING_GUIDE.md) | status per plan item · how to exercise each feature by hand |
 | [Bugs](docs/BUGS.md) · [Git guide](docs/GIT_GUIDE.md) | every defect found, with the test that pins it · commit, tag and CI routine |
+| [Runbook](docs/RUNBOOK.md) · [Dependency rationale](docs/DEPENDENCY_RATIONALE.md) | one section per alert · why each dependency |
 
 ## Quick start
 
@@ -135,7 +136,7 @@ the development loop. Profiles:
 | `it` | built: test defaults, loopback egress allowed, short stream timers |
 | events (relay) | built (Phase 8): off by default; `GATEWAY_OUTBOX_RELAY_ENABLED=true` and `GATEWAY_KAFKA_BOOTSTRAP_SERVERS` turn it on |
 | console | built (Phase 9): `gateway-console` (React + Vite) on its own origin; `GATEWAY_CONSOLE_ORIGINS=http://localhost:5173` lets the browser call the API. Empty (default): no cross-origin access |
-| `telemetry`, `scaleout` | not built: Phase 10 |
+| `telemetry`, `scaleout` | built (Phase 10) in `deploy/compose.yaml`: `demo/up.sh telemetry events console scaleout`. Collector, Jaeger, Prometheus, Alertmanager, Mailpit, Grafana; three replicas behind nginx is a demonstration profile only. `demo/run_faults.sh` forces every alert |
 
 ## Repository layout
 
@@ -160,7 +161,7 @@ Planned, not built, not yet approved scope. Details: `docs/IMPLEMENTATION_PLAN.m
 | Proposed | Phase |
 |---|---|
 | Live-model evaluation run (real provider, figures from the ledger) | 3.8 |
-| Alertmanager email delivery | 10.8 |
+| Alertmanager email delivery | 10.8, built against a mail-capture container; no real SMTP |
 | Cross-provider comparison, OpenAI vs Bedrock | 11.9 |
 | Terraform + GitHub OIDC, deploy, record, destroy | 11.10–11.11 |
 | Ledger metadata export to object storage (no text) | 11.12 |

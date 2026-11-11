@@ -201,6 +201,13 @@ final class GovernanceDoubles {
         public List<String> tenantsActiveSince(Instant since) {
             return List.of();
         }
+
+        @Override
+        public Held held() {
+            long reserved = states.values().stream().filter(s -> s == ReservationState.RESERVED).count();
+            long unknown = states.values().stream().filter(s -> s == ReservationState.UNKNOWN_OUTCOME).count();
+            return new Held(reserved, unknown, Optional.empty());
+        }
     }
 
     static final class MemoryProjection implements BudgetProjection {

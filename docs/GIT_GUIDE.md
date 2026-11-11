@@ -37,18 +37,32 @@ grep -rn -i -E "exactly-once|\bDLP\b|high availability|prevents prompt injection
 
 Step 5 also matches the tables that name the banned phrases in order to forbid them. Those hits are expected.
 
-## Committing Phase 9
+## Committing Phase 10
+
+Phase 9 is committed (`48a8084`). For Phase 10:
 
 ```bash
-git status                       # expect: modified docs, api and adapters files; new gateway-console/, docs/evidence/phase9/, feed/ and ledger tests
+demo/down.sh                     # stop the demonstration stack first (it writes docs/evidence/phase10/collector/)
+git status                       # expect: modified api, adapters, aggregator, core and docs files; new deploy/, demo/,
+                                 # telemetry/ code and tests, docs/RUNBOOK.md, docs/evidence/phase10/
 git add -A
 git status --short | grep -E '(^|/)(private/|\.env)'     # must print nothing
-git commit -m "Phase 9: console, ledger explorer, live feed, golden path"
+git commit -m "Phase 10: bounded metrics, traces, ECS logs, dashboards, alert rules with owners, fault demo"
 git push origin main
-# wait for the CI run (jobs verify, eval, console) to go green, then:
-git tag phase9
-git push origin phase9
+# wait for the CI run (jobs verify, eval, console, telemetry) to go green, then:
+git tag phase10
+git push origin phase10
 ```
+
+Before committing, run the telemetry checks the CI job runs (Docker needed, no keys):
+
+```bash
+docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/p" -w /p/rules prom/prometheus:v3.5.0 test rules gateway.rules.test.yml
+GATEWAY_CACHE_KEY=ci-placeholder docker compose -f deploy/compose.yaml --profile telemetry --profile events --profile console --profile scaleout --profile grants config --quiet
+```
+
+On Git Bash for Windows, prefix the `docker run` with `MSYS_NO_PATHCONV=1` and use `"$(cygpath -w "$PWD")"`.
+Never run `docker compose config` without `--quiet` while a real key is in the environment: it prints the resolved values.
 
 ## CI jobs (`.github/workflows/ci.yml`)
 
@@ -57,6 +71,7 @@ git push origin phase9
 | `verify` | `./mvnw -B -ntp verify`: every module, unit tests and Testcontainers ITs | Docker on the runner, no keys |
 | `eval` | `./mvnw -B -ntp -pl gateway-eval -am test`: datasets and their pinned checksums | nothing |
 | `console` | `npm ci`, `npm run typecheck`, `npm test` (Vitest), `npm run build` | Node 24 |
+| `telemetry` | `promtool check config` and `promtool test rules` (every alert rule fires in one case, stays quiet in another), `amtool check-config`, `docker compose config --quiet` over every profile, dashboard JSON parses | Docker, no keys; no stack is started |
 
 Key-gated tests (`OpenAiUsageMetadataIT`, `LiveRunIT`) are skipped or excluded in CI. The Playwright golden path is local
 only, because it needs a running gateway (`FEATURE_TESTING_GUIDE.md` §9.8).

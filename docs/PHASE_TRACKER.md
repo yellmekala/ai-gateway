@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-11, end of Phase 9. Test counts are from the last full
+Last updated: 2026-11-11, end of Phase 10. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -24,9 +24,9 @@ from the real one, the real one is listed.
 | 6 Evaluation gate | `phase6` (to tag) | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ pending your commit |
 | 7 Streaming lifecycle | `phase7` (to tag) | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ pending your commit |
 | 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` (to tag) | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ pending your commit |
-| 9 Console, ledger explorer, live feed | `phase9` (to tag) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ pending your commit |
-| 10 Observability and profiles | — | 0/7 (+10.8 PROPOSED) | — | — | ⬜ next |
-| 11 Cloud, Bedrock, real consumer; 12 `ops-agent` (separate repo) | — | — | — | — | ⬜ not started; see "Planned, not built" |
+| 9 Console, ledger explorer, live feed | `phase9` (committed `48a8084`; tag yours) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ |
+| 10 Observability and profiles | `phase10` (to tag) | 7/7 + 10.8, with recorded deviations | green; telemetry job: promtool, amtool, compose | ✅ §10.1–10.7, stub, `run_faults.sh` exit 0 | ✅ pending your commit |
+| 11 Cloud, Bedrock, real consumer; 12 `ops-agent` (separate repo) | — | — | — | — | ⬜ next, on your go; see "Planned, not built" |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -347,7 +347,61 @@ I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`, `gw-kafka`) were remove
 
 ---
 
-## Totals at the end of Phase 9
+## Phase 10 — Observability and profiles
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 10.1 | Metrics with bounded labels | `ObservedLedgerStore` (`@Primary` ledger decorator) calls each `LedgerCommitListener` after commit; `InvocationMetrics` counts invocations, gateway and provider duration histograms (fixed buckets), tokens, cache hits by tier, cache degraded, from the ledger row. Labels: `provider, model, status, task_class` only; model through `BoundedLabel` (20, then `other`). `ApiErrorMetrics` (`code`), `BudgetMetrics` (reconcile runs and repairs, last clean run age, held reservations by state, oldest unknown age). Resilience4j meters. Prometheus on the management port only (gateway 9464, aggregator 9465). No cost metric | `MetricCardinalityTest` (5, **release-blocking**), `MetricCardinalityIT` (2), `MetricLedgerAgreementIT`, `PrometheusEndpointIT`, `BudgetMetricsTest` (3), `AggregatorPrometheusIT`, `BudgetStoreIT.heldCounts` | ✅ §10.1 |
+| 10.2 | OTel spans, `gen_ai.*`, redacted ids, capture off | Spring Observation + OTel bridge, OTLP/HTTP (JDK sender) only when `MANAGEMENT_OTLP_TRACING_ENDPOINT` is set. `InvocationTracing`: `gateway.invocation` → cache lookup → budget reserve → one `chat <model>` CLIENT span per attempt (`TracedModelProvider`) → ledger write. Attribute allow-list; exception events carry a code, never a message; server span URL is the route template. Collector `redaction` processor as the second allow-list | `InvocationTraceIT` (7), `TracePrivacyIT` | ✅ §10.2; `04-jaeger-trace.png`, `collector/traces.jsonl` |
+| 10.3 | ECS JSON logs, identifiers only | Spring Boot structured logging, `ecs` by default (`GATEWAY_LOG_FORMAT`, `AGGREGATOR_LOG_FORMAT`); `traceId`/`spanId` from MDC; exceptions on one line | `LogFormatTest` (3), `PayloadLeakageIT` | ✅ §10.3 |
+| 10.4 | Dashboards | `deploy/grafana/dashboards/ai-gateway.json` (23 panels, provisioned): budget denials, failover safety, unknown outcomes, cache, error ratio, latency p50/p95/p99, reconciliation, outbox, aggregator, alert list; cost per tenant per model from the rollups as text through the read-only `grafana_reader` role | panels populated after `run_faults.sh` (screenshot); CI parses the JSON | ✅ §10.4; `01-grafana-dashboard.png` |
+| 10.5 | Alert rules with named ownership | `deploy/prometheus/rules/gateway.rules.yml`: 12 rules + 3 recording rules, each with `owner`, `severity`, runbook link; `docs/RUNBOOK.md` one section per alert | `gateway.rules.test.yml` (promtool, firing and quiet case per rule; CI job `telemetry`); 11 of 12 fired live | ✅ §10.5; `02-prometheus-alerts.png` |
+| 10.6 | Compose profiles; fault and readiness demos scripted | `deploy/compose.yaml` (default, `telemetry`, `events`, `console`, `scaleout`, `grants`), `demo/up.sh`, `demo/down.sh`, `demo/run_faults.sh` (cache down, budget store down with readiness 503, broker down, poisoned outbox row, malformed record, gateway down, budget denial, retry and breaker, unknown outcome; restores everything) | `demo/run_faults.sh` **exit 0, 34 passed, 0 failed** (second run); compose config checked in CI | ✅ §10.5, §10.7 |
+| 10.7 | Exported trace and screenshots committed | `docs/evidence/phase10/`: four screenshots (`demo/capture_evidence.mjs`), `faults.log`, `alerts.json`, `mails.json`, `collector/traces.jsonl` (no prompt text, tenant id or token: searched) | — | ✅ |
+| 10.8 | Alert delivery by email (PROPOSED item, built) | Alertmanager routes on `owner` to `<team>@gateway.invalid`; SMTP is Mailpit, mail capture only | `run_faults.sh` checks a mail per fired rule: 11 rules, 12 mails (the breaker group was re-sent when the second breaker joined it) | ✅ §10.6; `03-mailpit-inbox.png`. Real SMTP **not done** |
+
+**Deviations in Phase 10:**
+- Thresholds and `for` durations are sized to the demonstration (5 s scrape, 15 s reconcile, unknown outcomes settled after 2 min instead of 24 h in compose only). Recorded in every rule file comment and the runbook; they are starting values, not tuned values.
+- `AggregatorConsumerLag` did not fire live: a stopped aggregator leaves DNS discovery instead of reporting lag. Covered by promtool only; the gap is in `RUNBOOK.md`.
+- Two scenarios are injected rather than caused through the API (a payload-policy outbox row, a malformed Kafka record), because the API cannot produce them. The script deletes its own outbox row afterwards; there is still no discard for real outbox rows.
+- Phase 9's `FeedingLedgerStore` was generalised into `ObservedLedgerStore` + `LedgerCommitListener`, so the feed and the metrics share one after-commit hook.
+- No Java agent and no `opentelemetry-sdk-testing`; spans are recorded in tests by `RecordedSpans`, a small `SpanProcessor`.
+
+**Defects found and fixed** (`BUGS.md` #30–#36):
+- A seven-character `Idempotency-Key` returned 500: `ConstraintViolationException` was unmapped. Now 400 `INVALID_REQUEST` without echoing the value (`ChatEndpointIT.idempotencyKeyLengthIsAClientError`).
+- `GatewayBudgetDenials` never fired for the first denials: counter series are born at their value and Prometheus 3's `increase()` does not extrapolate to zero. Recording rules count a series born inside the window whole; promtool tests now start series that way.
+- Prometheus scraped `/metrics` (401 everywhere); static targets for services not started showed as down; `up --wait` failed on a one-shot's exit 0. Fixed with `metrics_path`, DNS discovery and the `grants` profile.
+- A promtool run failed once: the recording rules were in a separate group, so an alert could read the previous evaluation's value. Each recording rule now sits first in the group that reads it; five consecutive runs pass. The recorded fault run (34/34) used the earlier layout; the change only removes a one-evaluation lag.
+- Test isolation: `LogFormatTest` passed alone and failed in the full build, because Logback is not reconfigured while another open test context holds it. The test now calls `LoggingSystem.cleanUp()` first.
+- Script, not product: the first fault run trusted Docker's stale "healthy" after a Redis restart. It now waits for the gateway's own readiness.
+
+**Spend.** $0. Stub only, no key used. Cumulative about $0.0054 of the $0.05 cap.
+
+**Not done, said plainly.** Real SMTP delivery (10.8's last step) needs credentials and was not attempted. `AggregatorConsumerLag` not forced live. `verify_guide.sh` not re-run; Phase 4's §4.2 capture (three calls under a 60-token limit) may not reproduce on the current catalogue and is listed for re-check. The fault run and the screenshots are local, not in CI (CI checks the configs and runs the rule tests). Alert thresholds are not tuned against real traffic. The balancer spread is round-robin on one machine and says nothing about capacity.
+
+**Disclosure.** Only this project's compose containers (`ai-gateway-demo-*`) were started and removed (`demo/down.sh`). The other project's containers on this machine were left alone. No process was stopped by name.
+
+---
+
+## Totals at the end of Phase 10
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 270 | — |
+| gateway-adapters | 28 | 111 (3 skipped without a key) |
+| gateway-api | 78 | 151 (+1 opt-in `LiveRunIT`) |
+| gateway-eval | 5 | — |
+| usage-aggregator | 16 | 16 |
+
+Total **675 run, 3 skipped** (`./mvnw -B -ntp clean install`, 2026-11-11, BUILD SUCCESS in 6 min 27 s). New in Phase 10:
+`MetricCardinalityTest` 5, `BudgetMetricsTest` 3, `LogFormatTest` 3, `InvocationTraceIT` 7, `MetricCardinalityIT` 2,
+`MetricLedgerAgreementIT` 1, `PrometheusEndpointIT` 1, `TracePrivacyIT` 1, `ChatEndpointIT` +1, `BudgetStoreIT` +1,
+`AggregatorPrometheusIT` 1 (+26 on 649).
+
+Outside Maven: `gateway.rules.test.yml` (promtool, 12 rules, a firing and a quiet case each; CI job `telemetry`);
+`demo/run_faults.sh` 34 checks against the running stack (local); console 12 Vitest tests unchanged.
+
+## Totals at the end of Phase 9 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|
@@ -418,14 +472,13 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 
 | Item | What | Where it is specified | Status |
 |---|---|---|---|
-| 10.1–10.7 | Bounded-label metrics, OTel traces, JSON logs, dashboards, alert rules with owners, fault demos, evidence | `IMPLEMENTATION_PLAN.md` Phase 10 | ⬜ next |
-| 10.8 | **PROPOSED** Alertmanager email, mail-capture container locally | plan 10.8, TDD §15.2, BRD FR-13 | ⬜ |
+| 10.8 (last step) | Alert email through a real SMTP server (built against Mailpit in Phase 10) | plan 10.8, credential order | ⬜ needs credentials and your go-ahead |
 | 11.1 | Bedrock adapter spike with contract tests (recorded Converse responses first) | plan 11.1 | ⬜ |
 | 11.2–11.8 | Image, Fargate + ALB, RDS + ElastiCache, Secrets Manager, CloudWatch alarms, teardown, sibling consumer | plan Phase 11 | ⬜ |
 | 11.9 | **PROPOSED** OpenAI vs Bedrock on the same `gateway-eval` set: property pass rate, measured latency and cost | plan 11.9, TDD §15.3, BRD FR-14 | ⬜ |
 | 11.10–11.11 | **PROPOSED** Terraform, GitHub OIDC (no stored keys), deploy, record, destroy | plan 11.10–11.11, TDD §15.4 | ⬜ |
 | 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ⬜ |
-| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ⬜ after Phase 10 |
+| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ⬜ Phase 10 surfaces now exist (metrics, rules, runbook) |
 
 **Considered and not scheduled for this repository:** Google ADK (agents are out of scope here; only if a target role asks),
 SageMaker embedding fine-tuning (no corpus; retrieval is not this system's concern, ADR-1), a reranker (same reason),

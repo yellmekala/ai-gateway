@@ -1,6 +1,6 @@
 # Bugs found and fixed
 
-Every defect found while building and demonstrating Phases 0–9, in one place. The full wording stays where it was first
+Every defect found while building and demonstrating Phases 0–10, in one place. The full wording stays where it was first
 recorded: each phase's "Defects found and fixed" in `PHASE_TRACKER.md`, and "Defects found while writing this guide" in
 `FEATURE_TESTING_GUIDE.md`. This file is the index. Add a row at the end of every phase.
 
@@ -40,6 +40,13 @@ wrong statement.
 | 27 | 9 | code | Console: the feed stayed down after a server close or a 429 | No retry | Retries after `Retry-After`, or 1 s after a close; 401/403 final | golden-path test 4 | demo |
 | 28 | 9 | test | e2e prompt call got 400 | The test sent `settings`; settings come from the prompt version (the gateway was right) | Test corrected | golden-path test 2 | test |
 | 29 | 9 | code | One rollup bucket drew as a full-width bar | Bar width not capped | Capped | screenshot `03-usage.png` | demo |
+| 30 | 10 | code | A seven-character `Idempotency-Key` returned 500 `INTERNAL_ERROR` | The class-level `@Validated` chat controller throws `ConstraintViolationException`, which no handler mapped | Mapped to 400 `INVALID_REQUEST`; the rejected value is not echoed | `ChatEndpointIT.idempotencyKeyLengthIsAClientError` | demo |
+| 31 | 10 | setup | Every Prometheus target "down" with 401 | No `metrics_path`: Prometheus asked for `/metrics`, which the security chain refuses | `metrics_path: /actuator/prometheus` on every job | `promtool check config` in CI; targets `up` in the demo | demo |
+| 32 | 10 | setup | Replica and aggregator targets "down" when their profile was not started, which would page for containers nobody ran | Static targets | DNS discovery: a service that is not running resolves to nothing and is absent | the target list in the demo | demo |
+| 33 | 10 | setup | `demo/up.sh` exited 1 with every service healthy | `up --wait` treats the one-shot grant container's exit 0 as a failure | The grant moved to its own `grants` profile, run with `compose run --rm` after `up` | `demo/up.sh` exits 0 | demo |
+| 34 | 10 | code | `GatewayBudgetDenials` never fired for the first denials | The gateway creates a counter series on first use, so it is born at its value with no zero before it; Prometheus 3 does not extrapolate `increase()` to zero, so the increase was 0 | Recording rules count a series that did not exist 2m ago at its whole value (`unless … offset 2m`), else `increase()`; used for budget denials, governance unavailable, cache degraded, dead letters | the "born" series in `gateway.rules.test.yml` | demo |
+| 35 | 10 | test | `LogFormatTest.plainTextOnRequest` passed alone and failed in the full build | Spring Boot does not reconfigure Logback while another open context has it marked initialised, and the test context cache keeps contexts open in the surefire JVM, so the test inherited ECS | `LoggingSystem.cleanUp()` before each start in the test (production runs one application per JVM) | `LogFormatTest` in the full build | test |
+| 36 | 10 | code | A promtool run failed once: an alert's summary showed 1 where 2 was expected | The recording rules were in their own group, and groups are evaluated independently, so an alert could read the previous evaluation's value | Each recording rule moved to the top of the group that reads it (rules in a group run in order) | `gateway.rules.test.yml`, five consecutive passing runs | test |
 
 Known and not fixed:
 - Phase 8: stopping the aggregator's consumer interrupts its thread, so the Kafka client logs `Failed to close coordinator`
@@ -57,3 +64,5 @@ Known and not fixed:
 5. **The fast path finds what the slow path hides.** The feed-cap bug (#24) appeared only when a client reconnected faster
    than a heartbeat. The screenshot run did that by accident; a test now does it on purpose.
 6. **Stop processes by PID, never by name** (#22, and the Phase 6 disclosure in `PHASE_TRACKER.md`).
+7. **An alert is tested by firing it.** Every rule passed its promtool test; one still never fired against the real gateway,
+   because the test series started at zero and real ones do not (#34). The tests now start series the way the gateway does.

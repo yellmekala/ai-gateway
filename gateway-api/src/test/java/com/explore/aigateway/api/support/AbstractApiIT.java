@@ -31,6 +31,8 @@ import java.util.Map;
  */
 @SpringBootTest(classes = GatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.test.context.ActiveProfiles("it")
+// Phase 10: every finished span is kept in memory (bounded), so tests can read what the gateway really produced.
+@org.springframework.context.annotation.Import(RecordedSpans.Config.class)
 public abstract class AbstractApiIT {
 
     protected static final PostgreSQLContainer<?> POSTGRES =
@@ -60,6 +62,9 @@ public abstract class AbstractApiIT {
 
     @LocalServerPort
     protected int port;
+
+    @Autowired
+    protected RecordedSpans spans;
 
     @Autowired
     protected ObjectMapper objectMapper;

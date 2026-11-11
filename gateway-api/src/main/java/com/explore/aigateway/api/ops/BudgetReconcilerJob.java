@@ -1,5 +1,6 @@
 package com.explore.aigateway.api.ops;
 
+import com.explore.aigateway.api.telemetry.BudgetMetrics;
 import com.explore.aigateway.adapters.cache.PgVectorSemanticCache;
 import com.explore.aigateway.core.budget.BudgetReconciler;
 import org.slf4j.Logger;
@@ -22,11 +23,14 @@ public class BudgetReconcilerJob {
     private final BudgetReconciler reconciler;
     private final PgVectorSemanticCache semanticCache;
     private final Clock clock;
+    private final BudgetMetrics metrics;
 
-    public BudgetReconcilerJob(BudgetReconciler reconciler, PgVectorSemanticCache semanticCache, Clock clock) {
+    public BudgetReconcilerJob(BudgetReconciler reconciler, PgVectorSemanticCache semanticCache, Clock clock,
+                               BudgetMetrics metrics) {
         this.reconciler = reconciler;
         this.semanticCache = semanticCache;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${gateway.budget.reconcile-interval}",
@@ -34,6 +38,7 @@ public class BudgetReconcilerJob {
     public BudgetReconciler.Report run() {
         try {
             BudgetReconciler.Report report = reconciler.run(clock.instant());
+            metrics.completed(report);
             int expired = semanticCache.deleteExpired(clock.instant());
             if (report.releasedUnprojected() + report.stranded() + report.unknownSettled() + report.claimsStranded()
                     + report.projectionFailures() + expired > 0) {
@@ -42,6 +47,7 @@ public class BudgetReconcilerJob {
             return report;
         } catch (RuntimeException e) {
             // A failed run is retried on the next tick; nothing it does is lost by waiting.
+            metrics.failed();
             log.warn("Reconciler run failed: {}", e.getClass().getSimpleName());
             return null;
         }

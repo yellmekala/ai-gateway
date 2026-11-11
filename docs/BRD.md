@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–9 (see `PHASE_TRACKER.md`); Phase 10 next |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 next |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -62,7 +62,7 @@ principle — that is the difference between a platform and a distributed monoli
 
 ## 5. Functional Requirements
 > FR-12 to FR-16 are **PROPOSED**: planned additions placed in Phases 3, 10, 11 and 12 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
-> **Built status:** FR-01 to FR-11 are built (Phases 1–9; see `PHASE_TRACKER.md`). FR-10's traces and dashboards arrive in Phase 10. FR-17 and FR-18 are built in Phase 9.
+> **Built status:** FR-01 to FR-11 are built (Phases 1–10; see `PHASE_TRACKER.md`). FR-10's metrics, traces, dashboards and alert rules are built in Phase 10. FR-13 is built in Phase 10 against a local mail-capture container; delivery through a real SMTP server is not done. FR-17 and FR-18 are built in Phase 9.
 
 | ID | Requirement | Acceptance criterion |
 |---|---|---|
@@ -78,7 +78,7 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-10 | Operational interface | Health, readiness, metrics and protected operator queries, with no prompt or response payload leakage. |
 | FR-11 | Idempotency | Every mutating request carries a client key. Concurrent same-key requests never execute twice — they wait, or receive `409`/`202`. |
 | FR-12 | **PROPOSED** Live-model evaluation run | A fixed question set runs against the real provider; a hand-scored sample is recorded; every cost and latency figure comes from this repository's ledger. |
-| FR-13 | **PROPOSED** Alert delivery | Alert rules deliver email through Alertmanager; each forced scenario produces one message naming the rule and its owner. |
+| FR-13 | Alert delivery (proposed, built in Phase 10 with mail capture) | Alert rules deliver email through Alertmanager; each forced scenario produces one message naming the rule and its owner. |
 | FR-14 | **PROPOSED** Cross-provider comparison | The same evaluation set runs through OpenAI and Bedrock; results are deterministic property pass rate, measured latency and measured cost. No quality claim. |
 | FR-15 | **PROPOSED** Ledger metadata export | Optional export of ledger checksums and bounded metadata to object storage; tenant-prefixed keys; no prompt or response text; the ledger itself stays append-only. |
 | FR-17 | Operator console | A browser console that is a client of the protected API only: the same bearer token, RBAC and audit rows as any caller; no console-only endpoint. The token is held in the tab's memory. A live feed may hint at new calls; the ledger is the record, read after every reconnect. Built in Phase 9. |
@@ -154,7 +154,7 @@ An independent reviewer can, from the repository alone:
 4. Kill the budget controller and watch the service reject rather than serve ungoverned traffic.
 5. Force a post-send timeout and confirm one charge, not two.
 6. Promote a prompt version, watch the gate refuse a regression, and roll back without a deploy.
-7. Read a complete trace and a dashboard of cost per tenant per model (Phase 10). Cost per tenant per model is already readable from the ledger rollups and the console's usage screen (Phase 9).
+7. Read a complete trace and a dashboard of cost per tenant per model. Built in Phase 10: Jaeger shows the call's span tree, and the Grafana dashboard reads cost per tenant per model from the rollups as text (money is never a metric). The console's usage screen (Phase 9) shows the same rollups.
 8. Find an honest statement separating implemented controls, local demonstrations and production prerequisites.
 
 ## 11. Claim Discipline

@@ -138,8 +138,10 @@ public class GovernanceWiring {
     }
 
     @Bean
-    ModelGuards modelGuards(GatewayProperties p) {
-        return new ModelGuards(p.resilience());
+    ModelGuards modelGuards(GatewayProperties p, io.micrometer.core.instrument.MeterRegistry meters) {
+        ModelGuards guards = new ModelGuards(p.resilience());
+        guards.bindTo(meters);
+        return guards;
     }
 
     @Bean

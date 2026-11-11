@@ -1,0 +1,86 @@
+# Receives the gateway's spans, removes anything that is not on an allow-list of attribute keys, and hands the rest to
+# Jaeger and to a file (the exported trace kept as evidence). The gateway already writes only allow-listed keys
+# (TracePrivacyIT); this is the second wall, so a future change to the gateway cannot widen what leaves the process.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  redaction:
+    allow_all_keys: false
+    allowed_keys:
+      # the gateway's own spans
+      - gen_ai.operation.name
+      - gen_ai.provider.name
+      - gen_ai.request.model
+      - gen_ai.request.temperature
+      - gen_ai.request.max_tokens
+      - gen_ai.response.finish_reasons
+      - gen_ai.usage.input_tokens
+      - gen_ai.usage.output_tokens
+      - error.type
+      - gateway.task_class
+      - gateway.streaming
+      - gateway.correlation_id
+      - gateway.invocation_id
+      - gateway.status
+      - gateway.execution_certainty
+      - gateway.model_key
+      - gateway.fallback
+      - gateway.cache_tier
+      - gateway.usage_source
+      - gateway.cache.result
+      # the HTTP server span (the url is the route template, set by the gateway)
+      - http.method
+      - http.url
+      - http.status_code
+      - http.request.method
+      - http.response.status_code
+      - http.route
+      - uri
+      - method
+      - status
+      - outcome
+      - exception
+      - error
+      - exception.type
+      - exception.message
+      # resource
+      - service.name
+      - service.version
+      - service.instance.id
+      - telemetry.sdk.language
+      - telemetry.sdk.name
+      - telemetry.sdk.version
+      - host.name
+      - os.type
+      - process.pid
+      - process.runtime.name
+      - process.runtime.version
+      - process.runtime.description
+      - thread.name
+      - thread.id
+    # Belt and braces: even an allowed key is dropped if its value looks like a card number or an e-mail address.
+    blocked_values:
+      - "\\b(?:\\d[ -]?){13,16}\\b"
+      - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+    summary: info
+  batch:
+    timeout: 1s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  file:
+    path: /out/traces.jsonl
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [redaction, batch]
+      exporters: [otlp/jaeger, file]

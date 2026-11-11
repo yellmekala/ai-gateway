@@ -148,6 +148,31 @@ class BudgetStoreIT extends AbstractIT {
     }
 
     @Test
+    @DisplayName("held() counts open reservations and unknown outcomes, and the oldest unknown (the metrics read it)")
+    void heldCounts() {
+        BudgetStore.Held before = store.held();
+        String tenant = "t-held-" + UUID.randomUUID();
+        BudgetWindow window = BudgetWindow.containing(NOW, 86_400);
+        Reservation open = ((BudgetStore.ReserveOutcome.Reserved) store.reserve(request(tenant, 100),
+                limit(tenant, 1000), window)).reservation();
+        Reservation stranded = ((BudgetStore.ReserveOutcome.Reserved) store.reserve(request(tenant, 100),
+                limit(tenant, 1000), window)).reservation();
+        store.markProjected(stranded.id());
+        store.holdUnknown(stranded.id(), UUID.randomUUID());
+
+        BudgetStore.Held during = store.held();
+        assertEquals(before.reserved() + 1, during.reserved(), "one open reservation more");
+        assertEquals(before.unknownOutcome() + 1, during.unknownOutcome(), "one unknown outcome more");
+        assertTrue(during.oldestUnknownReservedAt().isPresent());
+        assertFalse(during.oldestUnknownReservedAt().get().isAfter(NOW.plusSeconds(1)),
+                "the oldest unknown is no younger than the one just held");
+
+        store.release(open.id(), ReservationState.RELEASED, NOW);
+        assertEquals(before.reserved(), store.held().reserved(), "a released reservation is no longer held");
+        assertEquals(during.unknownOutcome(), store.held().unknownOutcome(), "the unknown outcome still holds capacity");
+    }
+
+    @Test
     @DisplayName("a request larger than what is left is denied, and denial changes nothing")
     void denialChangesNothing() {
         String tenant = "t-deny-" + UUID.randomUUID();

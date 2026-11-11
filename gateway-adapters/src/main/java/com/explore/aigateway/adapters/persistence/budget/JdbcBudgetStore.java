@@ -266,6 +266,20 @@ public class JdbcBudgetStore implements BudgetStore {
     }
 
     @Override
+    public Held held() {
+        return jdbc.sql("""
+                        SELECT count(*) FILTER (WHERE state = 'RESERVED')          AS reserved,
+                               count(*) FILTER (WHERE state = 'UNKNOWN_OUTCOME')   AS unknown_outcome,
+                               min(reserved_at) FILTER (WHERE state = 'UNKNOWN_OUTCOME') AS oldest_unknown
+                          FROM budget_reservation
+                         WHERE state IN ('RESERVED', 'UNKNOWN_OUTCOME')
+                        """)
+                .query((rs, n) -> new Held(rs.getLong("reserved"), rs.getLong("unknown_outcome"),
+                        Optional.ofNullable(rs.getTimestamp("oldest_unknown")).map(java.sql.Timestamp::toInstant)))
+                .single();
+    }
+
+    @Override
     public List<String> tenantsActiveSince(Instant since) {
         return jdbc.sql("""
                         SELECT tenant_id FROM budget_window_usage WHERE updated_at >= :since

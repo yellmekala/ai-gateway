@@ -2,6 +2,11 @@
 # properties. A test class can override any of these with its own @DynamicPropertySource, because
 # dynamic properties outrank profile files. Two dynamic registrations of the same name do not
 # compose: the base class's wins (found the hard way in CacheFailOpenIT, Phase 4).
+# Phase 10: record every span, so tests can read the spans a call produced.
+management:
+  tracing:
+    sampling:
+      probability: 1.0
 gateway:
   resilience:
     # The shared context sees many deliberately injected failures across test classes. A breaker

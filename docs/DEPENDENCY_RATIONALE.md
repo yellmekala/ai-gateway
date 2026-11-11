@@ -149,3 +149,24 @@ dependency of the request path. `spring-ai-openai` is still used for the request
 | `apache/kafka:3.9.1` | image, not a library | tests, demo | The official Apache image in KRaft mode: one node, no ZooKeeper. Replication factor 1, so it is a demonstration profile, not a reference for availability |
 
 `usage-aggregator` takes **no gateway module** as a dependency. The shared contract is the fixture in `docs/contracts/`, which both sides' tests read.
+
+## Phase 10 additions: verified 2026-11-11
+
+Versions come from the Spring Boot 3.5.16 BOM unless stated. Nothing here is added to `gateway-core` (ADR-17).
+
+| Dependency | Scope | Why this, and what was not chosen |
+|---|---|---|
+| `micrometer-registry-prometheus` | runtime, api and aggregator | The scrape endpoint, served on the management port only. Prometheus pulls; nothing in the gateway pushes metrics, so a metrics backend outage cannot slow a call |
+| `micrometer-tracing-bridge-otel` | compile, api | Spring's Observation API produces the spans (server span, `gateway.invocation` and its children) and the bridge hands them to the OpenTelemetry SDK. The OpenTelemetry Java agent was not chosen: it would instrument every library it recognises, including clients whose spans carry URLs and bodies, and the privacy rule is easier to keep with an allow-list of the spans this code creates (`TracePrivacyIT`) |
+| `opentelemetry-exporter-otlp`, with `opentelemetry-exporter-sender-jdk` instead of the OkHttp sender | runtime, api | OTLP over HTTP to a collector. The JDK `HttpClient` sender avoids pulling OkHttp and Kotlin's standard library onto the classpath for one exporter. Export is off unless `MANAGEMENT_OTLP_TRACING_ENDPOINT` is set |
+| `resilience4j-micrometer` | compile, api | Breaker and bulkhead state as meters (`resilience4j_circuitbreaker_state`), tagged by model name, which is bounded by the catalogue |
+
+**Not added.** No log shipper, no Logback JSON encoder: Spring Boot 3.4+ writes ECS JSON itself
+(`logging.structured.format.console: ecs`, `LogFormatTest`). No `opentelemetry-sdk-testing`: the tests record spans with
+a small `SpanProcessor` of their own (`RecordedSpans`). No metrics or tracing in `gateway-core`.
+
+**Containers (demonstration only, `deploy/compose.yaml`, pinned tags):** `prom/prometheus:v3.5.0`,
+`prom/alertmanager:v0.28.1`, `grafana/grafana:12.4.15`, `otel/opentelemetry-collector-contrib:0.165.0` (its
+`redaction` processor is the second privacy layer, after the gateway's own allow-list), `jaegertracing/jaeger:2.23.0`,
+`axllent/mailpit:v1.27` (mail capture for 10.8; no real SMTP), `eclipse-temurin:21-jre` (runs the built jars),
+`nginx:1.31.2-alpine` (console and the scale-out balancer).

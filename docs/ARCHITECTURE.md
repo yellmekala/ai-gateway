@@ -158,7 +158,7 @@ Java services in `gateway-core`, invocable with no `ChatClient` present. ADR-13.
 ## 7. Deployment
 
 **Local.** Default profile is `gateway-api` + Postgres + Redis + stub provider. Profile-driven
-additions: `real-provider`, `events` and `console` (built), `telemetry` and `scaleout` (Phase 10). Three replicas on one
+additions: `real-provider`, `events`, `console`, `telemetry` and `scaleout`, all built; the containers are in `deploy/compose.yaml` (Phase 10). Three replicas on one
 laptop share a machine, disk and kernel — a demonstration of statelessness, not availability.
 
 **Cloud (final phase).** ECS Fargate + ALB + RDS + ElastiCache + Secrets Manager with task-role
@@ -169,7 +169,7 @@ regional provider-failure behaviour — none of which are in scope.
 ### 7.1 Proposed additions (PROPOSED, not built)
 
 - **Terraform + GitHub OIDC** for the cloud resources, deploy, record, destroy. No stored AWS keys.
-- **Alertmanager email** from the Phase 10 alert rules; mail-capture container locally.
+- **Alertmanager email** from the Phase 10 alert rules: built in Phase 10 against a mail-capture container (Mailpit); real SMTP not done.
 - **Bedrock comparison** through the same `gateway-eval` set as OpenAI.
 - **Ledger metadata export** to object storage (ADR-19), MinIO locally; no text, tenant-prefixed.
 - **`ops-agent`** (separate repository, ADR-18): Alertmanager to agent with read-only tools to email.

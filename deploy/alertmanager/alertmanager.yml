@@ -1,0 +1,49 @@
+# Routes every alert to its owner's mailbox. The SMTP server is Mailpit, a mail-capture container: the message is
+# accepted and shown, never delivered. The addresses use a reserved top-level domain and name teams, not people.
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alertmanager@gateway.invalid
+  smtp_require_tls: false
+  resolve_timeout: 5m
+
+route:
+  receiver: platform-oncall
+  # One mail per alert, so "one captured email per rule" is countable. The wait values are short so a demonstration
+  # does not stall; a deployment would use longer ones.
+  group_by: [alertname]
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 4h
+  routes:
+    - matchers: [owner="budget-oncall"]
+      receiver: budget-oncall
+    - matchers: [owner="usage-platform-oncall"]
+      receiver: usage-platform-oncall
+    - matchers: [owner="gateway-oncall"]
+      receiver: gateway-oncall
+
+receivers:
+  - name: platform-oncall
+    email_configs:
+      - to: platform-oncall@gateway.invalid
+        send_resolved: false
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }}) owner={{ .CommonLabels.owner }}'
+  - name: gateway-oncall
+    email_configs:
+      - to: gateway-oncall@gateway.invalid
+        send_resolved: false
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }}) owner={{ .CommonLabels.owner }}'
+  - name: budget-oncall
+    email_configs:
+      - to: budget-oncall@gateway.invalid
+        send_resolved: false
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }}) owner={{ .CommonLabels.owner }}'
+  - name: usage-platform-oncall
+    email_configs:
+      - to: usage-platform-oncall@gateway.invalid
+        send_resolved: false
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }}) owner={{ .CommonLabels.owner }}'

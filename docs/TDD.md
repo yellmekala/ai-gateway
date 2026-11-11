@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–9 (see `PHASE_TRACKER.md`); Phase 10 next |
+| Status | Design baseline, written before implementation. Built so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 next |
 
 ---
 
@@ -298,16 +298,52 @@ loss does.
   `JdbcLedgerSearch`: tenant in the `WHERE` clause, time range at most 31 days, page at most 200, keyset cursor
   `(created_at, id) < (:at, :id)` encoded as `<epoch-micros>_<uuid>`, newest first. Bounds are checked in the core
   query type, so the API cannot forget them.
-- **Feed.** `FeedingLedgerStore` (a `@Primary` decorator over the ledger store) registers an after-commit
-  synchronisation, so a hint never announces a row that rolled back. Publishing goes through one bounded queue that
-  discards on overflow or when Redis is down; serving never waits for it. Channel `gw:feed:<tenant>`; message: id,
-  status, task class, model key, time.
+- **Feed.** `LiveFeed` is a `LedgerCommitListener`: `ObservedLedgerStore` (the `@Primary` decorator over the ledger
+  store; Phase 10 generalised Phase 9's `FeedingLedgerStore` into it so metrics use the same hook) calls every listener
+  from an after-commit synchronisation, so a hint never announces a row that rolled back. Publishing goes through one
+  bounded queue that discards on overflow or when Redis is down; serving never waits for it. Channel
+  `gw:feed:<tenant>`; message: id, status, task class, model key, time.
 - **Subscriptions.** `GET /api/v1/feed` (SSE, consumer or operator) subscribes to the caller's tenant only. At most 5
   per tenant per replica (`429 FEED_LIMIT`, `Retry-After: 5`); at the cap, connections are probed twice 50 ms apart
   and dead ones dropped; 15 s heartbeat; 10 min maximum life. A gone client is logged at DEBUG.
 - **Reconcile.** The console keeps a watermark, the last confirmed ledger time, and reads the ledger from one second
   before it after every connect, reconnect and hint burst. A hint is unconfirmed until the ledger returns its row.
 - **CORS.** Only `gateway.console.allowed-origins` (empty by default), bearer header, no credentials.
+
+### 10.2 Metrics, traces, logs and alerts (Phase 10, built)
+
+- **Metrics from the ledger.** `ObservedLedgerStore` calls each `LedgerCommitListener` after the ledger transaction
+  commits; `InvocationMetrics` is one. Every terminal path writes one row, so every invocation is counted once and a
+  rolled-back call is not counted. `gateway_invocations_total`, `gateway_invocation_duration_seconds` and
+  `gateway_provider_duration_seconds` (histograms, fixed buckets 25 ms to 60 s) carry `provider, model, status,
+  task_class`; tokens carry `provider, model, task_class`; `gateway_cache_hits_total{tier}`,
+  `gateway_cache_degraded_total{task_class}`, `gateway_api_errors_total{code}`. The model label passes through
+  `BoundedLabel` (at most 20 values, the rest `other`). **Cost is not a metric**: a meter is a double. Counters agree
+  with the ledger (`MetricLedgerAgreementIT`); the series count does not grow with tenants (`MetricCardinalityIT`,
+  `MetricCardinalityTest`, release-blocking).
+- **Budget control as metrics.** `BudgetMetrics`: reconcile runs by `outcome` (ok, partial, failed), repairs by `kind`,
+  seconds since the last clean run, reservations held by `state`, age of the oldest unknown outcome. A failed read
+  keeps the last values rather than reporting zero.
+- **Management port.** Prometheus and the probes are served on `MANAGEMENT_SERVER_PORT` (9464 gateway, 9465
+  aggregator), behind the same security chain: `/actuator/env` is refused on both ports (`PrometheusEndpointIT`,
+  `AggregatorPrometheusIT`).
+- **Traces.** Spring Observation with the OpenTelemetry bridge, OTLP over HTTP when an endpoint is set. Span tree:
+  server span → `gateway.invocation` → `gateway.cache.lookup` → `gateway.budget.reserve` → one `chat <model>` CLIENT
+  span per attempt (`gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.*`,
+  `gen_ai.response.finish_reasons`, `error.type`) → `gateway.ledger.write`. Gateway spans may carry only the keys in
+  `InvocationTracing.ALLOWED_ATTRIBUTES`; exception events carry a type name, never a message. The server span's URL
+  is the route template. Retry then failover shows as four attempt spans in order; an unknown outcome as exactly one
+  (`InvocationTraceIT`). Markers sent through every path never appear in any span (`TracePrivacyIT`). The collector's
+  `redaction` processor is a second allow-list.
+- **Logs.** ECS JSON on the console (`GATEWAY_LOG_FORMAT`, default `ecs`; empty for plain text); `traceId` and
+  `spanId` from the MDC on every line; an exception stays on one line in `error.*` (`LogFormatTest`).
+- **Alerts.** `deploy/prometheus/rules/gateway.rules.yml`: twelve rules, each with `owner`, `severity` and a runbook
+  link (`docs/RUNBOOK.md`); promtool tests in CI. Rare-event rules read recording rules that count a series born
+  inside the window at its whole value, because the gateway creates counter series on first use and Prometheus 3 does
+  not extrapolate `increase()` to zero. Alertmanager routes on `owner` to team mailboxes; locally the SMTP server is
+  Mailpit, which captures and delivers nothing.
+- **Fault demonstration.** `demo/run_faults.sh` forces each scenario with real faults (stopped Redis, broker, gateway)
+  plus two injected records, asserts the alert fires and its mail arrives, and restores everything.
 
 ---
 
@@ -334,6 +370,7 @@ loss does.
 | Evaluation | Deterministic property checks in CI; pinned settings; explicit nondeterminism policy |
 | Console | Vitest for the API client, session, SSE parser and reconcile state (CI job `console`); API-level `ConsoleReconnectIT`, `InvocationExplorerIT`, `CorsIT`; Playwright golden path against a running gateway (local) |
 | Operational | Load and fault tests before any scalability claim; verify trace/log redaction and metric cardinality limits |
+| Telemetry (Phase 10) | `MetricCardinalityTest`, `MetricCardinalityIT`, `MetricLedgerAgreementIT`, `PrometheusEndpointIT`, `BudgetMetricsTest`, `InvocationTraceIT`, `TracePrivacyIT`, `LogFormatTest`, `AggregatorPrometheusIT`; `promtool test rules` (CI job `telemetry`); `demo/run_faults.sh` against the running stack (local) |
 
 **Release-blocking:** cross-tenant isolation · ledger completeness on every status · idempotency
 prevents double execution · `UNKNOWN_OUTCOME` never retried · budget fails closed and rejects ·
@@ -347,8 +384,20 @@ cardinality bounded.
 
 **Default profile is small**: one Spring Boot process, Postgres with Flyway, Redis, deterministic
 stub provider. Optional profiles add one real provider · OTel collector with Prometheus and Grafana ·
-Kafka with the aggregator · the console (built in Phase 9; `GATEWAY_CONSOLE_ORIGINS` opens CORS for its origin). The telemetry
-and three-replica profiles arrive in Phase 10. Three replicas is a **demonstration profile only**, sharing
+Kafka with the aggregator · the console (built in Phase 9; `GATEWAY_CONSOLE_ORIGINS` opens CORS for its origin).
+
+Built in Phase 10 as `deploy/compose.yaml` (project `ai-gateway-demo`), started by `demo/up.sh [profiles]` and
+stopped by `demo/down.sh`. The gateway and aggregator run the built jars on `eclipse-temurin:21-jre`.
+
+| Profile | Adds |
+|---|---|
+| (default) | Postgres (pgvector image), budget Redis, cache Redis, gateway on 8080 (management 9464) |
+| `telemetry` | OTel collector (redaction, file export to `docs/evidence/phase10/collector/`), Jaeger 16686, Prometheus 9090, Alertmanager 9093, Mailpit 8025, Grafana 3000 (dashboard *AI Gateway*; Prometheus and a read-only Postgres datasource) |
+| `events` | Kafka (KRaft) and the aggregator (management 9465); the outbox relay is switched on; a one-shot grants Grafana's role read access to `usage_agg.usage_rollup` |
+| `console` | nginx serving the built console on 5173 |
+| `scaleout` | `gateway-2`, `gateway-3` and an nginx balancer on 8088 that names the answering replica in `X-Upstream` |
+
+Three replicas is a **demonstration profile only**, sharing
 one machine, disk and kernel — it shows statelessness and fan-out and proves nothing about
 availability.
 

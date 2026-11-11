@@ -3,6 +3,7 @@ package com.explore.aigateway.core.budget;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -53,4 +54,18 @@ public interface BudgetStore {
 
     /** Tenants with window usage or a limit change since {@code since}: the projections worth rebuilding. */
     List<String> tenantsActiveSince(Instant since);
+
+    /**
+     * Reservations still holding capacity, across all tenants, for the operations gauges (Phase 10): how many are
+     * reserved for a call in flight, how many are held as unknown outcomes, and when the oldest unknown was reserved.
+     * Counts and a time only; the per-tenant detail stays in the table.
+     */
+    record Held(long reserved, long unknownOutcome, Optional<Instant> oldestUnknownReservedAt) {
+
+        public Held {
+            Objects.requireNonNull(oldestUnknownReservedAt, "oldestUnknownReservedAt");
+        }
+    }
+
+    Held held();
 }

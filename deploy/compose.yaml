@@ -1,0 +1,251 @@
+# ai-gateway: demonstration profiles (Phase 10). Local only: every credential in this file is a throwaway value for a
+# container that is published on 127.0.0.1 and nowhere else. This is not the reference deployment (Phase 11).
+#
+# Start it with demo/up.sh, which builds nothing, exports the few variables below, and passes the profiles:
+#
+#   (no profile)  postgres, two redis instances (budget, cache), the gateway on the stub provider
+#   telemetry     OpenTelemetry collector, Jaeger, Prometheus, Alertmanager, Mailpit, Grafana
+#   events        Kafka, the usage aggregator, and a read-only role for Grafana's cost panel
+#   console       the built console, served by nginx on :5173
+#   scaleout      two more gateway replicas and an nginx balancer on :8088 (a demonstration of shared budget and
+#                 cache state across processes, not a claim of availability)
+#
+# This file lives in deploy/ on purpose: Compose reads a .env beside the compose file, and the repository's .env (which
+# holds the only real key, and only for opt-in live runs) is one directory up. Nothing here needs it. Never print this
+# file with the key in the environment (docker compose config interpolates).
+#
+# No provider key is used or needed in any profile: the gateway routes to the stub provider.
+
+name: ai-gateway-demo
+
+x-gateway: &gateway
+  image: eclipse-temurin:21-jre
+  command: ["java", "-jar", "/app/gateway.jar"]
+  volumes:
+    - ${GATEWAY_JAR:-../gateway-api/target/gateway-api-0.1.0-SNAPSHOT-exec.jar}:/app/gateway.jar:ro
+    - ${GATEWAY_JWT_DIR:-../private/dev-jwt}/public.pem:/run/jwt/public.pem:ro
+  environment: &gateway-env
+    GATEWAY_DB_URL: jdbc:postgresql://postgres:5432/gateway
+    GATEWAY_DB_USER: gateway
+    GATEWAY_DB_PASSWORD: gateway
+    GATEWAY_REDIS_BUDGET_URL: redis://redis-budget:6379
+    GATEWAY_REDIS_CACHE_URL: redis://redis-cache:6379
+    GATEWAY_JWT_ISSUER: https://issuer.local.example
+    GATEWAY_JWT_PUBLIC_KEY_LOCATION: file:/run/jwt/public.pem
+    # One value for every replica, or an entry encrypted by one would be unreadable to another. Generated per run by
+    # demo/up.sh; it protects a local cache of stub answers.
+    GATEWAY_CACHE_KEY: ${GATEWAY_CACHE_KEY:?run demo/up.sh}
+    GATEWAY_CONSOLE_ORIGINS: http://localhost:5173
+    # Metrics and probes on a separate port, not published beyond 127.0.0.1 (SecurityConfig denies metrics on 8080).
+    MANAGEMENT_SERVER_PORT: "9464"
+    GATEWAY_TRACE_SAMPLING: "1.0"
+    # Set by demo/up.sh only for the telemetry and events profiles. A variable with no value here is passed through
+    # from the caller and is absent from the container when the caller has not set it, which is what "off" means:
+    # an empty OTLP endpoint is still an endpoint.
+    MANAGEMENT_OTLP_TRACING_ENDPOINT:
+    GATEWAY_OUTBOX_RELAY_ENABLED:
+    GATEWAY_KAFKA_BOOTSTRAP_SERVERS:
+    # The reconciler and the outbox gauges run fast enough for a demonstration to see them move.
+    GATEWAY_BUDGET_RECONCILE_INTERVAL: 15s
+    # Demonstration only: an unknown outcome is settled at its estimate after 2 minutes instead of 24 hours, so the
+    # held-reservation alert is seen to fire and then clear within one run of demo/run_faults.sh.
+    GATEWAY_BUDGET_UNKNOWNPOLICYWINDOW: 2m
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:9464/actuator/health/readiness >/dev/null"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+    start_period: 40s
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis-budget: {condition: service_started}
+    redis-cache: {condition: service_started}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis-budget:
+    image: redis:7-alpine
+
+  redis-cache:
+    image: redis:7-alpine
+
+  gateway:
+    <<: *gateway
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:9464:9464"
+
+  # ---- scaleout -----------------------------------------------------------------------------------------------
+  gateway-2:
+    <<: *gateway
+    profiles: [scaleout]
+  gateway-3:
+    <<: *gateway
+    profiles: [scaleout]
+  balancer:
+    image: nginx:1.31.2-alpine
+    profiles: [scaleout]
+    volumes:
+      - ./nginx/balancer.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:8088:8088"
+    depends_on:
+      gateway: {condition: service_healthy}
+      gateway-2: {condition: service_healthy}
+      gateway-3: {condition: service_healthy}
+
+  # ---- console ------------------------------------------------------------------------------------------------
+  console:
+    image: nginx:1.31.2-alpine
+    profiles: [console]
+    volumes:
+      - ../gateway-console/dist:/usr/share/nginx/html:ro
+      - ./nginx/console.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:5173:80"
+
+  # ---- events -------------------------------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.8.0
+    profiles: [events]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  aggregator:
+    image: eclipse-temurin:21-jre
+    profiles: [events]
+    command: ["java", "-jar", "/app/aggregator.jar"]
+    volumes:
+      - ${AGGREGATOR_JAR:-../usage-aggregator/target/usage-aggregator-0.1.0-SNAPSHOT-exec.jar}:/app/aggregator.jar:ro
+      - ${GATEWAY_JWT_DIR:-../private/dev-jwt}/public.pem:/run/jwt/public.pem:ro
+    environment:
+      AGGREGATOR_DB_URL: jdbc:postgresql://postgres:5432/gateway
+      AGGREGATOR_DB_USER: gateway
+      AGGREGATOR_DB_PASSWORD: gateway
+      AGGREGATOR_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AGGREGATOR_JWT_ISSUER: https://issuer.local.example
+      AGGREGATOR_JWT_PUBLIC_KEY_LOCATION: file:/run/jwt/public.pem
+      MANAGEMENT_SERVER_PORT: "9465"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9465/actuator/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+
+  # Grafana's cost panel reads the aggregator's rollup through a role that can read that one table and nothing else.
+  # Money stays a decimal string end to end: the query casts the sum to text, and no metric carries it.
+  grafana-grants:
+    image: pgvector/pgvector:pg16
+    profiles: [grants]   # run once by demo/up.sh after the aggregator has migrated (a one-shot would fail `up --wait`)
+    environment:
+      PGPASSWORD: gateway
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until psql -h postgres -U gateway -d gateway -tAc "select 1 from information_schema.tables where table_schema='usage_agg' and table_name='usage_rollup'" | grep -q 1; do sleep 2; done
+        psql -h postgres -U gateway -d gateway -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA usage_agg TO grafana_reader; GRANT SELECT ON usage_agg.usage_rollup TO grafana_reader;"
+    depends_on:
+      aggregator: {condition: service_healthy}
+    restart: "no"
+
+  # ---- telemetry ----------------------------------------------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    profiles: [telemetry]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel/collector.yaml:/etc/otelcol/config.yaml:ro
+      - ../docs/evidence/phase10/collector:/out
+    depends_on:
+      - jaeger
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [telemetry]
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [telemetry]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2h
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [telemetry]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    depends_on:
+      - mailpit
+
+  # A mail-capture container: it accepts SMTP and shows the message, and delivers nothing anywhere (10.8).
+  mailpit:
+    image: axllent/mailpit:v1.27
+    profiles: [telemetry]
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  grafana:
+    image: grafana/grafana:12.4.15
+    profiles: [telemetry]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: light
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus

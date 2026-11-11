@@ -1,5 +1,6 @@
 package com.explore.aigateway.api.error;
 
+import com.explore.aigateway.api.telemetry.ApiErrorMetrics;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -13,12 +14,15 @@ import java.io.IOException;
 public class ApiErrorWriter {
 
     private final ObjectMapper objectMapper;
+    private final ApiErrorMetrics metrics;
 
-    public ApiErrorWriter(ObjectMapper objectMapper) {
+    public ApiErrorWriter(ObjectMapper objectMapper, ApiErrorMetrics metrics) {
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     public void write(HttpServletResponse response, HttpStatus status, ApiError error) throws IOException {
+        metrics.record(error.code());
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), error);

@@ -3,6 +3,7 @@ package com.explore.aigateway.api.invocation;
 import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.error.GatewayException;
 import com.explore.aigateway.api.resilience.ModelGuards;
+import com.explore.aigateway.api.telemetry.InvocationTracing;
 import com.explore.aigateway.core.budget.BudgetGate;
 import com.explore.aigateway.core.budget.BudgetUsage;
 import com.explore.aigateway.core.budget.GovernanceUnavailableException;
@@ -92,6 +93,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ol>
  * No database transaction is open during the provider call. Every path that claims a key writes
  * exactly one ledger row.
+ * <p>
+ * Each call is one {@code gateway.invocation} span (Phase 10), tagged from its ledger row when the row is written;
+ * the cache lookup, the reservation, every provider attempt and the ledger write are its children. Identifiers and
+ * enums only: see {@link InvocationTracing}.
  */
 @Service
 public class InvocationService {
@@ -111,21 +116,30 @@ public class InvocationService {
     private final Clock clock;
     private final String policyVersion;
     private final Governance g;
+    private final InvocationTracing tracing;
 
     @Autowired
     public InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy,
                              LedgerStore ledgerStore, OutboxStore outboxStore, PromptStore promptStore,
                              ModelRouter router, ProviderRegistry providers, ProviderExecutor executor,
                              TokenEstimator estimator, TransactionOperations transactions, Clock clock,
-                             GatewayProperties properties, Governance governance) {
+                             GatewayProperties properties, Governance governance, InvocationTracing tracing) {
         this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
-                estimator, transactions, clock, properties.policyVersion(), governance);
+                estimator, transactions, clock, properties.policyVersion(), governance, tracing);
     }
 
     InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy, LedgerStore ledgerStore,
                       OutboxStore outboxStore, PromptStore promptStore, ModelRouter router, ProviderRegistry providers,
                       ProviderExecutor executor, TokenEstimator estimator, TransactionOperations transactions,
                       Clock clock, String policyVersion, Governance governance) {
+        this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
+                estimator, transactions, clock, policyVersion, governance, InvocationTracing.NOOP);
+    }
+
+    InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy, LedgerStore ledgerStore,
+                      OutboxStore outboxStore, PromptStore promptStore, ModelRouter router, ProviderRegistry providers,
+                      ProviderExecutor executor, TokenEstimator estimator, TransactionOperations transactions,
+                      Clock clock, String policyVersion, Governance governance, InvocationTracing tracing) {
         this.idempotencyStore = idempotencyStore;
         this.idempotencyPolicy = idempotencyPolicy;
         this.ledgerStore = ledgerStore;
@@ -139,15 +153,17 @@ public class InvocationService {
         this.clock = clock;
         this.policyVersion = policyVersion;
         this.g = governance;
+        this.tracing = tracing;
     }
 
     /** The per-request facts every ledger row needs. */
     private record Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
-                        UUID correlationId, Instant started, SecurityState security) {
+                        UUID correlationId, Instant started, InvocationTracing.Invocation span,
+                        SecurityState security) {
 
         Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt, UUID correlationId,
-             Instant started) {
-            this(tenant, key, command, prompt, correlationId, started, new SecurityState());
+             Instant started, InvocationTracing.Invocation span) {
+            this(tenant, key, command, prompt, correlationId, started, span, new SecurityState());
         }
     }
 
@@ -176,13 +192,21 @@ public class InvocationService {
     }
 
     public InvocationResult invoke(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
-        Prepared prepared = prepare(tenant, idempotencyKey, command, false);
-        if (prepared instanceof Prepared.Finished finished) {
-            return finished.result();
-        }
-        try (Prepared.Ready ready = (Prepared.Ready) prepared) {
-            return reserveAndCall(ready.call(), ready.routed(), ready.request(), ready.messages(), ready.settings(),
-                    ready.unspent(), ready.cacheTier(), ready.cacheKey(), ready.probe());
+        InvocationTracing.Invocation span = tracing.start(command.taskClass(), false);
+        try (var scope = span.open()) {
+            Prepared prepared = prepare(tenant, idempotencyKey, command, false, span);
+            if (prepared instanceof Prepared.Finished finished) {
+                return finished.result();
+            }
+            try (Prepared.Ready ready = (Prepared.Ready) prepared) {
+                return reserveAndCall(ready.call(), ready.routed(), ready.request(), ready.messages(),
+                        ready.settings(), ready.unspent(), ready.cacheTier(), ready.cacheKey(), ready.probe());
+            }
+        } catch (RuntimeException e) {
+            span.failed(e);
+            throw e;
+        } finally {
+            span.end();
         }
     }
 
@@ -192,9 +216,10 @@ public class InvocationService {
      * there is no whole answer to look up or to store).
      */
     private Prepared prepare(TenantContext tenant, String idempotencyKey, InvocationCommand command,
-                             boolean streaming) {
+                             boolean streaming, InvocationTracing.Invocation span) {
         Instant started = clock.instant();
         UUID correlationId = UUID.randomUUID();
+        span.correlationId(correlationId);
         TenantRateLimiter.Decision rate = g.rateLimiter().tryAcquire(tenant.tenantId());
         if (!rate.allowed()) {
             // Before the claim and before any write: a flood of refusals must not become a flood of rows.
@@ -212,9 +237,9 @@ public class InvocationService {
         Optional<ClaimOutcome> conflict = claim(tenant, idempotencyKey, fingerprint, started);
         if (conflict.isPresent()) {
             return new Prepared.Finished(resolveConflict(tenant, idempotencyKey, command, conflict.get(),
-                    correlationId, started));
+                    correlationId, started, span));
         }
-        Call call = new Call(tenant, idempotencyKey, command, promptRef, correlationId, started);
+        Call call = new Call(tenant, idempotencyKey, command, promptRef, correlationId, started, span);
 
         List<Message> rawMessages = resolved == null ? command.messages() : resolved.messages();
         GenerationSettings settings = resolved == null ? command.settings() : resolved.settings();
@@ -265,7 +290,12 @@ public class InvocationService {
             // An evaluation call is a measurement: a cached answer from an earlier run would hide what the
             // model says now, so evaluation neither reads nor writes the caches.
             Optional<ResponseCache.Hit> hit = streaming || evaluation(command) ? Optional.empty()
-                    : g.cache().get(tenant.tenantId(), cacheKey);
+                    : tracing.step("gateway.cache.lookup", () -> {
+                        Optional<ResponseCache.Hit> found = g.cache().get(tenant.tenantId(), cacheKey);
+                        tracing.tagCurrent("gateway.cache.result",
+                                found.map(h -> "hit_" + h.tier().name().toLowerCase()).orElse("miss"));
+                        return found;
+                    });
             if (hit.isPresent()) {
                 return new Prepared.Finished(cacheHit(call, route, unspent, hit.get().response(), hit.get().tier(),
                         InvocationStatus.CACHE_HIT_EXACT));
@@ -379,6 +409,12 @@ public class InvocationService {
     /** The reservation step: Postgres first, then the Redis projection, and only then may a provider be called. */
     private Reservation admit(Call call, RoutedModel routed, RoutedModel costliest, Route route,
                               UsageAttribution unspent, String cacheTier) {
+        return tracing.step("gateway.budget.reserve", () -> reserve(call, routed, costliest, route, unspent,
+                cacheTier));
+    }
+
+    private Reservation reserve(Call call, RoutedModel routed, RoutedModel costliest, Route route,
+                                UsageAttribution unspent, String cacheTier) {
         try {
             BudgetGate.Admission admission = g.budget().admit(call.tenant().tenantId(), call.key(),
                     routed.model().modelKey(), (long) costliest.estimatedInputTokens() + costliest.outputCeiling(),
@@ -412,19 +448,33 @@ public class InvocationService {
      * provider has been asked: failover needs a clean "nothing happened", and a stream that has begun cannot say that.
      */
     public StreamOpening openStream(TenantContext tenant, String idempotencyKey, InvocationCommand command) {
-        Prepared prepared = prepare(tenant, idempotencyKey, command, true);
-        if (prepared instanceof Prepared.Finished finished) {
-            return new StreamOpening.Replayed(finished.result());
-        }
-        Prepared.Ready ready = (Prepared.Ready) prepared;
-        try {
-            Route route = Route.of(ready.routed(), 1, false);
-            Reservation reservation = admit(ready.call(), ready.routed(), ready.routed(), route, ready.unspent(),
-                    ready.cacheTier());
-            return new StreamOpening.Open(new OpenStream(ready, route, reservation));
+        InvocationTracing.Invocation span = tracing.start(command.taskClass(), true);
+        boolean opened = false;
+        try (var scope = span.open()) {
+            Prepared prepared = prepare(tenant, idempotencyKey, command, true, span);
+            if (prepared instanceof Prepared.Finished finished) {
+                return new StreamOpening.Replayed(finished.result());
+            }
+            Prepared.Ready ready = (Prepared.Ready) prepared;
+            try {
+                Route route = Route.of(ready.routed(), 1, false);
+                Reservation reservation = admit(ready.call(), ready.routed(), ready.routed(), route, ready.unspent(),
+                        ready.cacheTier());
+                OpenStream stream = new OpenStream(ready, route, reservation);
+                opened = true;
+                return new StreamOpening.Open(stream);
+            } catch (RuntimeException e) {
+                ready.close();
+                throw e;
+            }
         } catch (RuntimeException e) {
-            ready.close();
+            span.failed(e);
             throw e;
+        } finally {
+            // An admitted stream keeps its span open until it is run or abandoned, on whichever thread does that.
+            if (!opened) {
+                span.end();
+            }
         }
     }
 
@@ -465,7 +515,8 @@ public class InvocationService {
          */
         public StreamOutcome run(StreamSink sink) {
             claim();
-            try (Prepared.Ready held = ready) {
+            InvocationTracing.Invocation span = ready.call().span();
+            try (var scope = span.open(); Prepared.Ready held = ready) {
                 StreamRunner.Result result = new StreamRunner(guarded(held.routed()), held.request(),
                         g.streaming(), held.call().correlationId()).run(sink);
                 StreamSettlement.Decision decision = StreamSettlement.decide(result.terminal(), result.chunks());
@@ -477,6 +528,11 @@ public class InvocationService {
                         decision.status(), result.terminal().end(), result.chunks(), modelKey());
                 return new StreamOutcome(ledgerId, held.call().correlationId(), decision.status(), usage.asReport(),
                         result.terminal().end(), error(result.terminal(), decision, held.call().correlationId()));
+            } catch (RuntimeException e) {
+                span.failed(e);
+                throw e;
+            } finally {
+                span.end();
             }
         }
 
@@ -486,6 +542,8 @@ public class InvocationService {
             try (Prepared.Ready held = ready) {
                 finish(held.call(), InvocationStatus.NOT_SENT, ExecutionCertainty.NOT_EXECUTED,
                         route.withReason("stream not started"), held.unspent(), null, reservation, null);
+            } finally {
+                ready.call().span().end();
             }
         }
 
@@ -514,7 +572,7 @@ public class InvocationService {
     }
 
     private com.explore.aigateway.core.provider.ModelProvider guarded(RoutedModel model) {
-        return g.guards().guard(providers.get(model.model().provider()), model.model().modelKey());
+        return tracing.traced(g.guards().guard(providers.get(model.model().provider()), model.model().modelKey()));
     }
 
     private static NormalizedCompletionRequest request(InvocationCommand command, RoutedModel routed, PromptRef prompt,
@@ -628,7 +686,8 @@ public class InvocationService {
     }
 
     private InvocationResult resolveConflict(TenantContext tenant, String key, InvocationCommand command,
-                                             ClaimOutcome outcome, UUID correlationId, Instant started) {
+                                             ClaimOutcome outcome, UUID correlationId, Instant started,
+                                             InvocationTracing.Invocation span) {
         return switch (outcome) {
             case ClaimOutcome.Claimed claimed ->
                     throw new IllegalStateException("resolveConflict called for an owned claim");
@@ -643,12 +702,13 @@ public class InvocationService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "IDEMPOTENCY_KEY_REUSED",
                     "This Idempotency-Key was already used with a different request body.", correlationId, null);
             case ClaimOutcome.Completed completed -> replay(tenant, key, command, completed.existing(),
-                    correlationId, started);
+                    correlationId, started, span);
         };
     }
 
     private InvocationResult replay(TenantContext tenant, String key, InvocationCommand command,
-                                    IdempotencyRecord original, UUID correlationId, Instant started) {
+                                    IdempotencyRecord original, UUID correlationId, Instant started,
+                                    InvocationTracing.Invocation span) {
         Optional<LedgerEntry> originalRow = Optional.ofNullable(original.ledgerId())
                 .flatMap(id -> ledgerStore.findById(tenant.tenantId(), id));
         UsageReport originalUsage = originalRow
@@ -662,13 +722,17 @@ public class InvocationService {
         Route originalRoute = originalRow.map(e -> new Route(e.modelKey(), e.provider(), null, false)).orElse(Route.NONE);
 
         UUID ledgerId = UUID.randomUUID();
-        Call call = new Call(tenant, key, command, originalPrompt, correlationId, started);
+        Call call = new Call(tenant, key, command, originalPrompt, correlationId, started, span);
         LedgerEntry row = entry(ledgerId, call, InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED,
                 originalRoute, UsageAttribution.notCharged(), null, null, null);
-        transactions.executeWithoutResult(tx -> {
-            ledgerStore.append(row);
-            outboxStore.append(OutboxEvents.callRecorded(row));
+        tracing.step("gateway.ledger.write", () -> {
+            transactions.executeWithoutResult(tx -> {
+                ledgerStore.append(row);
+                outboxStore.append(OutboxEvents.callRecorded(row));
+            });
+            return null;
         });
+        span.row(row);
         return new InvocationResult(ledgerId, correlationId, InvocationStatus.IDEMPOTENT_REPLAY, null,
                 originalUsage, original.ledgerId(), null, null);
     }
@@ -692,6 +756,21 @@ public class InvocationService {
                 reservationIdOnRow);
         Instant now = clock.instant();
         AtomicReference<BudgetUsage> after = new AtomicReference<>();
+        tracing.step("gateway.ledger.write", () -> writeRow(call, row, certainty, usage, reservation, ledgerId, now,
+                status, after));
+        call.span().row(row);
+        if (after.get() != null && !g.budget().projectQuietly(call.tenant().tenantId(), reservation.windowStart(),
+                after.get())) {
+            log.warn("Invocation {}: budget projection after settlement missed; the reconciler will repair it",
+                    call.correlationId());
+        }
+        return ledgerId;
+    }
+
+    /** The one transaction of {@link #finish}: ledger row, outbox event, audit, reservation and key state. */
+    private Void writeRow(Call call, LedgerEntry row, ExecutionCertainty certainty, UsageAttribution usage,
+                          Reservation reservation, UUID ledgerId, Instant now, InvocationStatus status,
+                          AtomicReference<BudgetUsage> after) {
         transactions.executeWithoutResult(tx -> {
             ledgerStore.append(row);
             outboxStore.append(OutboxEvents.callRecorded(row));
@@ -713,12 +792,7 @@ public class InvocationService {
                 case RELEASE -> idempotencyStore.release(call.tenant().tenantId(), call.key());
             }
         });
-        if (after.get() != null && !g.budget().projectQuietly(call.tenant().tenantId(), reservation.windowStart(),
-                after.get())) {
-            log.warn("Invocation {}: budget projection after settlement missed; the reconciler will repair it",
-                    call.correlationId());
-        }
-        return ledgerId;
+        return null;
     }
 
     private static long tokens(UsageAttribution usage) {

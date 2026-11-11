@@ -104,6 +104,15 @@ class ChatEndpointIT extends AbstractApiIT {
     }
 
     @Test
+    @DisplayName("an Idempotency-Key outside 8..128 characters is a 400, not a 500 (found by the Phase 10 demo)")
+    void idempotencyKeyLengthIsAClientError() {
+        Reply reply = chat(TestTokens.consumer("tenant-chat"), "short-1", chatBody("hi"));
+        assertEquals(400, reply.status());
+        assertEquals("INVALID_REQUEST", reply.text("code"));
+        assertFalse(reply.body().toString().contains("short-1"), "the rejected value is not echoed");
+    }
+
+    @Test
     @DisplayName("stub failure still writes a ledger row and returns a typed error")
     void failurePathWritesLedger() {
         Reply reply = chat(TestTokens.consumer("tenant-chat"), key(), chatBody("[[stub:fail=UNKNOWN]] go"));

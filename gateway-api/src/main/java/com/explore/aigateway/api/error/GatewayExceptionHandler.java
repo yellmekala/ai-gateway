@@ -90,6 +90,16 @@ public class GatewayExceptionHandler {
     }
 
     /**
+     * A class-level {@code @Validated} controller validates its parameters through the method-validation
+     * interceptor, which throws this rather than {@link HandlerMethodValidationException}. Without this mapping a
+     * seven-character {@code Idempotency-Key} was a 500. The rejected value is never echoed.
+     */
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    ResponseEntity<ApiError> constraintViolation(jakarta.validation.ConstraintViolationException ex) {
+        return badRequest("INVALID_REQUEST", "A request parameter or header is not valid.");
+    }
+
+    /**
      * Unreadable JSON, a wrong enum value, or an unknown field. Unknown fields are refused on
      * purpose (see application.yml), which is what turns a {@code tenantId} smuggled into the body
      * into a 400 rather than a silently ignored property.

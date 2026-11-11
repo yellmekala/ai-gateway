@@ -163,10 +163,20 @@ gateway:
     threshold-pct: 90.00
 
 management:
+  # Phase 10. Metrics are served only when a separate management port is set (MANAGEMENT_SERVER_PORT; the
+  # telemetry compose profile uses 9464) and only on that port: SecurityConfig denies /actuator/prometheus on the
+  # API port. With a management port set, the health probes move to it as well.
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  tracing:
+    # Spans are created for every request; this is the share that is recorded and exported. Every call has a
+    # ledger row whatever is sampled, so a trace is a diagnostic, not a record. The demo profile sets 1.0.
+    sampling:
+      probability: ${GATEWAY_TRACE_SAMPLING:0.1}
+  # Export happens only when MANAGEMENT_OTLP_TRACING_ENDPOINT is set (for example http://otel-collector:4318/v1/traces).
+  # Without it, spans exist for log correlation and nothing leaves the process.
   endpoint:
     health:
       probes:
@@ -186,6 +196,11 @@ management:
       enabled: true
 
 logging:
+  # Phase 10: ECS JSON on the console, one object per line, with traceId and spanId (from the logging context) on every line.
+  # GATEWAY_LOG_FORMAT= (empty) gives plain text for reading by eye. Messages carry identifiers only.
+  structured:
+    format:
+      console: ${GATEWAY_LOG_FORMAT:ecs}
   level:
     root: INFO
     # Never set these to DEBUG outside local development: Hibernate binds and web request

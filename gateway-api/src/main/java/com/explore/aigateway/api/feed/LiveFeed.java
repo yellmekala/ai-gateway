@@ -3,6 +3,7 @@ package com.explore.aigateway.api.feed;
 import com.explore.aigateway.adapters.redis.RedisConnector;
 import com.explore.aigateway.api.config.ConsoleProperties;
 import com.explore.aigateway.api.error.GatewayException;
+import com.explore.aigateway.api.ledger.LedgerCommitListener;
 import com.explore.aigateway.core.ledger.LedgerEntry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * The channel is per tenant, and a subscription is for the caller's own tenant only, from the token.
  */
 @Component
-public class LiveFeed implements AutoCloseable {
+public class LiveFeed implements AutoCloseable, LedgerCommitListener {
 
     private static final Logger log = LoggerFactory.getLogger(LiveFeed.class);
     static final String CHANNEL_PREFIX = "gw:feed:";
@@ -63,6 +64,12 @@ public class LiveFeed implements AutoCloseable {
     public LiveFeed(@Qualifier("cacheRedis") RedisConnector redis, ConsoleProperties properties) {
         this.redis = redis;
         this.properties = properties;
+    }
+
+    /** Called by {@code ObservedLedgerStore} after the row's transaction commits. */
+    @Override
+    public void committed(LedgerEntry row) {
+        announce(row);
     }
 
     /** Queues a hint for the row. Returns at once; never throws. */

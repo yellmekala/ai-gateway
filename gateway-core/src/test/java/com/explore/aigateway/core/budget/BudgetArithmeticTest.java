@@ -241,6 +241,11 @@ class BudgetArithmeticTest {
         public List<String> tenantsActiveSince(Instant since) {
             return List.of();
         }
+
+        @Override
+        public Held held() {
+            return new Held(0, 0, Optional.empty());
+        }
     }
 
     static final class MemoryProjection implements BudgetProjection {
