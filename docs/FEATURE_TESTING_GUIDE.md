@@ -3,7 +3,7 @@
 How to exercise every built feature by hand, what to send, what comes back, where the evidence
 lands, which automated test proves it, and how to explain it in an interview.
 
-**Updated at the end of every phase.** Covers Phases 1–10. Every response below was captured from a
+**Updated at the end of every phase.** Covers Phases 1–11 (Phase 11 offline). Every response below was captured from a
 real local run on 2026-11-09 to 2026-11-11 (stub provider unless stated; Phase 6 against the real provider; Phase 7 live captures in §7.10; Phase 8 against the real provider with Kafka and the aggregator, §8; Phase 9 in a real browser against the real provider, with `curl` captures on the stub, §9; Phase 10 on the stub in the `deploy/compose.yaml` stack, §10). Ids, timestamps and checksums will differ
 on your machine; status codes, `code` values and ledger shapes will not.
 
@@ -1820,6 +1820,84 @@ The §4.2 capture (three calls succeeding under a 60-token limit) may no longer 
 listed for re-check, not re-captured.
 
 **Spend.** None. Stub provider only. Cumulative still about $0.0054 of the $0.05 cap.
+
+---
+
+## Phase 11 — Bedrock, images, Terraform, ledger export, consumer (offline)
+
+Recorded 2026-11-12. **No AWS account, no Bedrock call, no real SMTP.** Bedrock runs against a fake server with fixtures written
+from the AWS documentation (`src/test/resources/bedrock/README`). Terraform is validated and planned, never applied. The stub
+provider carries every request below; no key was used and nothing was spent here.
+
+### 11.1 Bedrock adapter (fake server)
+
+```bash
+./mvnw -B -ntp -pl gateway-adapters verify -Dit.test=BedrockContractIT      # 18 contract tests
+./mvnw -B -ntp -pl gateway-api verify -Dit.test=BedrockGatewayIT            # 2: a call through the gateway, ledger cost 0.00014
+```
+
+What to look for: one request per failed call (the SDK's own retry is off); a 408 `ModelTimeoutException` is recorded as an
+unknown outcome and the reservation is held; a request with a seed, or messages out of turn order, is refused before anything is
+sent. Model `bedrock-nova-micro`, 0.000035 input and 0.00014 output per 1k tokens (`bedrock-list-2024-12`), CHAT only.
+Live call: **not done**.
+
+**Interview takeaway.** "The SDK retries by default, which would have quietly broken my rule that a post-send timeout is never
+retried. I found it by writing the contract test first, and turned the SDK retry off so the executor decides."
+
+### 11.2 Images
+
+`docs/evidence/phase11/image-check.txt`: `ai-gateway:local` 467 MB, base distroless Java 21, user `nonroot`, **no shell** (`docker exec sh`
+fails), readiness 200, a stub chat call 200, `docker stop` exits 143 and the log shows `Commencing graceful shutdown` then
+`Graceful shutdown complete`. The workflow `image.yml` builds on every push and publishes and signs only on manual dispatch.
+
+### 11.3 Terraform (plan only)
+
+```bash
+cd infra/terraform && terraform init -backend=false && terraform validate
+terraform plan -var-file=ci.tfvars        # offline: Plan: 64 to add, 0 to change, 0 to destroy
+```
+
+Evidence: `docs/evidence/phase11/terraform-plan.txt`. The README beside it has deploy, record, destroy, a restore drill, secret
+rotation and how to force each of the four alarms. **Nothing was applied**; any claim about a running deployment is untested.
+
+### 11.4 Ledger export (real capture)
+
+Operator-only: `GATEWAY_OPERATOR` on `/api/v1/admin/ledger-exports/{tenantId}`. Full capture: `docs/evidence/phase11/ledger-export.md`
+(new jar on :8081, throwaway Postgres, two Redis and `adobe/s3mock:5.2.3`; three chat calls whose prompt contained a marker string).
+
+```
+consumer token, POST export          -> 403 FORBIDDEN
+operator token, POST export          -> 200 {"tenantId":"tenant-exp-1","key":"tenants/tenant-exp-1/ledger/dt=2026-11-12/…jsonl","rows":3}
+GET list                             -> 200 {"tenantId":"tenant-exp-1","keys":["tenants/tenant-exp-1/ledger/dt=2026-11-12/…jsonl"]}
+object, first line                   -> {"ledgerId":…,"tenantId":"tenant-exp-1","status":"OK","modelKey":"stub-echo","provider":"STUB",…}
+prompt marker found in the object    -> 0
+audit_event                          -> LEDGER_EXPORTED | ledger_export | ops-1
+DELETE                               -> 200 {"objectsRemoved":1}
+```
+
+Notes. The key starts with `tenants/<tenant>/`; an id such as `../other` is refused (the container returns its own 400 before the
+controller). Only allow-listed fields are written (identifiers, enums, numbers; no text). Server-side encryption is **requested**;
+`s3mock` accepts it but does not encrypt, so encryption at rest is not observed. `ExportTenantIsolationIT` (2) is release-blocking.
+
+**Interview takeaway.** "The export reuses the same field-kind allow-list as the event outbox, so a new ledger column cannot leak
+into object storage until someone declares what kind of value it is."
+
+### 11.5 Consumer through the gateway
+
+`examples/sibling-consumer` is a Spring AI `ChatModel` backed by the gateway, standing in for the sibling repository (which has no model
+calls). `docs/evidence/phase11/sibling-golden-path.md`: three calls `OK` on `stub-echo`, the same three keys again are
+`IDEMPOTENT_REPLAY` with `replayOf` and no text, and the same keys with a different body get 422 `IDEMPOTENCY_KEY_REUSED`.
+
+### Defects found in Phase 11
+
+`BUGS.md` #37–#44. The one that cost most time: the full build failed with `too many clients already` because Phase 11 added cached
+Spring contexts to one shared test Postgres. Raised to 400 connections; `gateway-api` then ran 80 + 159 green.
+
+**Spend.** None in this section. **Not re-checked:** `verify_guide.sh` was not re-run.
+
+### Phase 12 pointer
+
+The incident-triage agent lives in `D:\Dev\ops-agent` (ADR-18). Its evidence: `docs/evidence/live-triage.md` there and the tracker's Phase 12 table here.
 
 ---
 

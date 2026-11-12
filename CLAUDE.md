@@ -108,6 +108,7 @@ Written in Phase 0, before any production code, deliberately.
 - Phase 8 (built): outbox relay, Kafka, `usage-aggregator`, SQL rollups, DLQ.
 - Phase 9 (built): `gateway-console`, ledger explorer endpoint, console live feed.
 - Phase 10 (built): bounded-label metrics from the committed ledger row, OTel traces, ECS JSON logs, Grafana, alert rules with owners, Alertmanager to a mail-capture container, `deploy/compose.yaml` profiles, `demo/run_faults.sh`. **Never a tenant, request id or cost as a metric; never text in a span.** `MetricCardinalityTest` and `TracePrivacyIT` are release-blocking.
+- Phase 11 (built offline): Bedrock adapter (SDK retry off; a post-send timeout is still never retried), ledger export to object storage (text-free, tenant-prefixed, `ExportTenantIsolationIT` release-blocking), distroless images, Terraform that is planned and never applied from here, consumer stand-in in `examples/`. **No agent or tool calling here:** the incident agent is the separate `ops-agent` repository (ADR-18).
 - Each phase must build green and pass its tests before the next begins.
 
 ## Testing

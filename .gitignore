@@ -10,3 +10,11 @@ application-local.yml
 
 # Private local-only docs
 private/
+
+# Phase 11: Terraform working files (the lock file is committed; state never is)
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/*.tfplan
+infra/terraform/ci_backend_override.tf
+infra/terraform/*.auto.tfvars

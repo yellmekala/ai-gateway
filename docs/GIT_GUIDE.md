@@ -106,3 +106,23 @@ git show --stat phase8                    # what a phase changed
 git diff phase8 -- docs/                  # doc changes since the last tag
 git tag -l 'phase*'                       # phase tags
 ```
+
+## Committing Phase 11
+
+Phase 10 is committed (`bad2dbd`). Phase 11 is built offline; nothing was applied to AWS.
+
+```bash
+demo/down.sh                     # stop the demonstration stack first
+git status                       # expect: new infra/, examples/, bedrock and export code, V9 migration, image and infra workflows,
+                                 # docs/evidence/phase11/; modified pom.xml, ci.yml, prometheus.yml, docs
+git add -A
+git status --short | grep -E '(^|/)(private/|\.env|\.terraform/|.*\.tfstate|.*\.auto\.tfvars)'   # must print nothing
+git commit -m "Phase 11: Bedrock adapter, ledger export, container images, Terraform plan, consumer example"
+git push origin main
+# CI jobs: verify, eval, console, telemetry, terraform, sibling-consumer, image build. Green, then:
+git tag phase11
+git push origin phase11
+```
+
+`terraform apply` is **not** part of this commit and was never run. The `ops-agent` repository (`D:\Dev\ops-agent`) has its own
+`git init` and no commits: `git add -A && git commit -m "ops-agent: webhook, read-only tools, guardrails, triage email"` there.

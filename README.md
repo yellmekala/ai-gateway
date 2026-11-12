@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–10 built; Phase 11 designed, not built.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images) and uncommitted; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -166,8 +166,44 @@ Planned, not built, not yet approved scope. Details: `docs/IMPLEMENTATION_PLAN.m
 | Terraform + GitHub OIDC, deploy, record, destroy | 11.10–11.11 |
 | Ledger metadata export to object storage (no text) | 11.12 |
 | `ops-agent`: incident triage with read-only tools, separate repository | 12 |
+| Time to first token and stream duration, per model | 13.1 |
+| Routing by data sensitivity: restricted identifiers go only to cleared models, refused rather than downgraded (ADR-20) | 13.2 |
+| Measured load test on the stub, figures reconciled with the ledger | 13.3 |
+| Helm chart, verified on `kind` | 13.4 |
+| Shared rate limiter as an option (ADR-21) | 13.5 |
+| README restructure for reviewers | 13.6 |
 
-Mocks first; real credentials last and only with explicit go-ahead.
+Mocks first; real credentials last and only with explicit go-ahead. Phase 13 needs neither and is scheduled
+after Phases 10 and 11 are committed.
+
+### Phase 13 design in brief (proposed, not built)
+
+**Routing by data sensitivity.** The detectors that already mask structured identifiers also yield a level.
+Routing never sends a request to a model that is not cleared for that level, and failover and the cache follow
+the same rule:
+
+```mermaid
+flowchart LR
+    s[Screen · mask] --> cls[Classify level<br/>types and counts only]
+    cls --> elig[Budget eligibility]
+    elig --> cache{Cache<br/>key includes level}
+    cache -- miss --> route[Eligible = capability ∧ max_sensitivity ≥ level]
+    route -- none --> blk[SENSITIVITY_BLOCKED<br/>one ledger row, no reservation]
+    route --> res[Reserve] --> call[Call cleared model]
+    call -- breaker open --> fo[Failover within the same eligible set only]
+    fo -- none left --> blk
+```
+
+Card numbers, IBANs and national ids make a request `RESTRICTED`; an email makes it `INTERNAL`; tenant policy may
+raise the level, never lower it. The ledger and events record the level, never a matched value. A release-blocking
+test forces the cleared model's breaker open and proves the public model receives nothing.
+
+**Time to first token.** Measured on the monotonic clock from provider send to the first content chunk, recorded
+once from the stream's single terminal, labelled by model and outcome only, and kept on the ledger row.
+
+**Load test and Kubernetes.** Gatling on the stub provider gives the first latency figures, checked against ledger
+row counts and run with virtual threads on and off. A Helm chart maps the existing liveness and readiness probes,
+drains streams on shutdown and limits egress to the dependencies and the provider allow-list.
 ## Honest scope
 
 Read this before quoting anything from this repository.
@@ -182,6 +218,8 @@ Read this before quoting anything from this repository.
 | Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
 | High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |
 | Microservices platform | One deployable with enforced internal seams, plus one second process from Phase 8 |
+| Sensitive data never leaves the boundary (proposed, 13.2) | Requests with detected structured identifiers go only to cleared models, including on failover. Free-form confidential text is not detected and is classed `PUBLIC` unless tenant policy raises it |
+| Production latency figures (proposed, 13.3) | Stub-provider figures on stated local hardware only |
 
 ### What events do not cover
 

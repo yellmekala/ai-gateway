@@ -1,0 +1,4 @@
+{"output":{"message":{"role":"assistant","content":[{"toolUse":{"toolUseId":"t1","name":"x","input":{}}}]}},
+ "stopReason":"tool_use",
+ "usage":{"inputTokens":5,"outputTokens":1,"totalTokens":6},
+ "metrics":{"latencyMs":10}}

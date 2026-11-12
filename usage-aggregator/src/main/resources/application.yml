@@ -27,6 +27,8 @@ spring:
 
 server:
   port: ${AGGREGATOR_PORT:8090}
+  # Phase 11.2: drain in-flight requests on SIGTERM (see the lifecycle timeout below).
+  shutdown: graceful
 
 aggregator:
   alert-owner: ${AGGREGATOR_ALERT_OWNER:platform-data-oncall}
@@ -52,6 +54,10 @@ aggregator:
     jwk-set-uri: ${AGGREGATOR_JWT_JWK_SET_URI:}
     public-key-location: ${AGGREGATOR_JWT_PUBLIC_KEY_LOCATION:}
     clock-skew: 30s
+
+# Phase 11.2: on SIGTERM stop accepting, let in-flight requests finish, then close. Boot's default since 3.4, stated
+# here so it is not lost. The phase timeout stays under the orchestrator's stop timeout (ECS stopTimeout 60s).
+spring.lifecycle.timeout-per-shutdown-phase: 45s
 
 management:
   # Phase 10: Prometheus metrics on the management port only (MANAGEMENT_SERVER_PORT); SecurityConfig denies them

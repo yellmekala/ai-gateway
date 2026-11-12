@@ -10,6 +10,13 @@ alerting:
   alertmanagers:
     - static_configs:
         - targets: [alertmanager:9093]
+    # Phase 12: the ops-agent repository's own Alertmanager (webhook to the agent, no email of its own). Found by DNS
+    # only while that stack is running on this network; absent otherwise, so nothing reports it down.
+    - dns_sd_configs:
+        - names: [ops-alertmanager]
+          type: A
+          port: 9093
+          refresh_interval: 15s
 
 # Metrics are served on the management port only (9464 gateway, 9465 aggregator), never on the API port.
 scrape_configs:

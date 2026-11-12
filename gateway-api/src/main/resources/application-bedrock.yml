@@ -1,0 +1,16 @@
+# Profile bedrock (Phase 11.1): adds the Bedrock adapter next to whatever else is wired.
+#
+# There is no key in this file or anywhere in the gateway's configuration. Credentials come from the AWS default
+# chain at call time: environment, shared profile, or the ECS task role in the reference deployment (11.5).
+# Calls cost money. Combine with real-provider for the 11.9 comparison: --spring.profiles.active=real-provider,bedrock
+gateway:
+  routing:
+    models: ${GATEWAY_ROUTING_MODELS:bedrock-nova-micro}
+  bedrock:
+    region: ${GATEWAY_BEDROCK_REGION:us-east-1}
+    # Empty in a deployment: the SDK derives bedrock-runtime.<region>.amazonaws.com. Tests point it at a fake.
+    endpoint: ${GATEWAY_BEDROCK_ENDPOINT:}
+    connect-timeout: 3s
+    read-timeout: 60s
+  egress:
+    allowed-hosts: ${GATEWAY_EGRESS_ALLOWED_HOSTS:api.openai.com,bedrock-runtime.us-east-1.amazonaws.com}

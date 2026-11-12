@@ -130,6 +130,17 @@ gateway:
     max-duration: 75s
     heartbeat: 5s
     max-output-chars: 200000
+  export:
+    # Phase 11.12 (ADR-19): ledger metadata, never text, to object storage under tenants/<tenant>/ledger/. Off unless
+    # a bucket is configured. Endpoint empty = AWS S3 in the region (task role credentials); set it for MinIO.
+    enabled: ${GATEWAY_EXPORT_ENABLED:false}
+    bucket: ${GATEWAY_EXPORT_BUCKET:}
+    region: ${GATEWAY_EXPORT_REGION:us-east-1}
+    endpoint: ${GATEWAY_EXPORT_ENDPOINT:}
+    path-style: ${GATEWAY_EXPORT_PATH_STYLE:false}
+    timeout: 10s
+    # One export run holds its rows in memory; a window with more rows is refused with a smaller window suggested.
+    max-rows: 200000
   outbox:
     relay:
       # Off unless a broker is configured. With it off the gateway still serves; outbox rows wait in Postgres.
@@ -161,6 +172,12 @@ gateway:
     # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
     # this. Not a request field: a caller could otherwise lower it for their own run.
     threshold-pct: 90.00
+
+# Phase 11.2: on SIGTERM stop accepting, let in-flight requests finish, then close. Boot's default since 3.4, stated
+# here so it is not lost. The phase timeout stays under the orchestrator's stop timeout (ECS stopTimeout 60s).
+server:
+  shutdown: graceful
+spring.lifecycle.timeout-per-shutdown-phase: 45s
 
 management:
   # Phase 10. Metrics are served only when a separate management port is set (MANAGEMENT_SERVER_PORT; the

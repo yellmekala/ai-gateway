@@ -40,6 +40,8 @@ public abstract class AbstractApiIT {
                     .withDatabaseName("gateway")
                     .withUsername("gateway")
                     .withPassword("gateway")
+                    // Many cached Spring contexts, each with its own pool, share this one database.
+                    .withCommand("postgres", "-c", "max_connections=400")
                     .withStartupTimeout(Duration.ofMinutes(3));
 
     protected static final org.testcontainers.containers.GenericContainer<?> REDIS =
@@ -119,6 +121,10 @@ public abstract class AbstractApiIT {
 
     protected Reply get(String path, String token) {
         return send(HttpRequest.newBuilder(uri(path)).GET(), token, Map.of());
+    }
+
+    protected Reply delete(String path, String token) {
+        return send(HttpRequest.newBuilder(uri(path)).DELETE(), token, Map.of());
     }
 
     protected Reply chat(String token, String key, Object body) {

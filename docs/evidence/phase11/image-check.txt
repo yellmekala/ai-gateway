@@ -1,0 +1,12 @@
+# Phase 11.2 image check, 2026-11-12T04:42:18Z
+
+image ai-gateway:local  size 467MB  base gcr.io/distroless/java21-debian12:nonroot
+usage-aggregator:local size 367MB
+config user: nonroot:nonroot
+shell in image: none (docker exec sh -> executable file not found)
+readiness on :9464 -> 200; liveness -> {"status":"UP"}; POST /api/v1/chat (stub) -> 200
+docker stop -t 60 -> exit code 143 (128+SIGTERM, the JVM's normal exit on a TERM signal)
+
+Shutdown log lines (messages only):
+"message":"Commencing graceful shutdown. Waiting for active requests to complete"
+"message":"Graceful shutdown complete"

@@ -1,8 +1,8 @@
 # Implementation Plan
 
-> Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12) are planned additions, not yet part of the approved scope or built.
+> Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12, Phase 13) are planned additions, not yet part of the approved scope or built.
 
-**Build status (2026-11-11):** Phases 0–10 are built and tested; Phases 0–9 are committed and Phase 10 awaits its commit; 10.8 is built against a mail-capture container (real SMTP not done); Phase 11 and the PROPOSED Phase 12 are not started. The
+**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and uncommitted (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. The PROPOSED Phase 13 is not started. The
 per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
 
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says
@@ -284,6 +284,40 @@ normal consumer if the agent routes non-tool calls through it.
 
 > **Demo:** force a provider-error alert in the gateway; the agent investigates and an email arrives
 > with findings. The agent never restarts or changes anything.
+
+---
+
+## Phase 13 — Interview-impact hardening (`phase13`, PROPOSED)
+
+Chosen for impact on Java AI engineer interviews against cost. No cloud spend and no paid API: every item
+runs on the stub provider and local containers. Bedrock and AWS stay in Phase 11, and the cross-provider
+comparison stays at 11.9.
+
+**Implementation order (owner decision, 2026-11-12).** Phase 13 starts only after the in-progress work closes:
+Phase 10 committed and tagged, then Phase 11 (in progress: Bedrock adapter, ledger export, image and infra
+workflows) built green, committed and tagged. Credential-gated steps (10.8 real SMTP, Phase 11 `apply` and live
+AWS calls) wait for the owner's go-ahead and do not block. Then strictly
+13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6, each green with its tests and its `FEATURE_TESTING_GUIDE.md` capture before
+the next begins. 13.2 starts with ADR-20 and its test list reviewed before any code; 13.5 starts with ADR-21.
+Design detail: TDD §15.8–15.13, ADR-20 and ADR-21 in `SYSTEM_DESIGN.md`, BRD FR-19 to FR-23. Model-graded ("LLM-as-judge") scoring was considered and not
+scheduled: it needs a paid API and must never gate promotion, so it waits for a separate, explicit go-ahead.
+
+| # | Increment | Done when |
+|---|---|---|
+| 13.1 | **Stream timing: time to first token and stream duration.** In the `/chat/stream` path, take a monotonic `System.nanoTime()` at provider send, at the first content chunk received from the provider, and at the terminal. Record `gateway.stream.first_token` and `gateway.stream.duration` as Micrometer timers through `InvocationMetrics`, with the same fixed SLO buckets. Labels: `model` (catalogue id) and `outcome` (`InvocationStatus` name) only. Recorded once, from the same terminal that writes the ledger row; a stream that never produced a token records duration only. Add `first_token_ms` (nullable integer) to the ledger row through a Flyway migration (new partitions inherit it); the ledger stays append-only. Add a Grafana panel (p50/p95 by model) and an OTel span event `first_token` carrying no attributes beyond the timing. No figure is published until measured (13.3) | `StreamTimingIT` (stub provider with a configured delay before the first chunk: timer count 1, value ≥ delay; disconnect before the first token: no first-token sample, one duration sample, one ledger row); `MetricCardinalityTest` covers both meters; `TracePrivacyIT` still green |
+| 13.2 | **Routing by data sensitivity (ADR-20).** In `gateway-core`: `enum DataSensitivity { PUBLIC, INTERNAL, RESTRICTED }` and a pure `SensitivityClassifier` that maps the Phase 5 `PatternDetector` result (detector types and counts, never values) plus tenant policy to a level (for example card number or national id → `RESTRICTED`; email → `INTERNAL`). The catalogue gains `max_sensitivity` per model (Flyway migration, default `INTERNAL`); the stub gets a second "private" profile declaring `RESTRICTED`. `ModelRouter` filters eligibility by `model.max_sensitivity >= request.sensitivity` **before** any other ranking, and the same filter applies to every failover candidate. Exact and semantic cache keys include the level, and `RESTRICTED` bypasses the semantic cache. When no model is eligible, the request ends with a new status `SENSITIVITY_BLOCKED` (row in `FLOWS.md` §10, case in `LedgerCompletenessTest`, typed error, HTTP 422) and no reservation is taken. The ledger records the level only. Tenant policy can raise the level, never lower it below the detector result. Honest-scope line: classification is only as good as the pattern detectors, and free-form confidential text is classed `PUBLIC` | `SensitivityClassifierTest` (core, table-driven); `SensitivityRoutingIT`; **`RestrictedNeverReachesPublicModelIT` (release-blocking)**: a `RESTRICTED` request whose private model has its breaker forced open is not failed over to a public model, writes a `SENSITIVITY_BLOCKED` row, and makes zero sends on the public stub; a cache-key test proves a `PUBLIC` entry is never served to a `RESTRICTED` request; ArchUnit still green |
+| 13.3 | **Measured load test.** Gatling (Java DSL, Maven plugin under a `perf` profile, not a deployable) against the compose stack with the stub provider at a fixed latency. Scenarios: exact cache hit, stub miss, budget block, sensitivity block, streaming. Ramp to a stated concurrency; record p50/p95/p99 and error rate from Gatling **and** reconcile the request count with ledger row counts for the run window. Run once with virtual threads on and once off (`spring.threads.virtual.enabled`) to give a measured answer to the MVC-versus-WebFlux question. State the hardware, JVM, image digests and settings in the report | `docs/evidence/LOAD_TEST.md` with the raw Gatling report; ledger rows equal accepted requests for the window; every figure from this run; no cost figure (stub) |
+| 13.4 | **Kubernetes reference manifests.** Helm chart under `deploy/helm/ai-gateway`: a Deployment (non-root, read-only root filesystem, resource requests and limits), liveness and readiness on the existing separate probes, `preStop` and termination grace aligned with stream draining, an HPA on CPU, a PodDisruptionBudget, and a NetworkPolicy allowing egress only to Postgres, Redis, Kafka and the provider allow-list. Secrets come through `secretKeyRef`, with no values in the chart. Postgres, Redis and Kafka are external values. Verified on `kind` locally | `helm lint` and `kubeconform` green in CI; on `kind`, pods become ready, a governed stub call through a port-forward writes one ledger row, and a rolling restart drops no completed call; the README says "reference manifests, verified on kind", not HA |
+| 13.5 | **Shared rate limiter (option).** A `RateLimiterPort` in core; the existing per-replica token bucket stays the default. A Redis Lua token-bucket adapter keyed by tenant is selectable per deployment. Its failure mode is decided in an ADR before any code (proposal: fall back to the local bucket, because rate limiting is protection, not money). Measure the added latency with 13.3 | `SharedRateLimitIT` with 3 gateway instances on one Redis keeps a tenant's total within its limit; with Redis stopped, the documented fallback is observed; the measured latency difference is in `LOAD_TEST.md`; the honest-scope row for rate limiting is updated |
+| 13.6 | **README restructure for reviewers.** A ten-line summary at the top, then a "Design decisions to ask me about" list (post-send timeout never retried; recoverable dual write; one ledger row per terminal; cross-tenant 404; sensitivity routing; semantic cache opt-in with its measured reason), each linking to its ADR and test. The long status text moves to `PHASE_TRACKER.md` | a reviewer can find each decision, its ADR and its test from the first screen; the banned-phrases check passes |
+
+> **Demo:** send the same prompt with and without a card number. The first goes to the public stub model;
+> the second goes only to the private profile. Force the private model's breaker open, and the second is
+> refused with `SENSITIVITY_BLOCKED`, never sent elsewhere. Grafana shows time to first token per model.
+
+**Interview claim after Phase 13:** "Requests carrying detected restricted identifiers are routed only to
+models declared for that level, including on failover, and are refused rather than downgraded. Latency
+figures come from a stated load test reconciled with the ledger."
 
 ---
 

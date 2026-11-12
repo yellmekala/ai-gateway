@@ -170,3 +170,12 @@ a small `SpanProcessor` of their own (`RecordedSpans`). No metrics or tracing in
 `redaction` processor is the second privacy layer, after the gateway's own allow-list), `jaegertracing/jaeger:2.23.0`,
 `axllent/mailpit:v1.27` (mail capture for 10.8; no real SMTP), `eclipse-temurin:21-jre` (runs the built jars),
 `nginx:1.31.2-alpine` (console and the scale-out balancer).
+
+## Phase 11 and 12 additions: verified 2026-11-12
+
+| Dependency | Where | Why | Notes |
+|---|---|---|---|
+| AWS SDK v2 `bedrockruntime`, `s3` (BOM 2.58.0), `url-connection-client` | `gateway-adapters` | Bedrock Converse adapter and the S3 ledger export sink | Netty, Apache and Apache5 HTTP clients excluded; the SDK's retry is off so the gateway's executor owns retry (ADR-15) |
+| `adobe/s3mock:5.2.3` (test image) | export tests | MinIO images could not be pulled here | Echoes the SSE header, does not encrypt |
+| Terraform 1.17.2, AWS provider ~> 6.73 | `infra/terraform` | Reference deployment; `validate` and an offline plan only | Never applied from this workstation |
+| LangChain4j 1.23.0 | **`ops-agent` repository only** | `AiServices`, `@Tool`, tool-loop limits | Not a dependency of this repository (ADR-18, `CLAUDE.md`) |

@@ -166,7 +166,16 @@ identity. This is a **reference deployment, not an HA claim**. Calling it HA wou
 documented multi-AZ database and Redis topology, backup RPO/RTO, deployment rollback procedure and
 regional provider-failure behaviour — none of which are in scope.
 
-### 7.1 Proposed additions (PROPOSED, not built)
+### 7.0 Phase 11 status (built offline, 2026-11-12)
+
+Built: Bedrock adapter, provider comparison harness, distroless images, ledger export (ADR-19), Terraform (validated, planned,
+**never applied**), consumer stand-in. Findings that bear on ADR-15's failure rule, found while building the adapter:
+the AWS SDK retries by default (turned off, the executor decides); Bedrock's 408 `ModelTimeoutException` is an after-send
+failure; the JDK URL connection cannot tell a connect timeout from a read timeout, so both are treated as after-send;
+Converse has no seed and needs strict turn order, so such requests are refused before sending; no streaming; the token
+estimate uses `o200k_base`, not Bedrock's own count. The incident agent is a separate repository (ADR-18) and is not part of this diagram.
+
+### 7.1 Proposed additions (built offline where noted; the rest PROPOSED)
 
 - **Terraform + GitHub OIDC** for the cloud resources, deploy, record, destroy. No stored AWS keys.
 - **Alertmanager email** from the Phase 10 alert rules: built in Phase 10 against a mail-capture container (Mailpit); real SMTP not done.

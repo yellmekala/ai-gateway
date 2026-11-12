@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 next |
+| Status | Design baseline, written before implementation. Built and tagged so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 built offline, uncommitted; Phase 12 in the `ops-agent` repository; Phase 13 proposed |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -61,7 +61,7 @@ principle — that is the difference between a platform and a distributed monoli
 | SRE | Operate, observe and degrade it predictably |
 
 ## 5. Functional Requirements
-> FR-12 to FR-16 are **PROPOSED**: planned additions placed in Phases 3, 10, 11 and 12 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
+> FR-12 to FR-16 and FR-19 to FR-23 are **PROPOSED**: planned additions placed in Phases 3, 10, 11, 12 and 13 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
 > **Built status:** FR-01 to FR-11 are built (Phases 1–10; see `PHASE_TRACKER.md`). FR-10's metrics, traces, dashboards and alert rules are built in Phase 10. FR-13 is built in Phase 10 against a local mail-capture container; delivery through a real SMTP server is not done. FR-17 and FR-18 are built in Phase 9.
 
 | ID | Requirement | Acceptance criterion |
@@ -84,6 +84,11 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-17 | Operator console | A browser console that is a client of the protected API only: the same bearer token, RBAC and audit rows as any caller; no console-only endpoint. The token is held in the tab's memory. A live feed may hint at new calls; the ledger is the record, read after every reconnect. Built in Phase 9. |
 | FR-18 | Bounded ledger explorer | Operators list their own tenant's invocations by time and status. The server enforces a range of at most 31 days, at most 200 rows per page and a keyset cursor; the tenant comes from the token and a tenant parameter is refused. Built in Phase 9. |
 | FR-16 | **PROPOSED** Incident triage by an external consumer | A separate service (`ops-agent`) investigates alerts with read-only tools and emails findings. The gateway adds no agent code; it exposes metrics, health, readiness and runs as a normal consumer. |
+| FR-19 | **PROPOSED** Stream responsiveness evidence (Phase 13.1) | For every streamed call the gateway measures time to first token and total stream duration, exposes them as metrics labelled only by model and outcome, and keeps time to first token on the ledger row. An operator can see p50/p95 time to first token per model on the dashboard. No figure is published until measured (FR-21). |
+| FR-20 | **PROPOSED** Data-sensitivity routing (Phase 13.2, ADR-20) | Each request is given a sensitivity level (`PUBLIC`, `INTERNAL`, `RESTRICTED`) from the structured identifiers detected in it and the tenant's policy. Each model in the catalogue declares the highest level it may receive. A request is sent only to a model cleared for its level, **including on failover and from the cache**. When no cleared model is available the request is refused with `SENSITIVITY_BLOCKED` and recorded in the ledger; it is never downgraded to a less trusted model. Only the level is recorded, never the detected values. |
+| FR-21 | **PROPOSED** Measured performance evidence (Phase 13.3) | A repeatable load test on the stub provider reports p50/p95/p99 latency and error rate for cache hit, provider miss, budget block, sensitivity block and streaming, on stated hardware, with the request count reconciled against ledger rows. It compares virtual threads on and off. It produces no cost figure. |
+| FR-22 | **PROPOSED** Kubernetes reference manifests (Phase 13.4) | A Helm chart deploys the gateway with its separate liveness and readiness probes, resource limits, autoscaling, a disruption budget, and egress limited to its dependencies and the provider allow-list. Verified on a local `kind` cluster. It is a reference deployment, not an availability claim. |
+| FR-23 | **PROPOSED** Shared rate limit (Phase 13.5, ADR-21, optional) | A deployment may choose a rate limit shared across replicas so that a tenant's rate holds regardless of replica count. The per-replica limiter remains the default. Behaviour when the shared store is unavailable is stated in ADR-21 and tested. |
 
 ## 6. Non-Functional Requirements
 
@@ -98,7 +103,7 @@ principle — that is the difference between a platform and a distributed monoli
 | NFR-07 | Auditability | Every invocation reconstructable from the ledger without provider logs |
 | NFR-08 | Cost arithmetic | `BigDecimal` throughout. Pricing version and region retained per row |
 | NFR-09 | Observability | Structured logs, traces, metrics and audit events correlate by request id, with **bounded metric label cardinality** — never tenant id, request id, prompt id or prompt text as labels |
-| NFR-10 | Performance | Local target is predictable bounded concurrency, not throughput benchmarking. Any production claim requires load-test evidence and dependency sizing |
+| NFR-10 | Performance | Local target is predictable bounded concurrency, not throughput benchmarking. Any production claim requires load-test evidence and dependency sizing. FR-21 (proposed) supplies the first measured figures, for the stated hardware only |
 | NFR-11 | Supply chain | Dependency pinning, SBOM generation, image scanning, documented vulnerability triage policy, signed images and provenance if a cloud deployment is claimed |
 | NFR-12 | Quality gate | Every phase builds cleanly, passes focused tests, runs a repeatable demo, exercises one failure mode, and is explainable in three minutes without notes |
 
@@ -127,6 +132,7 @@ environment. "Local only" is not a control.
 | Outbox before Kafka | A durable transaction boundary matters before asynchronous scale-out | Never claim exactly-once delivery; consumers deduplicate by event id |
 | Pattern masking, not DLP | Useful, with known limits | Test false positives and negatives; state the limit in the README |
 | Semantic cache opt-in | Similarity does not establish response interchangeability | Approved task classes only, tenant isolation inside the query, short TTL, recorded similarity metadata |
+| Refuse rather than downgrade (FR-20, proposed) | Sending restricted data to a less trusted model to keep a call alive is a disclosure, not a recovery | Availability for `RESTRICTED` traffic depends on the cleared models only; the refusal is visible in the ledger and on the dashboard |
 | Modular monolith first | Real seams without premature distributed operations | No separate deployable until operational need exists |
 
 ## 9. Risk Register
@@ -142,6 +148,9 @@ environment. "Local only" is not a control.
 | Evaluation flakiness | Unsafe promotion, unreliable CI | Deterministic stubbed suites, pinned settings, explicit nondeterminism policy |
 | Prompt template abuse | Injection via template or system-message capability | Variable validation, no arbitrary expressions, deterministic rendering, checksum over the fully resolved prompt |
 | Live feed mistaken for the record | An operator acts on a call that was never recorded, or misses one | The feed carries no replay and no `Last-Event-ID`; hints are shown unconfirmed until the ledger returns the row; the console reads the ledger after every reconnect |
+| Restricted data reaches a public model (FR-20, proposed) | Disclosure outside the approved boundary | Eligibility filter applied before ranking and to every failover candidate; sensitivity part of the cache key; `RESTRICTED` bypasses the semantic cache; release-blocking negative test |
+| Sensitivity under-classified (FR-20, proposed) | Confidential free text treated as `PUBLIC` | Stated limit: classification is only as good as the pattern detectors; tenant policy can raise the minimum level for a tenant or prompt, never lower it |
+| Latency figures quoted out of context (FR-21, proposed) | Overclaim in review or interview | Report states hardware, JVM, image digests and settings; stub provider only; counts reconciled with the ledger |
 | Console token exposure | A stolen token acts as the operator | Token held in tab memory only (no storage, no cookie); CORS limited to configured origins with no credentials; short-lived tokens from the identity provider in a real deployment |
 
 ## 10. Release Acceptance

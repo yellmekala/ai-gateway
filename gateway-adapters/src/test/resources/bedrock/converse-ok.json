@@ -1,0 +1,5 @@
+{"output":{"message":{"role":"assistant","content":[{"text":"%TEXT%"}]}},
+ "stopReason":"end_turn",
+ "usage":{"inputTokens":%IN%,"outputTokens":%OUT%,"totalTokens":0,"cacheReadInputTokens":%CACHED%},
+ "metrics":{"latencyMs":321},
+ "fieldAddedNextYear":{"x":1}}

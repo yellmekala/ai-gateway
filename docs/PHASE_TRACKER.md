@@ -3,7 +3,8 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-11, end of Phase 10. Test counts are from the last full
+Last updated: 2026-11-12, end of Phase 11 (offline) and Phase 12 build. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
+Previous update: 2026-11-11, end of Phase 10. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -18,15 +19,16 @@ from the real one, the real one is listed.
 | 0 Day-0 spike | per-item commits `Phase 0.1`–`0.9` | 9/9 verified, one partly (Bedrock deferred) | green | n/a: spikes | ✅ |
 | 1 Modules, stub, ledger, idempotency | `phase1` | 8/8 | green | ✅ §1.1–1.4 | ✅ |
 | 2 Prompt registry, outbox | `phase2` | 7/7 | green | ✅ §2.1–2.3 | ✅ |
-| 3 Real provider, cost | `phase3` (to tag) | 8/8, 3.8 run with go-ahead | green | ✅ §3.1–3.4 | ✅ pending your commit |
-| 4 Cache, budget, resilience | `phase4` (to tag) | 11/11, with recorded deviations | green | ✅ §4.1–4.10 | ✅ pending your commit |
-| 5 Masking, risk, privacy, egress, rate limit | `phase5` (to tag) | 8/8, with recorded deviations | green | ✅ §5.1–5.8 | ✅ pending your commit |
-| 6 Evaluation gate | `phase6` (to tag) | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ pending your commit |
-| 7 Streaming lifecycle | `phase7` (to tag) | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ pending your commit |
-| 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` (to tag) | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ pending your commit |
-| 9 Console, ledger explorer, live feed | `phase9` (committed `48a8084`; tag yours) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ |
-| 10 Observability and profiles | `phase10` (to tag) | 7/7 + 10.8, with recorded deviations | green; telemetry job: promtool, amtool, compose | ✅ §10.1–10.7, stub, `run_faults.sh` exit 0 | ✅ pending your commit |
-| 11 Cloud, Bedrock, real consumer; 12 `ops-agent` (separate repo) | — | — | — | — | ⬜ next, on your go; see "Planned, not built" |
+| 3 Real provider, cost | `phase3` ✔ pushed | 8/8, 3.8 run with go-ahead | green | ✅ §3.1–3.4 | ✅ |
+| 4 Cache, budget, resilience | `phase4` ✔ pushed | 11/11, with recorded deviations | green | ✅ §4.1–4.10 | ✅ |
+| 5 Masking, risk, privacy, egress, rate limit | `phase5` ✔ pushed | 8/8, with recorded deviations | green | ✅ §5.1–5.8 | ✅ |
+| 6 Evaluation gate | `phase6` ✔ pushed | 6/6, with recorded deviations | green | ✅ §6.1–6.5, real provider | ✅ |
+| 7 Streaming lifecycle | `phase7` ✔ pushed | 5/5, with recorded deviations | green | ✅ §7.1–7.10, stub plus a live OpenAI capture | ✅ |
+| 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` ✔ pushed | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ |
+| 9 Console, ledger explorer, live feed | `phase9` ✔ pushed (`48a8084`) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ |
+| 10 Observability and profiles | `phase10` ✔ pushed (`bad2dbd`) | 7/7 + 10.8, with recorded deviations | green; telemetry job: promtool, amtool, compose | ✅ §10.1–10.7, stub, `run_faults.sh` exit 0 | ✅ |
+| 11 Cloud, Bedrock, export, consumer | `phase11` (to tag) | 7 items built offline, with recorded deviations | green; 717 run, 3 skipped | ✅ §11.1–11.5, offline | ✅ pending your commit |
+| 12 `ops-agent` (separate repo, `D:\Dev\ops-agent`) | none yet | built, 17 tests + 1 live run | green | ✅ §12 in this tracker; live and recorded-webhook run | ✅ pending its first commit |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -383,7 +385,66 @@ I started (`gw-pg`, `gw-budget-redis`, `gw-cache-redis`, `gw-kafka`) were remove
 
 ---
 
-## Totals at the end of Phase 10
+## Phase 11 — Cloud, Bedrock, export, consumer (built offline)
+
+Recorded 2026-11-12. **Everything here ran offline**: no AWS account, no Bedrock call, no real SMTP. Bedrock ran against a
+fake server whose fixtures were written from the AWS documentation, not recorded; Terraform was validated and planned,
+never applied. The one paid call in this phase is the `ops-agent` live run (Phase 12), about $0.00085 by token count.
+
+| Item | Feature | How it was built | Tests | Manual |
+|---|---|---|---|---|
+| 11.1 | Amazon Bedrock adapter | `BedrockModelProvider` on the AWS SDK v2 `bedrockruntime` Converse API, URL-connection client (Netty, Apache and Apache5 excluded). SDK retry off (`AwsRetryStrategy.doNotRetry()`); `BedrockFailureTranslator` maps SDK errors to `FailureClassification`. Refuses before sending what Converse cannot express (seed, broken turn order). CHAT only, no streaming. `V9` adds `bedrock-nova-micro` (0.000035 / 0.00014 per 1k tokens, `bedrock-list-2024-12`). Profile `bedrock` | `BedrockContractIT` (18, fake server), `BedrockGatewayIT` (2; ledger cost 0.00014) | ✅ §11.1 (fake server); live call **not done** |
+| 11.9 | OpenAI vs Bedrock comparison | `ProviderComparisonRun` reads latency, tokens and cost from the ledger; `ComparisonReport` writes Markdown. Live runs tagged `bedrock` / `openai`, excluded by default | `ComparisonReportTest` (2), `ComparisonHarnessIT` (1, writes `target/comparison/*.md`) | 🧪 harness only; no live comparison figures |
+| 11.2 | Container images | `gateway-api/Dockerfile`, `usage-aggregator/Dockerfile`: layered jar, distroless Java 21 `nonroot`, no shell, graceful shutdown (45 s phase). `image.yml` builds on every push; push to GHCR and cosign keyless signing on manual dispatch only | `docs/evidence/phase11/image-check.txt` (non-root, no shell, readiness 200, SIGTERM drains) | ✅ §11.2 |
+| 11.3-11.7, 11.10-11.11 | AWS reference deployment as Terraform | `infra/terraform`: VPC, ALB, ECS Fargate (desired count 2), RDS PG16 with managed password, two ElastiCache groups, Secrets Manager, task role limited to one Bedrock model, ADOT sidecar to CloudWatch EMF, 4 alarms, GitHub OIDC with a read-only plan role. README: deploy, record, destroy, restore drill, rotation, forced alarms | `terraform validate`; offline plan **64 to add**; CI job `terraform`; manual `infra-plan.yml` | ✅ §11.3 (plan only); **not applied** |
+| 11.12 | Ledger metadata export (ADR-19) | Core `LedgerExportPolicy` (field allow-list from `EventFieldKind`, tenant-prefixed keys, unsafe ids refused) and port `LedgerExportSink`; adapter `S3LedgerExportSink` (SSE AES256 requested); operator endpoints `/api/v1/admin/ledger-exports/{tenantId}` POST/GET/DELETE; audit `LEDGER_EXPORTED`, `LEDGER_EXPORT_PURGED` | `LedgerExportPolicyTest` (14), `ExportIT` (3), `ExportTenantIsolationIT` (2, **release-blocking**) | ✅ §11.4 |
+| 11.8 | Consumer through the gateway | The sibling `reconcile-ai` has no model calls and no git, so a stand-in lives in `examples/sibling-consumer` (Spring AI `ChatModel` over the gateway). Replay returns `replayOf`, no text; reused key with a different body is 422 | `GatewayChatModelTest` (3), `GoldenPathIT` (demo stack); CI job `sibling-consumer` | ✅ §11.5 |
+
+**Deviations in Phase 11:**
+- Offline first, by your choice: no `terraform apply`, no live Bedrock, no AWS spend. The Bedrock fixtures are written from documentation and say so in `src/test/resources/bedrock/README`.
+- MinIO images could not be pulled (Docker Hub and quay.io), so the export tests use `adobe/s3mock:5.2.3`. It echoes the SSE header but does not encrypt: encryption at rest is asserted from the request, not observed.
+- 11.8 uses a stand-in consumer inside this repository, not the sibling repository.
+- ADR-15 leaks found while building the adapter (recorded in `ARCHITECTURE.md`): the SDK retries by default; Bedrock's 408 `ModelTimeoutException` is after-send; the URL connection cannot tell connect from read timeout, so both are after-send; Converse has no seed and needs strict turn order; no streaming; the token estimate uses `o200k_base`.
+- Test infrastructure: the shared test Postgres now allows 400 connections (see `BUGS.md` #37).
+
+**Defects found and fixed** (`BUGS.md` #37–#44): shared-database connection exhaustion in the full build; the AWS SDK retrying by default; an unwanted `apache5-client` on the classpath; a wrong status expectation in a test; an ambiguous overload; the golden path reusing a key with a different body.
+
+**Spend.** $0 for Phase 11 itself. Cumulative about $0.0063 of the $0.05 cap, including the `ops-agent` live run.
+
+**Not done, said plainly.** `terraform apply` and any AWS resource; a live Bedrock call and the live comparison figures; real SMTP; the real sibling repository; encryption observed on a real bucket.
+
+---
+
+## Phase 12 — `ops-agent` (separate repository, `D:\Dev\ops-agent`, not committed)
+
+Alertmanager webhook, a LangChain4j agent with four read-only audited tools, email to the alert's owner. ADR-18: no agent code in this repository.
+
+| Item | Feature | Tests |
+|---|---|---|
+| 12.1 | Webhook intake: bearer token, validation naming fields not values, one run per (fingerprint, startsAt), resolved ignored, `BUSY` when the queue is full | `AlertContractTest` (4, including `recorded-firing.json` and `recorded-resolved.json` captured from a real Alertmanager v0.28.1) |
+| 12.2 | Four read-only tools (`queryPrometheus`, `searchLogs`, `readRunbook`, `checkHealth`), GET-only HTTP, RBAC map, bounded arguments | `ToolRegistryTest` (5, **release-blocking**) |
+| 12.3-12.4 | Run loop on virtual threads, guardrails (steps, tokens, tool calls, deadline) named in the email; audit rows with argument shape only; runbook quoted verbatim in the mail | `GuardrailIT` (8: Postgres and Mailpit in Testcontainers, scripted model) |
+| 12.5 | One live triage run | `LiveTriageIT` (opt-in `openai`): DONE, 5 steps, 4 tool calls, 4809 in / 213 out tokens, about $0.00085 by token count |
+| demo | `deploy/compose.yaml` on the gateway demo network; recorded run through the real Alertmanager: firing and resolved webhooks captured, one triage run (7 steps, 6 tool calls) and one email | `deploy/record-webhooks.sh` |
+
+17 tests in the default build (9 unit, 8 integration). **Defects** (`BUGS.md` #41–#44): LangChain4j's own five-call cap ended a run as `FAILED` before our limits applied; a nested pool submit could deadlock; an empty key matched `@ConditionalOnProperty`; a broken string literal in the mailer.
+**Not done:** a commit (yours), real SMTP, a model other than OpenAI, any write tool (by design).
+
+---
+
+## Totals at the end of Phase 11
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 284 | — |
+| gateway-adapters | 28 | 129 (3 skipped without a key) |
+| gateway-api | 80 | 159 (+ opt-in `LiveRunIT`, `BedrockComparisonIT`, `OpenAiComparisonIT`) |
+| gateway-eval | 5 | — |
+| usage-aggregator | 16 | 16 |
+
+Total **717 run, 3 skipped** (`./mvnw -B -ntp clean install`; the first run failed on connection exhaustion, then `gateway-api` and the rest passed after the fix: 80 + 159, eval 5, aggregator 32; BUILD SUCCESS). New in Phase 11: core +14, adapters IT +18, api unit +2, api IT +8 (+42 on 675). Outside Maven: `terraform validate` and an offline plan (64 to add); `examples/sibling-consumer` 3 unit + `GoldenPathIT`; `ops-agent` 17.
+
+## Totals at the end of Phase 10 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|
@@ -473,16 +534,23 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 | Item | What | Where it is specified | Status |
 |---|---|---|---|
 | 10.8 (last step) | Alert email through a real SMTP server (built against Mailpit in Phase 10) | plan 10.8, credential order | ⬜ needs credentials and your go-ahead |
-| 11.1 | Bedrock adapter spike with contract tests (recorded Converse responses first) | plan 11.1 | ⬜ |
-| 11.2–11.8 | Image, Fargate + ALB, RDS + ElastiCache, Secrets Manager, CloudWatch alarms, teardown, sibling consumer | plan Phase 11 | ⬜ |
-| 11.9 | **PROPOSED** OpenAI vs Bedrock on the same `gateway-eval` set: property pass rate, measured latency and cost | plan 11.9, TDD §15.3, BRD FR-14 | ⬜ |
-| 11.10–11.11 | **PROPOSED** Terraform, GitHub OIDC (no stored keys), deploy, record, destroy | plan 11.10–11.11, TDD §15.4 | ⬜ |
-| 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ⬜ |
-| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ⬜ Phase 10 surfaces now exist (metrics, rules, runbook) |
+| 11.1 | Bedrock adapter spike with contract tests (recorded Converse responses first) | plan 11.1 | ✅ built offline (Phase 11 section above) |
+| 11.2–11.8 | Image, Fargate + ALB, RDS + ElastiCache, Secrets Manager, CloudWatch alarms, teardown, sibling consumer | plan Phase 11 | ✅ built offline (Phase 11 section above) |
+| 11.9 | **PROPOSED** OpenAI vs Bedrock on the same `gateway-eval` set: property pass rate, measured latency and cost | plan 11.9, TDD §15.3, BRD FR-14 | ✅ harness built; live figures not run |
+| 11.10–11.11 | **PROPOSED** Terraform, GitHub OIDC (no stored keys), deploy, record, destroy | plan 11.10–11.11, TDD §15.4 | ✅ plan only, not applied |
+| 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ✅ built, s3mock instead of MinIO |
+| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ✅ built in `D:\\Dev\\ops-agent`, not committed |
+| — | **Queue order:** Phase 11 commit → 13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6. Credential-gated steps do not block. One item green before the next | plan Phase 13, "Implementation order" | ⬜ |
+| 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ⬜ `StreamTimingIT`; start here, about half a day |
+| 13.2 | **PROPOSED** Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ⬜ ADR-20 and test list reviewed before code; `RestrictedNeverReachesPublicModelIT` release-blocking |
+| 13.3 | **PROPOSED** Gatling load test on the stub, figures reconciled with ledger counts, virtual threads on and off | plan 13.3 | ⬜ after 13.1 and 13.2 |
+| 13.4 | **PROPOSED** Helm chart with probes, HPA, PDB and NetworkPolicy, verified on `kind` | plan 13.4 | ⬜ |
+| 13.5 | **PROPOSED** Shared Redis rate limiter as an option behind a core port; failure mode decided in its ADR | plan 13.5 | ⬜ optional |
+| 13.6 | **PROPOSED** README restructure: a summary plus "design decisions to ask me about" | plan 13.6 | ⬜ last, once the figures exist |
 
 **Considered and not scheduled for this repository:** Google ADK (agents are out of scope here; only if a target role asks),
 SageMaker embedding fine-tuning (no corpus; retrieval is not this system's concern, ADR-1), a reranker (same reason),
-Keycloak (JWT validation by issuer and key already exists). Tool calling and agents never run inside the gateway.
+Keycloak (JWT validation by issuer and key already exists), model-graded evaluation (paid API; would be advisory only, never gating promotion; needs a separate go-ahead). Tool calling and agents never run inside the gateway.
 
 ## How to update this file at the end of a phase
 

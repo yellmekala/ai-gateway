@@ -60,6 +60,10 @@
              explicitly. 2.4.0 is the current release on the Spring Boot 3 line. -->
         <resilience4j.version>2.4.0</resilience4j.version>
 
+        <!-- Verified 2026-11-12 on Maven Central (bom maven-metadata release). Phase 11.1, the Bedrock
+             adapter: bedrockruntime with the JDK URL-connection client only; Netty and Apache excluded. -->
+        <aws-sdk.version>2.58.0</aws-sdk.version>
+
         <!-- Plugin versions pinned explicitly: no Boot parent to supply them. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
@@ -70,7 +74,7 @@
              sweep run for minutes and, on their first run, embed a corpus with the real model
              (plan 4.11). Both are excluded by default; run one with -Dit.excludedGroups=none
              -Dit.test=LiveRunIT (or HnswRecallEvalIT) and the key in the environment. -->
-        <it.excludedGroups>openai,sweep</it.excludedGroups>
+        <it.excludedGroups>openai,sweep,bedrock</it.excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -86,6 +90,13 @@
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
                 <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

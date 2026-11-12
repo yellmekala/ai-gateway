@@ -1,0 +1,96 @@
+name: image
+
+# Phase 11.2: build both images on every push and pull request (no push, no registry), and on a manual run publish
+# them to GitHub Container Registry with build provenance and an SBOM, then sign them keylessly with cosign through
+# GitHub's OIDC token. No registry password or signing key is stored anywhere: the job's GITHUB_TOKEN pushes, and
+# the signature is bound to this workflow's identity in the public transparency log.
+#
+# Publishing is manual (workflow_dispatch) on purpose: a pushed image is outward-facing, and the owner decides when.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push to ghcr.io and sign (true) or build only (false)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io, used only when publish is true
+      id-token: write   # keyless cosign signing and provenance attestation
+    strategy:
+      matrix:
+        include:
+          - name: ai-gateway
+            module: gateway-api
+          - name: usage-aggregator
+            module: usage-aggregator
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Package the jar (tests run in the ci workflow)
+        run: ./mvnw -B -ntp -pl ${{ matrix.module }} -am package -DskipTests
+
+      - name: Image name (registry paths must be lower case)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push when publishing)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.module }}/Dockerfile
+          push: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          load: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          tags: ${{ steps.name.outputs.image }}:${{ github.sha }}
+          provenance: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) && 'mode=max' || 'false' }}
+          sbom: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+
+      - name: The image runs as non-root and has no shell
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
+        run: |
+          image=${{ steps.name.outputs.image }}:${{ github.sha }}
+          test "$(docker inspect "$image" --format '{{.Config.User}}')" = "nonroot:nonroot"
+          if docker run --rm --entrypoint sh "$image" -c true 2>/dev/null; then
+            echo "a shell exists in the image" >&2; exit 1
+          fi
+
+      - uses: sigstore/cosign-installer@v3
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+
+      - name: Sign by digest (keyless)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: cosign sign --yes "${{ steps.name.outputs.image }}@${{ steps.build.outputs.digest }}"

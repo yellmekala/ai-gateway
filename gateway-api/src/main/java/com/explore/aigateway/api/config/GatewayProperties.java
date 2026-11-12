@@ -33,6 +33,7 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Routing routing,
                                 @Valid @NotNull Provider provider,
                                 @Valid Openai openai,
+                                @Valid Bedrock bedrock,
                                 @Valid @NotNull Budget budget,
                                 @Valid @NotNull Redis redis,
                                 @Valid @NotNull Cache cache,
@@ -44,7 +45,16 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull DebugCapture debugCapture,
                                 @Valid @NotNull Eval eval,
                                 @Valid @NotNull Streaming streaming,
-                                @Valid @NotNull Outbox outbox) {
+                                @Valid @NotNull Outbox outbox,
+                                @Valid @NotNull Export export) {
+
+    /**
+     * Ledger metadata export to object storage (Phase 11.12, ADR-19). Off by default. {@code endpoint} empty means AWS
+     * S3 for the region; set for MinIO, with {@code pathStyle}. Credentials come from the AWS default chain.
+     */
+    public record Export(boolean enabled, String bucket, String region, String endpoint, boolean pathStyle,
+                         @NotNull Duration timeout, @Min(1) @Max(1000000) int maxRows) {
+    }
 
     /**
      * The outbox relay and its retention (Phase 8). The relay is off unless enabled with a broker address: a
@@ -208,6 +218,14 @@ public record GatewayProperties(@NotBlank String policyVersion,
         public String toString() {
             return "Openai[baseUrl=" + baseUrl + ", apiKey=<redacted>]";
         }
+    }
+
+    /**
+     * Bedrock (Phase 11.1, profile {@code bedrock}). No key: credentials come from the AWS default chain.
+     * {@code endpoint} is empty in a deployment and set to a local fake in tests.
+     */
+    public record Bedrock(@NotBlank String region, String endpoint, @NotNull Duration connectTimeout,
+                          @NotNull Duration readTimeout) {
     }
 
     /**

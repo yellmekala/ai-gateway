@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 next |
+| Status | Design baseline, written before implementation. Built and tagged so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 built offline, uncommitted; Phase 12 in the `ops-agent` repository; Phase 13 proposed |
 
 ---
 
@@ -134,6 +134,8 @@ InvocationStatus  OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTE
                   BUDGET_BLOCKED, RISK_BLOCKED, NOT_SENT, RETRYABLE_FAILURE,
                   PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM,
                   CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE
+                  (+ SENSITIVITY_BLOCKED, proposed in Phase 13.2, §15.9)
+DataSensitivity   PUBLIC, INTERNAL, RESTRICTED (proposed, Phase 13.2)
 ReservationState  RESERVED, SETTLED, RELEASED, UNKNOWN_OUTCOME, EXPIRED
 UsageSource       PROVIDER_REPORTED, ESTIMATED
 ExecutionCertainty EXECUTED, NOT_EXECUTED, UNKNOWN
@@ -416,7 +418,8 @@ ADR-8 events carry no text · ADR-9 outbox before Kafka · ADR-10 two providers 
 ADR-11 Postgres authoritative · ADR-12 post-send timeouts never retried · ADR-13 Spring AI advisors
 are mechanism, not boundary · ADR-14 readiness separate from liveness · ADR-15 leaks documented ·
 **ADR-16 no cross-store atomic transaction** · **ADR-17 core owns ports and policy, adapters live
-outside**. **ADR-18 operational agents are external consumers (proposed)** · **ADR-19 ledger metadata export (proposed)**.
+outside**. **ADR-18 operational agents are external consumers (proposed)** · **ADR-19 ledger metadata export (proposed)** · **ADR-20 data-sensitivity routing refuses rather than
+downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (proposed)**.
 
 ---
 
@@ -454,3 +457,106 @@ gateway and appear in its ledger.
 
 **15.7 Credential order.** Mocks first; real credentials last and only with explicit go-ahead:
 OpenAI key, then SMTP, then AWS. See `IMPLEMENTATION_PLAN.md`.
+
+### Phase 13 — interview-impact hardening (PROPOSED)
+
+Order: 13.1 → 13.6, after Phases 10 and 11 are committed (`IMPLEMENTATION_PLAN.md`). No
+paid API and no cloud resource. None of these items changes the §2 consistency model, the §4 order
+of budget eligibility, cache and reservation, or the post-send retry rule (ADR-12).
+
+**15.8 Stream timing (13.1, FR-19).**
+
+```
+provider send ──► first content chunk ──► terminal (complete | disconnect | overrun | deadline | failure)
+   t0 = nanoTime()     t1 (once)                 t2 (once, the stream's single terminal)
+first_token = t1 − t0       duration = t2 − t0
+```
+
+- *Where.* The stream lifecycle in `gateway-api` (the component that already elects the single
+  terminal) holds `t0`, `t1` and `t2`. `gateway-core` gains a value type `StreamTiming(Long firstTokenNanos,
+  long durationNanos)` with no framework type; the API layer turns it into meters.
+- *Clock.* `System.nanoTime()` only; wall-clock time is never subtracted. `t1` is taken when the bounded
+  reader receives the first non-empty content delta from the provider, not when the client is written to,
+  so the figure is provider plus gateway time and does not depend on the client's network.
+- *Metrics.* `gateway.stream.first_token` and `gateway.stream.duration`, Micrometer timers registered
+  through `InvocationMetrics` with the existing fixed SLO buckets. Tags: `model` (catalogue id) and
+  `outcome` (`InvocationStatus` name), both bounded enumerations. Never tenant, request id or prompt id
+  (`MetricCardinalityTest`). Recorded once, after the ledger row commits, by the same code that publishes
+  the existing invocation metrics. A stream with no first token records `duration` only.
+- *Ledger.* Nullable `first_token_ms INTEGER` on `invocation_ledger` through a Flyway migration on the
+  partitioned parent so existing and future partitions carry it. Written in the same insert as the row;
+  no update path is added. Non-streamed rows leave it null.
+- *Trace.* A span event `first_token` on the existing provider span, no attributes (`TracePrivacyIT`).
+- *Dashboard.* A Grafana panel: `histogram_quantile` p50/p95 of `first_token` by model, over the
+  bucket counters.
+- *Tests.* `StreamTimingIT`: stub delays the first chunk by a configured amount → one first-token sample
+  ≥ delay and `first_token_ms` ≥ delay on the row; client disconnects before any token → no first-token
+  sample, one duration sample, one `PARTIAL_STREAM` or provider-failure row as today.
+
+**15.9 Data-sensitivity routing (13.2, FR-20, ADR-20).**
+
+```
+screen (text as sent) → mask → classify sensitivity → resolve prompt → budget eligibility
+   → cache (key includes level; RESTRICTED skips semantic) → route (filter: model.max ≥ level)
+   → reserve → execute → failover candidates filtered by the same rule → settle → ledger (level only)
+```
+
+- *Core types (`gateway-core`, no framework).*
+  - `enum DataSensitivity { PUBLIC, INTERNAL, RESTRICTED }`, ordered.
+  - `SensitivityClassifier`: a pure function `(DetectionSummary, SensitivityPolicy) → DataSensitivity`.
+    `DetectionSummary` is what Phase 5 already produces: detector type and match count, no values.
+    Default mapping: card number (Luhn), IBAN, national id → `RESTRICTED`; email → `INTERNAL`;
+    nothing detected → `PUBLIC`.
+  - `SensitivityPolicy` per tenant, optionally per prompt: a minimum level. Result =
+    `max(detector level, policy minimum)`. Policy can raise the level, never lower it.
+- *Order.* Classification runs on the detection result immediately after masking, so it sees what the
+  detectors saw before the text was changed, and it runs before the cache so the level is part of the
+  cache key. It reads no text itself.
+- *Catalogue.* Each model gains `max_sensitivity` (Flyway migration; existing rows default to `INTERNAL`,
+  so nothing becomes eligible for `RESTRICTED` by accident). The stub gets a second profile,
+  `stub-private`, declaring `RESTRICTED`, to stand for a model inside the network boundary (a later
+  local Ollama or vLLM adapter, or Bedrock in a private VPC endpoint in Phase 11).
+- *Routing.* `ModelRouter` applies `model.maxSensitivity.compareTo(level) >= 0` as an **eligibility
+  filter**, alongside capability and context limits, **before** any ranking. The fallback candidate list is
+  built from the same filtered set, so failover cannot leave it. The rule lives in core; the advisor and
+  adapter layers do not see it (ADR-13).
+- *Cache.* Exact cache key gains the level. Semantic cache: the level is a filter column inside the
+  vector query, next to the tenant filter and before `ORDER BY`; `RESTRICTED` does not consult or write the
+  semantic cache at all.
+- *Refusal.* No eligible model → new `InvocationStatus.SENSITIVITY_BLOCKED`: typed error code, HTTP 422,
+  one ledger row, no reservation taken (the refusal is decided at routing, before §2 step 7). This needs a
+  row in `FLOWS.md` §10 and a case in `LedgerCompletenessTest`. If every cleared model's breaker is open, the
+  result is the same refusal, never a fallback to an uncleared model.
+- *Evidence.* Ledger column `data_sensitivity` (enum name). Metric tag `sensitivity` on the existing
+  invocation counter is allowed (three values). Outbox event field `dataSensitivity` declared as
+  `ENUM_NAME` in `EventPayloadPolicy` and in `docs/contracts/`. Never a matched value.
+- *Tests.* `SensitivityClassifierTest` (table-driven, core); `SensitivityRoutingIT`;
+  **`RestrictedNeverReachesPublicModelIT` (release-blocking)**: private model's breaker forced open →
+  zero sends on the public stub, one `SENSITIVITY_BLOCKED` row; `SensitivityCacheKeyIT`: an entry stored
+  for `PUBLIC` is never served to a `RESTRICTED` request; ArchUnit unchanged.
+- *Limit.* The level is only as good as the pattern detectors. Free-form confidential text, names and
+  addresses are classed `PUBLIC` unless tenant policy raises the minimum.
+
+**15.10 Load test (13.3, FR-21).** Gatling Java DSL under a Maven `perf` profile, not a module and not a
+deployable. Target: the compose stack with the stub provider at a fixed configured latency. Scenarios:
+exact cache hit, stub miss, budget block, sensitivity block, streaming. Open-model ramp to a stated rate,
+then a steady phase. Outputs: Gatling HTML report plus `docs/evidence/LOAD_TEST.md` with p50/p95/p99, error
+rate, hardware, JVM, image digests and every setting. Validity check: accepted requests in the steady window
+equal ledger rows for the same window. Two runs, `spring.threads.virtual.enabled` true and false, same load.
+
+**15.11 Kubernetes reference manifests (13.4, FR-22).** Helm chart `deploy/helm/ai-gateway`: Deployment
+(non-root, read-only root filesystem, `/tmp` as `emptyDir`, requests and limits), liveness and readiness
+mapped to the existing separate probes (ADR-14), `preStop` and `terminationGracePeriodSeconds` longer than
+the stream deadline so open streams reach their terminal, HPA on CPU, PodDisruptionBudget `minAvailable: 1`,
+NetworkPolicy allowing egress only to Postgres, Redis, Kafka, the identity provider and the provider
+allow-list, secrets only by `secretKeyRef`. Datastores are external values. CI: `helm lint` and
+`kubeconform`. Local verification on `kind`.
+
+**15.12 Shared rate limiter (13.5, FR-23, ADR-21, optional).** `RateLimiterPort` in core; the current
+`TenantRateLimiter` becomes the default local adapter. A Redis adapter runs a Lua token bucket (one script,
+one round trip) on a tenant-namespaced key. Unavailable store → fall back to the local bucket and count the
+fallback (the ADR-21 proposal; rate limiting protects capacity, it is not money, so it does not fail closed
+like the budget). `SharedRateLimitIT` runs three instances on one Redis.
+
+**15.13 README restructure (13.6).** Ten-line summary, then "design decisions to ask me about", each linking
+to its ADR and its test. Done last so it can quote the measured figures from 15.10.

@@ -1,6 +1,6 @@
 # Bugs found and fixed
 
-Every defect found while building and demonstrating Phases 0–10, in one place. The full wording stays where it was first
+Every defect found while building and demonstrating Phases 0–12, in one place. The full wording stays where it was first
 recorded: each phase's "Defects found and fixed" in `PHASE_TRACKER.md`, and "Defects found while writing this guide" in
 `FEATURE_TESTING_GUIDE.md`. This file is the index. Add a row at the end of every phase.
 
@@ -47,8 +47,18 @@ wrong statement.
 | 34 | 10 | code | `GatewayBudgetDenials` never fired for the first denials | The gateway creates a counter series on first use, so it is born at its value with no zero before it; Prometheus 3 does not extrapolate `increase()` to zero, so the increase was 0 | Recording rules count a series that did not exist 2m ago at its whole value (`unless … offset 2m`), else `increase()`; used for budget denials, governance unavailable, cache degraded, dead letters | the "born" series in `gateway.rules.test.yml` | demo |
 | 35 | 10 | test | `LogFormatTest.plainTextOnRequest` passed alone and failed in the full build | Spring Boot does not reconfigure Logback while another open context has it marked initialised, and the test context cache keeps contexts open in the surefire JVM, so the test inherited ECS | `LoggingSystem.cleanUp()` before each start in the test (production runs one application per JVM) | `LogFormatTest` in the full build | test |
 | 36 | 10 | code | A promtool run failed once: an alert's summary showed 1 where 2 was expected | The recording rules were in their own group, and groups are evaluated independently, so an alert could read the previous evaluation's value | Each recording rule moved to the top of the group that reads it (rules in a group run in order) | `gateway.rules.test.yml`, five consecutive passing runs | test |
+| 37 | 11 | test | Full build: `too many clients already` in `CaptureStartupIT`, `ConcurrencyIsolationIT`, `PrometheusEndpointIT`; `OutboxTransactionalIT` failed once | Phase 11 added Spring contexts (export, Bedrock); every cached context keeps a pool of up to 10 on one shared test Postgres with the default 100 connections | The test container starts with `max_connections=400`; `gateway-api` rerun 80 + 159 green | the full build itself | *test* (full build) |
+| 38 | 11 | code | Bedrock calls retried by themselves, so one logical call could be sent twice | The AWS SDK retries by default; ADR-15 says only classified failures retry | `AwsRetryStrategy.doNotRetry()`; the executor decides | `BedrockContractIT` (one request seen per failed call) | *test* |
+| 39 | 11 | setup | An unwanted `apache5-client` on the runtime classpath | Transitive dependency of the SDK | Excluded with Netty and Apache; URL-connection client only | build | *test* |
+| 40 | 11 | code | Bedrock 408 `ModelTimeoutException` could be read as not sent | It arrives after the request was accepted | Translated to after-send: unknown outcome, never retried | `BedrockContractIT` | *test* |
+| 41 | 12 | code | A runaway agent ended `FAILED` instead of `STOPPED (STEPS)` | LangChain4j's `maxSequentialToolsInvocations` (5) fired before the agent's own guardrails | Set above the step limit so our guard decides | `GuardrailIT.stepLimit` | *test* |
+| 42 | 12 | code | A run submitted its agent loop to the same bounded pool as the run: could deadlock | Nested submit to a pool of 2 | The loop runs on its own virtual-thread executor | `GuardrailIT` | review |
+| 43 | 12 | code | The app started with an empty `OPENAI_API_KEY` | `@ConditionalOnProperty` matches an empty value | `@ConditionalOnExpression` on a non-blank key; start fails on the missing bean | `GuardrailIT.noRealModel` | *test* |
+| 44 | 11 | test | Golden path got 422 on the second call | It reused an idempotency key with a different body, which the gateway correctly refuses | The test now asserts `IDEMPOTENCY_KEY_REUSED` | `GoldenPathIT` | *demo* |
 
 Known and not fixed:
+- Phase 11: the S3 export's server-side encryption is requested and asserted from the request; `s3mock` does not encrypt, so encryption at rest is not observed.
+- Phase 11: the Bedrock fixtures were written from the documentation, not recorded; a live call may differ.
 - Phase 8: stopping the aggregator's consumer interrupts its thread, so the Kafka client logs `Failed to close coordinator`
   at ERROR on shutdown. Cosmetic.
 - Phase 9: money is sent as a JSON number, so the browser parses it as a float. It is shown exactly up to 15 significant digits.
@@ -66,3 +76,5 @@ Known and not fixed:
 6. **Stop processes by PID, never by name** (#22, and the Phase 6 disclosure in `PHASE_TRACKER.md`).
 7. **An alert is tested by firing it.** Every rule passed its promtool test; one still never fired against the real gateway,
    because the test series started at zero and real ones do not (#34). The tests now start series the way the gateway does.
+8. **A shared test database has a connection budget.** Each cached Spring context keeps a pool; adding contexts can break unrelated tests (#37). Raise the limit or share contexts, and read the first failure, not the last.
+9. **A library's own cap can pre-empt yours** (#41). Check which limit fires first and that the one you report is yours.

@@ -1,0 +1,8 @@
+package com.explore.aigateway.adapters.provider.bedrock;
+
+/** Bedrock answered and the answer is not a completion. The message is a fixed phrase, never response text. */
+final class BedrockResponseException extends RuntimeException {
+    BedrockResponseException(String reason) {
+        super(reason, null, false, false);
+    }
+}

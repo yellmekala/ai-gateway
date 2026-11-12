@@ -338,6 +338,36 @@ any copy.
 a cross-tenant negative test. It is not a backup and not an audit source of truth; Postgres stays
 authoritative (ADR-11).
 
+## ADR-20 — Data-sensitivity routing refuses rather than downgrades (PROPOSED)
+
+**Decision.** Each request is given a level (`PUBLIC`, `INTERNAL`, `RESTRICTED`) by a pure core function of the
+Phase 5 detection summary (types and counts) and tenant policy. Each catalogue model declares `max_sensitivity`.
+Routing treats `max_sensitivity >= level` as eligibility, before ranking, and builds failover candidates from the
+same filtered set. No eligible model → `SENSITIVITY_BLOCKED`, one ledger row, no reservation.
+
+**Forces.** Regulated tenants need structured identifiers to stay with models inside an approved boundary, and
+the existing failover would otherwise move a request to whatever model is healthy. The detectors already exist and
+the decision is about eligibility, which is core policy (ADR-6, ADR-17). The cache would otherwise serve a
+`PUBLIC` answer to a `RESTRICTED` request and back.
+
+**Cost accepted.** `RESTRICTED` traffic is less available: when the cleared models are down, it is refused.
+Classification inherits the detectors' blind spots, so free-form confidential text is `PUBLIC` unless policy
+raises the minimum. One more ledger status, one more catalogue column, a level in the cache key and no semantic
+cache for `RESTRICTED`. The level is recorded; matched values never are.
+
+## ADR-21 — A shared rate limiter falls back to the local bucket (PROPOSED)
+
+**Decision.** Rate limiting moves behind a core port. The per-replica bucket stays the default. An optional
+Redis token bucket shares a tenant's rate across replicas; when Redis is unavailable it falls back to the local
+bucket and counts the fallback.
+
+**Forces.** With N replicas a tenant reaches about N times its rate. A shared limiter fixes that but puts Redis
+in the request path. Rate limiting protects capacity; it does not spend money, so it is not held to the budget's
+fail-closed rule (ADR-3).
+
+**Cost accepted.** During a Redis outage the old N-times behaviour returns. One extra round trip per request,
+measured in the load test (Phase 13.3) before the option is recommended.
+
 ---
 ## Phase 5 build notes
 
@@ -489,6 +519,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "A budget can never be exceeded" | Under `HARD_STOP` a reservation is granted only if the worst case fits, so completed calls stay within the limit. An unknown outcome is held and later settled at its estimate; what the provider really billed for it is never learned. Windows are fixed, so spend can approach two windows' worth across a boundary. `ALERT_ONLY` does not block at all |
 | "The semantic cache saves N%" or any hit rate | No hit rate is measured on real traffic. The HNSW sweep uses a synthetic corpus embedded by the real model; it measures index recall and latency, not business savings |
 | "Tenant-isolated cache, so safe for any task" | The tenant filter is inside the query and tested, but similarity is not identity. Classification, extraction and reasoning are refused in code (ADR-5) |
+| "Sensitive data never leaves the boundary" (proposed, ADR-20) | Requests with detected structured identifiers are routed only to models declared for their level, including on failover and from the cache, and refused otherwise. Free-form confidential text is not detected and is classed `PUBLIC` unless tenant policy raises the minimum. "Cleared" is a catalogue declaration, not a verification of the model's hosting |
 | Any cost or latency figure | Nothing published until measured in this repository, from its own ledger rows, on stated hardware. |
 | The sibling project's measured savings | Attributed to that project, and left there. |
 

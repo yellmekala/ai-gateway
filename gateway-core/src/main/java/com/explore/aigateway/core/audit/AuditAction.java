@@ -23,5 +23,9 @@ public enum AuditAction {
     /** An evaluation run finished and was stored as promotion evidence (Phase 6). Ids, scores and counts only. */
     EVAL_RUN_RECORDED,
     /** An operator put a poisoned outbox row back in line for the relay (Phase 8). Ids and the last error code. */
-    OUTBOX_EVENT_REQUEUED
+    OUTBOX_EVENT_REQUEUED,
+    /** An operator exported a tenant's ledger metadata to object storage (Phase 11.12). Window, row count, key. */
+    LEDGER_EXPORTED,
+    /** An operator deleted a tenant's ledger exports from object storage (Phase 11.12). Object count only. */
+    LEDGER_EXPORT_PURGED
 }

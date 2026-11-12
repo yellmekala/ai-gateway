@@ -1,0 +1,3 @@
+{"output":{"message":{"role":"assistant","content":[{"text":"%TEXT%"}]}},
+ "stopReason":"max_tokens",
+ "metrics":{"latencyMs":100}}

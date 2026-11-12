@@ -2,6 +2,8 @@ package com.explore.aigateway.api.config;
 
 import com.explore.aigateway.adapters.egress.EgressPolicy;
 import com.explore.aigateway.adapters.persistence.partition.LedgerPartitionMaintenance;
+import com.explore.aigateway.adapters.provider.bedrock.BedrockModelProvider;
+import com.explore.aigateway.adapters.provider.bedrock.BedrockSettings;
 import com.explore.aigateway.adapters.provider.openai.OpenAiModelProvider;
 import com.explore.aigateway.adapters.provider.openai.OpenAiSettings;
 import com.explore.aigateway.adapters.provider.stub.StubModelProvider;
@@ -68,6 +70,25 @@ public class CoreWiring {
         egress.requireAllowed(openai.baseUrl());
         return new OpenAiModelProvider(new OpenAiSettings(openai.baseUrl(), openai.apiKey(), openai.connectTimeout(),
                 openai.readTimeout()));
+    }
+
+    /**
+     * Phase 11.1. Added next to the stub or OpenAI, never instead of them: routing chooses by catalogue row. The
+     * endpoint (derived from the region, or the test fake) passes the same egress check as OpenAI's base URL.
+     */
+    @Bean
+    @Profile("bedrock")
+    ModelProvider bedrockModelProvider(GatewayProperties properties, EgressPolicy egress) {
+        GatewayProperties.Bedrock bedrock = properties.bedrock();
+        if (bedrock == null) {
+            throw new IllegalStateException("profile bedrock needs gateway.bedrock settings");
+        }
+        java.net.URI endpoint = bedrock.endpoint() == null || bedrock.endpoint().isBlank()
+                ? null : java.net.URI.create(bedrock.endpoint());
+        BedrockSettings settings = new BedrockSettings(bedrock.region(), endpoint, bedrock.connectTimeout(),
+                bedrock.readTimeout());
+        egress.requireAllowed(settings.baseUrl());
+        return new BedrockModelProvider(settings);
     }
 
     @Bean

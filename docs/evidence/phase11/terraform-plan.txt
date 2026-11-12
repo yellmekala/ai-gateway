@@ -1,0 +1,70 @@
+# Phase 11.10 offline plan, 2026-11-12T04:47:04Z, Terraform v1.17.2, hashicorp/aws 6.73.0
+
+No AWS account, no credentials (offline_plan = true, ci.tfvars placeholders). Resources:
+
+- aws_cloudwatch_log_group.gateway
+- aws_cloudwatch_log_group.metrics
+- aws_cloudwatch_metric_alarm.budget_denials
+- aws_cloudwatch_metric_alarm.outbox_lag
+- aws_cloudwatch_metric_alarm.provider_error_ratio
+- aws_cloudwatch_metric_alarm.reconcile_stale
+- aws_db_instance.main
+- aws_db_subnet_group.main
+- aws_ecs_cluster.main
+- aws_ecs_service.gateway
+- aws_ecs_task_definition.gateway
+- aws_eip.nat
+- aws_elasticache_replication_group.redis["budget"]
+- aws_elasticache_replication_group.redis["cache"]
+- aws_elasticache_subnet_group.main
+- aws_iam_openid_connect_provider.github[0]
+- aws_iam_role.execution
+- aws_iam_role.github_plan[0]
+- aws_iam_role.task
+- aws_iam_role_policy.execution_secrets
+- aws_iam_role_policy.task_bedrock
+- aws_iam_role_policy.task_metrics
+- aws_iam_role_policy_attachment.execution_managed
+- aws_iam_role_policy_attachment.github_plan_readonly[0]
+- aws_internet_gateway.main
+- aws_lb.main
+- aws_lb_listener.http[0]
+- aws_lb_target_group.gateway
+- aws_nat_gateway.main
+- aws_route_table.private
+- aws_route_table.public
+- aws_route_table_association.private[0]
+- aws_route_table_association.private[1]
+- aws_route_table_association.public[0]
+- aws_route_table_association.public[1]
+- aws_secretsmanager_secret.cache_key
+- aws_secretsmanager_secret.openai_key
+- aws_secretsmanager_secret.redis_url["budget"]
+- aws_secretsmanager_secret.redis_url["cache"]
+- aws_secretsmanager_secret_version.cache_key
+- aws_secretsmanager_secret_version.redis_url["budget"]
+- aws_secretsmanager_secret_version.redis_url["cache"]
+- aws_security_group.alb
+- aws_security_group.data
+- aws_security_group.tasks
+- aws_sns_topic.alarms
+- aws_subnet.private[0]
+- aws_subnet.private[1]
+- aws_subnet.public[0]
+- aws_subnet.public[1]
+- aws_vpc.main
+- aws_vpc_security_group_egress_rule.alb_to_tasks["8080"]
+- aws_vpc_security_group_egress_rule.alb_to_tasks["9464"]
+- aws_vpc_security_group_egress_rule.tasks_db
+- aws_vpc_security_group_egress_rule.tasks_https
+- aws_vpc_security_group_egress_rule.tasks_redis
+- aws_vpc_security_group_ingress_rule.alb_in["203.0.113.10/32"]
+- aws_vpc_security_group_ingress_rule.data_from_tasks["5432"]
+- aws_vpc_security_group_ingress_rule.data_from_tasks["6379"]
+- aws_vpc_security_group_ingress_rule.tasks_from_alb["8080"]
+- aws_vpc_security_group_ingress_rule.tasks_from_alb["9464"]
+- random_bytes.cache_key
+- random_password.redis["budget"]
+- random_password.redis["cache"]
+
+Plan: 64 to add, 0 to change, 0 to destroy.
