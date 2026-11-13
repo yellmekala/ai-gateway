@@ -34,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Metric cardinality is bounded by construction (10.1, release-blocking)")
 class MetricCardinalityTest {
 
-    private static final Set<String> ALLOWED_LABELS = Set.of("provider", "model", "status", "task_class", "tier");
+    private static final Set<String> ALLOWED_LABELS = Set.of("provider", "model", "status", "task_class", "tier",
+            "outcome");
     private static final List<String> FORBIDDEN_LABELS = List.of("tenant", "tenantid", "tenant_id", "subject", "user",
             "correlation_id", "correlationid", "request_id", "requestid", "idempotency_key", "prompt", "prompt_id",
             "promptid", "invocation_id", "id");
@@ -135,6 +136,35 @@ class MetricCardinalityTest {
             assertFalse(name.contains("cost") || name.contains("usd") || name.contains("money"),
                     "a cost meter exists: " + name);
         }
+    }
+
+    @Test
+    @DisplayName("stream timers (13.1): labels model and outcome only, models capped, a thousand tenants add no series")
+    void streamTimersAreBounded() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        InvocationMetrics metrics = new InvocationMetrics(registry, 3);
+        for (int i = 0; i < 1_000; i++) {
+            for (InvocationStatus status : InvocationStatus.values()) {
+                metrics.streamEnded("model-" + (i % 50), status, i % 2 == 0 ? 120 : null, 900);
+            }
+        }
+        metrics.streamEnded("tenant-a/secret-prompt-text", InvocationStatus.OK, 5, 10);
+        metrics.streamEnded(null, InvocationStatus.NOT_SENT, null, 0);
+
+        Set<String> models = new HashSet<>();
+        for (String name : List.of(InvocationMetrics.STREAM_FIRST_TOKEN, InvocationMetrics.STREAM_DURATION)) {
+            for (Meter meter : registry.find(name).meters()) {
+                Set<String> keys = new HashSet<>();
+                meter.getId().getTags().forEach(t -> keys.add(t.getKey()));
+                assertEquals(Set.of("model", "outcome"), keys, name + " has labels " + keys);
+                models.add(meter.getId().getTag("model"));
+                assertTrue(InvocationStatus.valueOf(meter.getId().getTag("outcome")) != null);
+            }
+        }
+        assertTrue(models.size() <= 5, "at most the ceiling, 'other' and 'none', saw " + models);
+        assertFalse(models.contains("tenant-a/secret-prompt-text"));
+        int series = registry.find(InvocationMetrics.STREAM_DURATION).timers().size();
+        assertTrue(series <= 5 * InvocationStatus.values().length, "series bounded by models x outcomes: " + series);
     }
 
     @Test

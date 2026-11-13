@@ -170,7 +170,8 @@ class PayloadLeakageIT extends AbstractApiIT {
             String rows = String.join("\n", jdbc.queryForList(
                     "SELECT row_to_json(t)::text FROM " + table + " t WHERE tenant_id = ?", String.class, tenant));
             assertFalse(rows.isEmpty() && table.equals("invocation_ledger"), "the ledger has rows for this tenant");
-            assertNoSecretIn("table " + table, rows);
+            assertNoSecretIn("table " + table + " row(s) " + rows.lines()
+                    .filter(r -> SECRETS.stream().anyMatch(r::contains)).toList(), rows);
         }
     }
 

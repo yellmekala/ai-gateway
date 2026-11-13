@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-12, end of Phase 11 (offline) and Phase 12 build. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
+Last updated: 2026-11-13, Phase 13.1 built (uncommitted) on top of Phase 11 (committed, tag `phase11`) and Phase 12. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
 Previous update: 2026-11-11, end of Phase 10. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
@@ -436,13 +436,13 @@ Alertmanager webhook, a LangChain4j agent with four read-only audited tools, ema
 
 | Module | Unit | Integration |
 |---|---|---|
-| gateway-core | 284 | — |
+| gateway-core | 285 | — |
 | gateway-adapters | 28 | 129 (3 skipped without a key) |
-| gateway-api | 80 | 159 (+ opt-in `LiveRunIT`, `BedrockComparisonIT`, `OpenAiComparisonIT`) |
+| gateway-api | 81 | 162 (+ opt-in `LiveRunIT`, `BedrockComparisonIT`, `OpenAiComparisonIT`) |
 | gateway-eval | 5 | — |
 | usage-aggregator | 16 | 16 |
 
-Total **717 run, 3 skipped** (`./mvnw -B -ntp clean install`; the first run failed on connection exhaustion, then `gateway-api` and the rest passed after the fix: 80 + 159, eval 5, aggregator 32; BUILD SUCCESS). New in Phase 11: core +14, adapters IT +18, api unit +2, api IT +8 (+42 on 675). Outside Maven: `terraform validate` and an offline plan (64 to add); `examples/sibling-consumer` 3 unit + `GoldenPathIT`; `ops-agent` 17.
+Total **722 run, 3 skipped** (after 13.1; Phase 11 figure was 717) (`./mvnw -B -ntp clean install`; the first run failed on connection exhaustion, then `gateway-api` and the rest passed after the fix: 80 + 159, eval 5, aggregator 32; BUILD SUCCESS). New in Phase 11: core +14, adapters IT +18, api unit +2, api IT +8 (+42 on 675). Outside Maven: `terraform validate` and an offline plan (64 to add); `examples/sibling-consumer` 3 unit + `GoldenPathIT`; `ops-agent` 17.
 
 ## Totals at the end of Phase 10 (previous)
 
@@ -541,7 +541,7 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 | 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ✅ built, s3mock instead of MinIO |
 | Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ✅ built in `D:\\Dev\\ops-agent`, not committed |
 | — | **Queue order:** Phase 11 commit → 13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6. Credential-gated steps do not block. One item green before the next | plan Phase 13, "Implementation order" | ⬜ |
-| 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ⬜ `StreamTimingIT`; start here, about half a day |
+| 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ✅ built, uncommitted: timers `gateway_stream_first_token` and `gateway_stream_duration` (labels `model`, `outcome`), `first_token_ms` (V10), span event `first_token`, Grafana panel; `StreamTimingIT` 3, `MetricCardinalityTest` +1; real capture in `docs/evidence/phase13/stream-timing.md`; no figure published (13.3). Found and fixed BUGS #45–#47 |
 | 13.2 | **PROPOSED** Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ⬜ ADR-20 and test list reviewed before code; `RestrictedNeverReachesPublicModelIT` release-blocking |
 | 13.3 | **PROPOSED** Gatling load test on the stub, figures reconciled with ledger counts, virtual threads on and off | plan 13.3 | ⬜ after 13.1 and 13.2 |
 | 13.4 | **PROPOSED** Helm chart with probes, HPA, PDB and NetworkPolicy, verified on `kind` | plan 13.4 | ⬜ |

@@ -164,6 +164,14 @@ public final class InvocationTracing {
             }
         }
 
+        /**
+         * Plan 13.1: an event named {@code first_token} at the moment the first content chunk arrived. No attributes:
+         * the event's own timestamp is the timing.
+         */
+        public void firstToken(long epochMillis) {
+            span.event("first_token", epochMillis, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
         /** The call ended with an exception: a refusal before any row, or after one. Server errors mark the span. */
         public void failed(RuntimeException e) {
             boolean serverError = !(e instanceof GatewayException g) || g.status().is5xxServerError();

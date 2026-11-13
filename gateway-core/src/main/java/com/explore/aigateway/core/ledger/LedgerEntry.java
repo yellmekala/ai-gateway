@@ -46,7 +46,8 @@ public record LedgerEntry(UUID id,
                           ExecutionCertainty executionCertainty,
                           UUID reservationId,
                           RetentionClass retentionClass,
-                          Instant createdAt) {
+                          Instant createdAt,
+                          Integer firstTokenMs) {
 
     public LedgerEntry {
         Objects.requireNonNull(id, "id");
@@ -63,8 +64,30 @@ public record LedgerEntry(UUID id,
         if (gatewayLatencyMs < 0) {
             throw new IllegalArgumentException("gatewayLatencyMs cannot be negative");
         }
+        if (firstTokenMs != null && firstTokenMs < 0) {
+            throw new IllegalArgumentException("firstTokenMs cannot be negative");
+        }
         if (resolvedPromptHash != null && resolvedPromptHash.length() != 64) {
             throw new IllegalArgumentException("resolvedPromptHash must be a SHA-256 hex digest");
         }
+    }
+
+    /**
+     * A row with no first-token time: every non-streamed path, and a stream that ended before its first content
+     * chunk (plan 13.1).
+     */
+    public LedgerEntry(UUID id, String tenantId, String subject, UUID correlationId, String idempotencyKey,
+                       TaskClass taskClass, InvocationStatus status, String modelKey, String provider,
+                       String routingReason, boolean fallback, String promptId, Integer promptVersion,
+                       String resolvedPromptHash, String policyVersion, Integer inputTokens, Integer outputTokens,
+                       Integer cachedInputTokens, UsageSource usageSource, BigDecimal estimatedCostUsd,
+                       BigDecimal actualCostUsd, String pricingVersion, String region, int gatewayLatencyMs,
+                       Integer providerLatencyMs, String cacheTier, ExecutionCertainty executionCertainty,
+                       UUID reservationId, RetentionClass retentionClass, Instant createdAt) {
+        this(id, tenantId, subject, correlationId, idempotencyKey, taskClass, status, modelKey, provider,
+                routingReason, fallback, promptId, promptVersion, resolvedPromptHash, policyVersion, inputTokens,
+                outputTokens, cachedInputTokens, usageSource, estimatedCostUsd, actualCostUsd, pricingVersion, region,
+                gatewayLatencyMs, providerLatencyMs, cacheTier, executionCertainty, reservationId, retentionClass,
+                createdAt, null);
     }
 }

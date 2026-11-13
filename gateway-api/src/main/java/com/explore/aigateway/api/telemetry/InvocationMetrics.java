@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * double, and money is never a double here. Cost per tenant per model is read from the rollups.
  */
 @Component
-public class InvocationMetrics implements LedgerCommitListener {
+public class InvocationMetrics implements LedgerCommitListener, StreamTimings {
 
     public static final String INVOCATIONS = "gateway.invocations";
     public static final String DURATION = "gateway.invocation.duration";
@@ -41,6 +41,10 @@ public class InvocationMetrics implements LedgerCommitListener {
     public static final String OUTPUT_TOKENS = "gateway.tokens.output";
     public static final String CACHE_HITS = "gateway.cache.hits";
     public static final String CACHE_DEGRADED = "gateway.cache.degraded";
+    /** Plan 13.1: provider send to the first content chunk of a stream. Labels {@code model}, {@code outcome}. */
+    public static final String STREAM_FIRST_TOKEN = "gateway.stream.first_token";
+    /** Plan 13.1: provider send to the terminal of a stream. Labels {@code model}, {@code outcome}. */
+    public static final String STREAM_DURATION = "gateway.stream.duration";
 
     /** The label value when no model or provider was involved: a risk block, no eligible model. */
     public static final String NONE = "none";
@@ -99,6 +103,22 @@ public class InvocationMetrics implements LedgerCommitListener {
         } else if (tier != null && CACHE_HIT.contains(row.status())) {
             meters.counter(CACHE_HITS, "tier", tier.name()).increment();
         }
+    }
+
+    /**
+     * Plan 13.1. Two labels only: {@code model} (catalogue id, bounded like every model label) and {@code outcome}
+     * (the row's status, an enum). A stream that never produced a token records its duration and no first-token
+     * sample. Same buckets as the invocation timers; no figure is published from these until measured (13.3).
+     */
+    @Override
+    public void streamEnded(String modelKey, InvocationStatus outcome, Integer firstTokenMs, int durationMs) {
+        Tags tags = Tags.of("model", modelKey == null ? NONE : models.valueOf(modelKey), "outcome", outcome.name());
+        if (firstTokenMs != null) {
+            timer(STREAM_FIRST_TOKEN, "Stream time from provider send to the first content chunk", tags)
+                    .record(firstTokenMs, TimeUnit.MILLISECONDS);
+        }
+        timer(STREAM_DURATION, "Stream time from provider send to its terminal", tags)
+                .record(Math.max(0, durationMs), TimeUnit.MILLISECONDS);
     }
 
     private Timer timer(String name, String description, Tags tags) {

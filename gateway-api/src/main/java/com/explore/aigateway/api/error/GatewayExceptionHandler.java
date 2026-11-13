@@ -143,10 +143,12 @@ public class GatewayExceptionHandler {
     }
 
     /**
-     * The client went away from an open stream (a closed console tab, a reconnect). Nobody is left to answer, so
+     * The client went away from an open stream (a closed console tab, a reconnect, a curl that timed out; the socket write
+     * then fails with a plain IOException, found in plan 13.1's capture). Nobody is left to answer, so
      * nothing is written and nothing is logged as an error: it is the normal end of a live feed.
      */
-    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    @ExceptionHandler({org.springframework.web.context.request.async.AsyncRequestNotUsableException.class,
+            java.io.IOException.class})
     void clientGone(Exception ex) {
         log.debug("Stream client disconnected ({})", ex.getClass().getSimpleName());
     }

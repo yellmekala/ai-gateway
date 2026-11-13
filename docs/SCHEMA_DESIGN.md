@@ -26,6 +26,7 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 | `V5` | 5 | `security_audit` |
 | `V6` | 6 | `eval_case`, `eval_run` |
 | `V7` | 8 | outbox publish markers, DLQ tracking |
+| `V10` | 13.1 | `invocation_ledger.first_token_ms` (nullable, checked non-negative); V8 and V9 are listed in the migration folder |
 
 Migrations are never edited after CI has applied them. A correction ships as a new version.
 
@@ -62,6 +63,7 @@ CREATE TABLE invocation_ledger (
     region                VARCHAR(32),
     gateway_latency_ms    INTEGER       NOT NULL,
     provider_latency_ms   INTEGER,
+    first_token_ms        INTEGER,   -- V10 (13.1): streams only; provider send to first content chunk; NULL when none arrived
     cache_tier            VARCHAR(16),                    -- NONE | L1 | L2 | SEMANTIC
     execution_certainty   VARCHAR(16)   NOT NULL,         -- EXECUTED | NOT_EXECUTED | UNKNOWN
     reservation_id        UUID,

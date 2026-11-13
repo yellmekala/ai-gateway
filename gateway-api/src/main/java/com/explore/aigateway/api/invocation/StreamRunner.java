@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -46,9 +47,15 @@ final class StreamRunner {
     private static final Duration JOIN_WAIT = Duration.ofSeconds(2);
     private static final Duration INTERRUPT_WAIT = Duration.ofMillis(500);
 
-    /** What the settlement needs. The text is held once, here, bounded by the configured cap. */
+    /**
+     * What the settlement needs. The text is held once, here, bounded by the configured cap.
+     * <p>
+     * Timing (plan 13.1), monotonic: {@code providerMillis} is from provider send to the terminal (the stream's
+     * duration); {@code firstTokenMillis} is from provider send to the first content chunk received, and null when
+     * the stream ended before one arrived.
+     */
     record Result(StreamLifecycle.Terminal terminal, String text, int chunks, UsageReport usage,
-                  FinishReason finishReason, int providerMillis) {
+                  FinishReason finishReason, int providerMillis, Integer firstTokenMillis) {
 
         @Override
         public String toString() {
@@ -83,13 +90,16 @@ final class StreamRunner {
             } catch (IOException clientGone) {
                 // Gone before the provider was asked: nothing was sent, so the reservation is released.
                 life.terminate(FailureClassification.notSent("client left before the stream started"));
-                return new Result(life.terminal(), "", 0, null, null, 0);
+                return new Result(life.terminal(), "", 0, null, null, 0, null);
             }
         }
         StreamBuffer buffer = new StreamBuffer(config.bufferChunks());
         AtomicReference<Runnable> cancel = new AtomicReference<>();
         AtomicReference<Throwable> providerError = new AtomicReference<>();
         AtomicBoolean providerCompleted = new AtomicBoolean();
+        // Zero until the first content chunk; System.nanoTime() can be any value, so "set" is a separate flag.
+        AtomicLong firstChunkAt = new AtomicLong();
+        AtomicBoolean firstChunkSeen = new AtomicBoolean();
 
         StreamListener listener = new StreamListener() {
             @Override
@@ -102,8 +112,13 @@ final class StreamRunner {
 
             @Override
             public void onChunk(String text) {
+                long received = System.nanoTime();
                 if (life.accept(text) != StreamLifecycle.Accepted.YES) {
+                    // Arrived after the stream ended (a client gone, a deadline): not this stream's first token.
                     return;
+                }
+                if (text != null && !text.isEmpty() && firstChunkSeen.compareAndSet(false, true)) {
+                    firstChunkAt.set(received);
                 }
                 try {
                     if (!buffer.offer(text, config.overrunWait())) {
@@ -140,6 +155,7 @@ final class StreamRunner {
             }
         };
 
+        long sent = System.nanoTime();
         Thread producer = Thread.ofVirtual().name("stream-provider").start(() -> {
             try {
                 provider.stream(request, listener);
@@ -170,8 +186,10 @@ final class StreamRunner {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
-        int millis = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - start) / 1_000_000);
-        return new Result(end, life.text(), life.chunks(), life.usage(), life.finishReason(), millis);
+        int millis = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - sent) / 1_000_000);
+        Integer firstToken = firstChunkSeen.get()
+                ? (int) Math.min(Integer.MAX_VALUE, Math.max(0, firstChunkAt.get() - sent) / 1_000_000) : null;
+        return new Result(end, life.text(), life.chunks(), life.usage(), life.finishReason(), millis, firstToken);
     }
 
     private void write(StreamSink sink, StreamLifecycle life, StreamBuffer buffer,

@@ -4,6 +4,7 @@ import com.explore.aigateway.api.config.GatewayProperties;
 import com.explore.aigateway.api.error.GatewayException;
 import com.explore.aigateway.api.resilience.ModelGuards;
 import com.explore.aigateway.api.telemetry.InvocationTracing;
+import com.explore.aigateway.api.telemetry.StreamTimings;
 import com.explore.aigateway.core.budget.BudgetGate;
 import com.explore.aigateway.core.budget.BudgetUsage;
 import com.explore.aigateway.core.budget.GovernanceUnavailableException;
@@ -117,15 +118,17 @@ public class InvocationService {
     private final String policyVersion;
     private final Governance g;
     private final InvocationTracing tracing;
+    private final StreamTimings streamTimings;
 
     @Autowired
     public InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy,
                              LedgerStore ledgerStore, OutboxStore outboxStore, PromptStore promptStore,
                              ModelRouter router, ProviderRegistry providers, ProviderExecutor executor,
                              TokenEstimator estimator, TransactionOperations transactions, Clock clock,
-                             GatewayProperties properties, Governance governance, InvocationTracing tracing) {
+                             GatewayProperties properties, Governance governance, InvocationTracing tracing,
+                             StreamTimings streamTimings) {
         this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
-                estimator, transactions, clock, properties.policyVersion(), governance, tracing);
+                estimator, transactions, clock, properties.policyVersion(), governance, tracing, streamTimings);
     }
 
     InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy, LedgerStore ledgerStore,
@@ -140,6 +143,16 @@ public class InvocationService {
                       OutboxStore outboxStore, PromptStore promptStore, ModelRouter router, ProviderRegistry providers,
                       ProviderExecutor executor, TokenEstimator estimator, TransactionOperations transactions,
                       Clock clock, String policyVersion, Governance governance, InvocationTracing tracing) {
+        this(idempotencyStore, idempotencyPolicy, ledgerStore, outboxStore, promptStore, router, providers, executor,
+                estimator, transactions, clock, policyVersion, governance, tracing, StreamTimings.NONE);
+    }
+
+    InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy, LedgerStore ledgerStore,
+                      OutboxStore outboxStore, PromptStore promptStore, ModelRouter router, ProviderRegistry providers,
+                      ProviderExecutor executor, TokenEstimator estimator, TransactionOperations transactions,
+                      Clock clock, String policyVersion, Governance governance, InvocationTracing tracing,
+                      StreamTimings streamTimings) {
+        this.streamTimings = streamTimings;
         this.idempotencyStore = idempotencyStore;
         this.idempotencyPolicy = idempotencyPolicy;
         this.ledgerStore = ledgerStore;
@@ -523,7 +536,14 @@ public class InvocationService {
                 UsageAttribution usage = UsageAttribution.forOutcome(held.routed(), decision.certainty(),
                         result.usage(), result.text(), estimator);
                 UUID ledgerId = finish(held.call(), decision.status(), decision.certainty(),
-                        route.withReason(decision.reason()), usage, null, reservation, result.providerMillis());
+                        route.withReason(decision.reason()), usage, null, reservation, result.providerMillis(),
+                        reservation == null ? null : reservation.id(), result.firstTokenMillis());
+                // Plan 13.1: timed once, from the terminal that wrote the row, after it committed.
+                streamTimings.streamEnded(modelKey(), decision.status(), result.firstTokenMillis(),
+                        result.providerMillis());
+                if (result.firstTokenMillis() != null) {
+                    span.firstToken(clock.millis() - result.providerMillis() + result.firstTokenMillis());
+                }
                 log.info("Invocation {} stream ended {} ({}) after {} chunk(s) on {}", held.call().correlationId(),
                         decision.status(), result.terminal().end(), result.chunks(), modelKey());
                 return new StreamOutcome(ledgerId, held.call().correlationId(), decision.status(), usage.asReport(),
@@ -724,7 +744,7 @@ public class InvocationService {
         UUID ledgerId = UUID.randomUUID();
         Call call = new Call(tenant, key, command, originalPrompt, correlationId, started, span);
         LedgerEntry row = entry(ledgerId, call, InvocationStatus.IDEMPOTENT_REPLAY, ExecutionCertainty.NOT_EXECUTED,
-                originalRoute, UsageAttribution.notCharged(), null, null, null);
+                originalRoute, UsageAttribution.notCharged(), null, null, null, null);
         tracing.step("gateway.ledger.write", () -> {
             transactions.executeWithoutResult(tx -> {
                 ledgerStore.append(row);
@@ -740,7 +760,14 @@ public class InvocationService {
     private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
                         UsageAttribution usage, String cacheTier, Reservation reservation, Integer providerMs) {
         return finish(call, status, certainty, route, usage, cacheTier, reservation, providerMs,
-                reservation == null ? null : reservation.id());
+                reservation == null ? null : reservation.id(), null);
+    }
+
+    private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
+                        UsageAttribution usage, String cacheTier, Reservation reservation, Integer providerMs,
+                        UUID reservationIdOnRow) {
+        return finish(call, status, certainty, route, usage, cacheTier, reservation, providerMs, reservationIdOnRow,
+                null);
     }
 
     /**
@@ -750,10 +777,10 @@ public class InvocationService {
      */
     private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
                         UsageAttribution usage, String cacheTier, Reservation reservation, Integer providerMs,
-                        UUID reservationIdOnRow) {
+                        UUID reservationIdOnRow, Integer firstTokenMs) {
         UUID ledgerId = UUID.randomUUID();
         LedgerEntry row = entry(ledgerId, call, status, certainty, route, usage, cacheTier, providerMs,
-                reservationIdOnRow);
+                reservationIdOnRow, firstTokenMs);
         Instant now = clock.instant();
         AtomicReference<BudgetUsage> after = new AtomicReference<>();
         tracing.step("gateway.ledger.write", () -> writeRow(call, row, certainty, usage, reservation, ledgerId, now,
@@ -802,7 +829,7 @@ public class InvocationService {
 
     private LedgerEntry entry(UUID ledgerId, Call call, InvocationStatus status, ExecutionCertainty certainty,
                               Route route, UsageAttribution usage, String cacheTier, Integer providerMs,
-                              UUID reservationId) {
+                              UUID reservationId, Integer firstTokenMs) {
         return new LedgerEntry(ledgerId, call.tenant().tenantId(), call.tenant().subject(), call.correlationId(),
                 call.key(), call.command().taskClass(), status,
                 route.modelKey(), route.provider(), route.reason(), route.fallback(),
@@ -810,7 +837,7 @@ public class InvocationService {
                 usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(), usage.source(),
                 usage.estimatedCostUsd(), usage.actualCostUsd(), usage.pricingVersion(), usage.region(),
                 millisSince(call.started()), providerMs, cacheTier, certainty, reservationId, RetentionClass.STANDARD,
-                clock.instant());
+                clock.instant(), firstTokenMs);
     }
 
     private static GatewayException failureResponse(FailureClassification c, UUID correlationId, UUID ledgerId) {

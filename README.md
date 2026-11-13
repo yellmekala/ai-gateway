@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images) and uncommitted; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing) built and uncommitted.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the

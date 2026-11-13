@@ -80,4 +80,28 @@ class BackpressureTest {
     void needsASlot() {
         assertThrows(IllegalArgumentException.class, () -> new StreamBuffer(0));
     }
+
+    @Test
+    @DisplayName("a writer waiting out a long heartbeat is woken when the producer finishes, not after the interval")
+    void producerDoneWakesTheWaitingWriter() throws Exception {
+        StreamBuffer buffer = new StreamBuffer(4);
+        assertTrue(buffer.offer("last", SHORT));
+        assertEquals("last", buffer.poll(SHORT));
+        Thread producer = new Thread(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            buffer.producerDone();
+        });
+        long start = System.nanoTime();
+        producer.start();
+        assertNull(buffer.poll(Duration.ofSeconds(30)), "the wake-up is not a chunk");
+        long waitedMs = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(buffer.drained());
+        assertTrue(waitedMs < 5_000, "woken by the producer, waited " + waitedMs + " ms of a 30 s interval");
+        assertEquals(0, buffer.size());
+        assertEquals(4, buffer.capacity());
+    }
 }

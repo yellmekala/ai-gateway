@@ -2,7 +2,7 @@
 
 > Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12, Phase 13) are planned additions, not yet part of the approved scope or built.
 
-**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and uncommitted (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. The PROPOSED Phase 13 is not started. The
+**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and committed (tag `phase11`) (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. Phase 13.1 (stream timing) is built and uncommitted; 13.2 to 13.6 are not started. The
 per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
 
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says

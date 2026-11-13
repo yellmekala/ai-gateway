@@ -1895,6 +1895,33 @@ Spring contexts to one shared test Postgres. Raised to 400 connections; `gateway
 
 **Spend.** None in this section. **Not re-checked:** `verify_guide.sh` was not re-run.
 
+### 13.1 Stream time to first token and duration (real capture)
+
+Two timers, `gateway_stream_first_token_seconds` and `gateway_stream_duration_seconds`, with labels `model` and `outcome` only, recorded once from the
+terminal that writes the ledger row. The row gains `first_token_ms` (V10). The invocation span gets an event `first_token` with no attributes. A Grafana panel
+shows p50 and p95 by model. Full capture: `docs/evidence/phase13/stream-timing.md` (jar, production heartbeat, stub provider).
+
+```
+ idempotency_key |     status     | provider_latency_ms | first_token_ms
+ ttft-0001       | OK             |                1251 |            410
+ ttft-0002       | PARTIAL_STREAM |                3016 |           1508
+gateway_stream_first_token_seconds_count{model="stub-echo",outcome="OK"} 1
+gateway_stream_duration_seconds_count{model="stub-echo",outcome="PARTIAL_STREAM"} 1
+```
+
+These are stub timings. They prove the meters and the column work; no gateway latency figure is published until 13.3 measures one.
+
+**Interview takeaway.** "I measured the shipped jar, not just the tests, and the first capture showed a 1.2-second stream taking 6.2 seconds.
+The writer waited out the 5-second heartbeat after the provider finished. The tests used a 200 ms heartbeat, so they could not see it. A new
+unit test wakes the writer when the producer is done." A timer is only useful if the thing it times is right.
+
+### Defects found in 13.1
+
+`BUGS.md` #45 (a chunk after the end counted as a first token), #46 (every stream ended up to one heartbeat late), #47 (a gone client logged at ERROR).
+Two tests failed once in full builds and passed alone and on rerun (`PayloadLeakageIT`, `ConcurrencyIsolationIT.overflowFailsOver`); recorded in BUGS as known flaky, with a message that now names the matching row.
+
+**Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
+
 ### Phase 12 pointer
 
 The incident-triage agent lives in `D:\Dev\ops-agent` (ADR-18). Its evidence: `docs/evidence/live-triage.md` there and the tracker's Phase 12 table here.

@@ -66,6 +66,7 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
     private String region;
     private int gatewayLatencyMs;
     private Integer providerLatencyMs;
+    private Integer firstTokenMs;
     private String cacheTier;
     @Enumerated(EnumType.STRING)
     private ExecutionCertainty executionCertainty;
@@ -104,6 +105,7 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
         row.region = e.region();
         row.gatewayLatencyMs = e.gatewayLatencyMs();
         row.providerLatencyMs = e.providerLatencyMs();
+        row.firstTokenMs = e.firstTokenMs();
         row.cacheTier = e.cacheTier();
         row.executionCertainty = e.executionCertainty();
         row.reservationId = e.reservationId();
@@ -116,7 +118,7 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
                 modelKey, provider, routingReason, fallback, promptId, promptVersion, resolvedPromptHash,
                 policyVersion, inputTokens, outputTokens, cachedInputTokens, usageSource, estimatedCostUsd,
                 actualCostUsd, pricingVersion, region, gatewayLatencyMs, providerLatencyMs, cacheTier,
-                executionCertainty, reservationId, retentionClass, createdAt);
+                executionCertainty, reservationId, retentionClass, createdAt, firstTokenMs);
     }
 
     @Override

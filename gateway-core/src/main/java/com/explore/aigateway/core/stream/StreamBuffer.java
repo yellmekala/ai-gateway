@@ -17,6 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class StreamBuffer {
 
+    /** Wakes a waiting {@link #poll} when the producer finishes; compared by identity, never delivered as a chunk. */
+    @SuppressWarnings("StringOperationCanBeSimplified")
+    private static final String END = new String("<end>");
+
     private final BlockingQueue<String> queue;
     private final AtomicBoolean producerDone = new AtomicBoolean();
 
@@ -34,24 +38,28 @@ public final class StreamBuffer {
 
     /** The next chunk, or null if none arrived within {@code wait}. */
     public String poll(Duration wait) throws InterruptedException {
-        return queue.poll(wait.toNanos(), TimeUnit.NANOSECONDS);
+        String next = queue.poll(wait.toNanos(), TimeUnit.NANOSECONDS);
+        return next == END ? null : next;
     }
 
     /** Called once by the producer when it will offer nothing more, whatever the reason. */
     public void producerDone() {
         producerDone.set(true);
+        // Without this the writer sleeps out its whole heartbeat interval after the last chunk (plan 13.1 found it:
+        // a stream ended up to one heartbeat late). If the queue is full the writer is not waiting, so nothing is lost.
+        queue.offer(END);
     }
 
     /** True when the producer has finished and every chunk it offered has been taken. */
     public boolean drained() {
-        return producerDone.get() && queue.isEmpty();
+        return producerDone.get() && (queue.isEmpty() || (queue.size() == 1 && queue.peek() == END));
     }
 
     public int size() {
-        return queue.size();
+        return queue.size() - (queue.contains(END) ? 1 : 0);
     }
 
     public int capacity() {
-        return queue.size() + queue.remainingCapacity();
+        return queue.size() + queue.remainingCapacity() - (queue.contains(END) ? 1 : 0);
     }
 }
