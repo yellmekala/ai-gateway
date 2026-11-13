@@ -1,8 +1,8 @@
 # Implementation Plan
 
-> Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12, Phase 13) are planned additions, not yet part of the approved scope or built.
+> Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12, Phase 13, Phase 14) were planned additions; the per-item status below and in `PHASE_TRACKER.md` says which are built.
 
-**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and committed (tag `phase11`) (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. Phase 13.1 (stream timing), 13.2 (sensitivity routing), 13.3 (load test) and 13.4 (Helm chart, verified on kind) are built and uncommitted; 13.5 and 13.6 are not started. The
+**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and committed (tag `phase11`) (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. Phase 13 (13.1–13.6) is built and committed. **Update 2026-11-13:** Phase 14 (14.1 advisory model grading, 14.2 embedding harness and fine-tune plan) is built against the stub and an offline plan, green, and uncommitted; its live judge calibration and any SageMaker job wait for an explicit go-ahead. The
 per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
 
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says
@@ -299,8 +299,9 @@ workflows) built green, committed and tagged. Credential-gated steps (10.8 real 
 AWS calls) wait for the owner's go-ahead and do not block. Then strictly
 13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6, each green with its tests and its `FEATURE_TESTING_GUIDE.md` capture before
 the next begins. 13.2 starts with ADR-20 and its test list reviewed before any code; 13.5 starts with ADR-21.
-Design detail: TDD §15.8–15.13, ADR-20 and ADR-21 in `SYSTEM_DESIGN.md`, BRD FR-19 to FR-23. Model-graded ("LLM-as-judge") scoring was considered and not
-scheduled: it needs a paid API and must never gate promotion, so it waits for a separate, explicit go-ahead.
+Design detail: TDD §15.8–15.13, ADR-20 and ADR-21 in `SYSTEM_DESIGN.md`, BRD FR-19 to FR-23. Model-graded ("LLM-as-judge") scoring was considered here and not
+scheduled: it needs a paid API and must never gate promotion. It was later scheduled as 14.1, advisory only, built
+against the stub.
 
 | # | Increment | Done when |
 |---|---|---|
@@ -318,6 +319,26 @@ scheduled: it needs a paid API and must never gate promotion, so it waits for a 
 **Interview claim after Phase 13:** "Requests carrying detected restricted identifiers are routed only to
 models declared for that level, including on failover, and are refused rather than downgraded. Latency
 figures come from a stated load test reconciled with the ledger."
+
+---
+
+## Phase 14 — Advisory model grading and an embedding harness (`phase14`, PROPOSED; built against mocks)
+
+Added on the owner's go-ahead (2026-11-13), after Phase 13. Mock first: everything below runs on the stub provider,
+local containers and an offline Terraform plan. Two steps wait for a separate, explicit go-ahead and are **not
+done**: the live judge calibration (a few paid calls on the OpenAI key, inside the $0.05 cap) and any SageMaker job
+(AWS spend, and a real corpus that this repository does not have). Design: ADR-22 and ADR-23 in `SYSTEM_DESIGN.md`,
+TDD §15.14–15.15, BRD FR-24 and FR-25.
+
+| # | Increment | Done when |
+|---|---|---|
+| 14.1 | **Model-graded scoring (LLM-as-judge), advisory only (ADR-22).** Core `eval.judge`: a versioned `Rubric` (integer 1–5 per criterion, weighted), `JudgePort`, a strict `JudgeReplyParser` (one `SCORES k=n ...` line or not scored, never guessed), `JudgeScoring` (unscored cases counted, not averaged in as zero; truncated like the deterministic score). `POST .../evaluate` takes `"judge": true`, refused with `JUDGE_DISABLED` (422) unless `gateway.eval.judge.enabled` (off by default). The deterministic run is scored and stored first; then each case's first answer is graded through `InvocationService` as the same tenant (so each judge call is masked, screened, budget-checked and has its own ledger row and cost, key `judge-<run>-<case>`). The result goes to the new insert-only table `eval_judge_score` (V12) with integer scores, reason codes and the summed ledger cost, never text. Promotion never reads it. `gateway-eval` gets `JudgeCalibration` (exact agreement, within one, mean absolute error, coverage against a hand-scored synthetic sample) and `GatewayChatJudge` for the live run through a gateway | `JudgeScoringTest` (core, 9); `JudgeScoringIT` (5) including the **release-blocking** pair: a passing run with the lowest judge score promotes, a failing run with the highest judge score is refused; `JudgeIsolationTest` (**release-blocking**: no promotion source names the judge; judge off refuses before any call); `JudgeCalibrationTest` (5 scripted, 1 live skipped without a gateway); a real end-to-end capture on a local gateway |
+| 14.2 | **Embedding fine-tune: harness and plan only (ADR-23).** `gateway-eval` `RetrievalHarness`: recall@1, recall@3 and MRR of paraphrases against canonical questions, and a threshold sweep that counts correct cache hits and **wrong answers served** by distractors, choosing the lowest threshold with zero wrong answers; it reports at the configured threshold (0.95) and the chosen one. A fixed, pinned synthetic question set (10 groups: canonical, 3 paraphrases, 2 distractors). Terraform `sagemaker_finetune.tf` (bucket and least-privilege role, created only with `enable_embedding_finetune=true`, default off), a training-job template and `train.py` (contrastive fine-tune of an open model), `scripts/sagemaker_finetune.sh` (dry run unless `CONFIRM_SPEND=yes`) and `scripts/embedding_eval.sh` | `RetrievalHarnessTest` (5: an oracle scores perfectly, a constant embedder is caught serving wrong answers, two stand-ins are told apart and the report is written); `HarnessFixtureChecksumTest`; `terraform validate`, offline plan 64 resources with the flag off and 70 with it on; the README line says "harness only" |
+
+**Interview claim after Phase 14:** "Model grading exists, is advisory and is unreachable from promotion by a
+release-blocking test; every judge call is a governed, ledgered call. For embeddings I built the measurement
+before the training: a fine-tune is only worth running with a real corpus, and the harness says whether it helped
+by counting wrong answers a semantic cache would serve."
 
 ---
 

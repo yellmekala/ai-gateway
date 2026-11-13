@@ -1,0 +1,38 @@
+# 14.2 retrieval harness self-test. STAND-IN EMBEDDERS, NOT MODELS.
+# These figures show the harness can tell two embedders apart. They describe no real model and
+# are never quoted as a result. A real before/after needs the gateway's embedding model and a
+# fine-tuned one on a real corpus (ADR-23).
+
+## before
+model=stand-in-lexical set=recon-questions v1
+recall@1=1.0000 recall@3=1.0000 mrr=1.0000
+threshold  correct-hits  wrong-hits  hit-rate  wrong-hit-rate
+0.50          17/30        13/20    0.5666    0.6500
+0.55          10/30        10/20    0.3333    0.5000
+0.60           6/30         8/20    0.2000    0.4000
+0.65           3/30         8/20    0.1000    0.4000
+0.70           1/30         7/20    0.0333    0.3500
+0.75           1/30         7/20    0.0333    0.3500
+0.80           0/30         6/20    0.0000    0.3000
+0.85           0/30         5/20    0.0000    0.2500
+0.90           0/30         2/20    0.0000    0.1000
+0.95           0/30         0/20    0.0000    0.0000
+configured 0.95: hit-rate 0.0000, wrong-hit-rate 0.0000
+chosen     0.95: hit-rate 0.0000, wrong-hit-rate 0.0000
+
+## after
+model=stand-in-folded set=recon-questions v1
+recall@1=1.0000 recall@3=1.0000 mrr=1.0000
+threshold  correct-hits  wrong-hits  hit-rate  wrong-hit-rate
+0.50          25/30        13/20    0.8333    0.6500
+0.55          23/30        10/20    0.7666    0.5000
+0.60          19/30         8/20    0.6333    0.4000
+0.65          13/30         8/20    0.4333    0.4000
+0.70           8/30         7/20    0.2666    0.3500
+0.75           3/30         7/20    0.1000    0.3500
+0.80           3/30         6/20    0.1000    0.3000
+0.85           1/30         5/20    0.0333    0.2500
+0.90           0/30         2/20    0.0000    0.1000
+0.95           0/30         0/20    0.0000    0.0000
+configured 0.95: hit-rate 0.0000, wrong-hit-rate 0.0000
+chosen     0.95: hit-rate 0.0000, wrong-hit-rate 0.0000

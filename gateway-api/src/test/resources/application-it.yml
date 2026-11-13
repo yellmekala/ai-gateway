@@ -8,6 +8,11 @@ management:
     sampling:
       probability: 1.0
 gateway:
+  eval:
+    threshold-pct: 90.00
+    # 14.1: the stub provider is the scripted judge here, so judging costs nothing in tests.
+    judge:
+      enabled: true
   resilience:
     # The shared context sees many deliberately injected failures across test classes. A breaker
     # tripping on them would leak one class's failures into another's routing. Breaker behaviour is

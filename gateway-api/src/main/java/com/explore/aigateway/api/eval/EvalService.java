@@ -16,6 +16,12 @@ import com.explore.aigateway.core.eval.EvalPolicy;
 import com.explore.aigateway.core.eval.EvalRun;
 import com.explore.aigateway.core.eval.EvalScoring;
 import com.explore.aigateway.core.eval.EvalStore;
+import com.explore.aigateway.core.eval.judge.JudgePort;
+import com.explore.aigateway.core.eval.judge.JudgeRun;
+import com.explore.aigateway.core.eval.judge.JudgeScoring;
+import com.explore.aigateway.core.eval.judge.JudgeStore;
+import com.explore.aigateway.core.eval.judge.Rubric;
+import com.explore.aigateway.core.ledger.LedgerStore;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.prompt.PromptRuleViolation;
 import com.explore.aigateway.core.prompt.PromptStore;
@@ -66,9 +72,14 @@ public class EvalService {
     private final TransactionOperations transactions;
     private final Clock clock;
     private final GatewayProperties properties;
+    private final JudgeStore judges;
+    private final LedgerStore ledger;
 
     public EvalService(PromptStore prompts, EvalStore evals, InvocationService invocations, AuditStore audit,
-                       TransactionOperations transactions, Clock clock, GatewayProperties properties) {
+                       TransactionOperations transactions, Clock clock, GatewayProperties properties,
+                       JudgeStore judges, LedgerStore ledger) {
+        this.judges = judges;
+        this.ledger = ledger;
         this.prompts = prompts;
         this.evals = evals;
         this.invocations = invocations;
@@ -118,6 +129,24 @@ public class EvalService {
 
     public EvalRun run(TenantContext caller, String promptId, int version, int datasetVersion, TaskClass taskClass,
                        Integer requestedRepeats) {
+        return run(caller, promptId, version, datasetVersion, taskClass, requestedRepeats, false).run();
+    }
+
+    /** A run and, when asked for, its advisory judge record (null otherwise). */
+    public record Outcome(EvalRun run, JudgeRun judge) {
+    }
+
+    /**
+     * {@code judge}: also grade each case's answer with a model (14.1, ADR-22). The deterministic run is scored and
+     * stored first and is final; the judge record is written after it, in its own transaction, and promotion never
+     * reads it. Answers are held in memory for the length of the run only.
+     */
+    public Outcome run(TenantContext caller, String promptId, int version, int datasetVersion, TaskClass taskClass,
+                       Integer requestedRepeats, boolean judge) {
+        if (judge && !properties.eval().judgeEnabled()) {
+            throw new GatewayException(HttpStatus.UNPROCESSABLE_ENTITY, "JUDGE_DISABLED",
+                    "Model-graded scoring is not enabled on this gateway.", null, null);
+        }
         PromptVersion candidate = prompts.findVersion(caller.tenantId(), promptId, version)
                 .orElseThrow(() -> GatewayException.notFound("Prompt version"));
         if (!candidate.contentIntact()) {
@@ -144,8 +173,9 @@ public class EvalService {
 
         UUID runId = UUID.randomUUID();
         List<EvalScoring.CaseOutcome> outcomes = new ArrayList<>();
+        Map<String, String> firstAnswers = new LinkedHashMap<>();
         for (EvalCase c : dataset.cases()) {
-            outcomes.add(evaluateCase(caller, candidate, c, taskClass, repeats, runId));
+            outcomes.add(evaluateCase(caller, candidate, c, taskClass, repeats, runId, firstAnswers));
         }
         EvalScoring.Summary summary = EvalScoring.score(outcomes, properties.eval().thresholdPct());
 
@@ -169,15 +199,64 @@ public class EvalService {
         });
         log.info("Evaluation run {} for {} v{}: {} passed, {} failed, score {} (threshold {})", runId, promptId, version,
                 run.passed(), run.failed(), run.scorePct(), run.thresholdPct());
-        return run;
+        if (!judge) {
+            return new Outcome(run, null);
+        }
+        return new Outcome(run, judgeRun(caller, run, dataset, firstAnswers));
+    }
+
+    /** The advisory judge record for a run, or 404 if there is none (or it is another tenant's). */
+    public JudgeRun judgeFor(TenantContext caller, UUID evalRunId) {
+        return judges.findForEvalRun(caller.tenantId(), evalRunId)
+                .orElseThrow(() -> GatewayException.notFound("Judge record"));
+    }
+
+    private JudgeRun judgeRun(TenantContext caller, EvalRun run, EvalDataset dataset, Map<String, String> answers) {
+        Rubric rubric = Rubric.ANSWER_QUALITY_V1;
+        JudgePort judge = new InvocationJudge(invocations, ledger, caller);
+        List<JudgeScoring.CaseJudgement> judgements = new ArrayList<>();
+        java.math.BigDecimal cost = java.math.BigDecimal.ZERO;
+        for (EvalCase c : dataset.cases()) {
+            JudgePort.Judged judged = judge.judge(rubric, c.variables(), answers.get(c.caseKey()),
+                    "judge-" + run.id() + "-" + c.caseKey());
+            judgements.add(new JudgeScoring.CaseJudgement(c.caseKey(), judged.verdict()));
+            cost = cost.add(judged.costUsd());
+        }
+        JudgeScoring.Summary summary = JudgeScoring.score(rubric, judgements);
+        Instant now = clock.instant();
+        JudgeRun record = new JudgeRun(UUID.randomUUID(), caller.tenantId(), run.id(), rubric.id(), rubric.version(),
+                summary.judged(), summary.notScored(), summary.advisoryScorePct(), cost, judgements, caller.subject(),
+                now);
+        transactions.executeWithoutResult(tx -> {
+            judges.insert(record);
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("evalRunId", run.id().toString());
+            details.put("rubric", rubric.id() + "@" + rubric.version());
+            details.put("judged", record.judged());
+            details.put("notScored", record.notScored());
+            details.put("advisoryScorePct",
+                    record.advisoryScorePct() == null ? null : record.advisoryScorePct().toPlainString());
+            details.put("advisory", true);
+            audit.append(new AuditEvent(UUID.randomUUID(), caller.tenantId(), caller.subject(),
+                    AuditAction.EVAL_JUDGE_RECORDED, TARGET_TYPE, run.promptId() + "@" + run.candidateVersion(),
+                    details, now));
+        });
+        log.info("Judge record for evaluation run {}: {} judged, {} not scored, advisory score {}", run.id(),
+                record.judged(), record.notScored(), record.advisoryScorePct());
+        return record;
     }
 
     private EvalScoring.CaseOutcome evaluateCase(TenantContext caller, PromptVersion candidate, EvalCase c,
-                                                 TaskClass taskClass, int repeats, UUID runId) {
+                                                 TaskClass taskClass, int repeats, UUID runId,
+                                                 Map<String, String> firstAnswers) {
         String reason = AssertionResult.OK;
         boolean passed = true;
         for (int repeat = 1; repeat <= repeats; repeat++) {
-            AssertionResult result = callAndAssert(caller, candidate, c, taskClass, runId, repeat);
+            Answered answered = callAndAssert(caller, candidate, c, taskClass, runId, repeat);
+            if (repeat == 1 && answered.output() != null) {
+                firstAnswers.put(c.caseKey(), answered.output());
+            }
+            AssertionResult result = answered.result();
             if (!result.passed()) {
                 passed = false;
                 reason = result.reason();
@@ -187,15 +266,23 @@ public class EvalService {
         return new EvalScoring.CaseOutcome(c.caseKey(), c.assertion().type(), c.weight(), passed, reason);
     }
 
-    private AssertionResult callAndAssert(TenantContext caller, PromptVersion candidate, EvalCase c,
-                                          TaskClass taskClass, UUID runId, int repeat) {
+    /** An assertion result and the answer it was made on (null when no answer came back). Never stored. */
+    private record Answered(AssertionResult result, String output) {
+        @Override
+        public String toString() {
+            return "Answered[result=" + result + ", output=<redacted>]";
+        }
+    }
+
+    private Answered callAndAssert(TenantContext caller, PromptVersion candidate, EvalCase c,
+                                   TaskClass taskClass, UUID runId, int repeat) {
         String key = "eval-" + runId + "-" + c.caseKey() + "-" + repeat;
         InvocationCommand command = InvocationCommand.forEvaluation(taskClass, candidate.promptId(),
                 candidate.version(), c.variables());
         for (int wait = 0; ; wait++) {
             try {
                 InvocationResult result = invocations.invoke(caller, key, command);
-                return AssertionEvaluator.evaluate(c.assertion(), result.output());
+                return new Answered(AssertionEvaluator.evaluate(c.assertion(), result.output()), result.output());
             } catch (GatewayException e) {
                 if ("RATE_LIMITED".equals(e.code()) && wait < MAX_RATE_LIMIT_WAITS) {
                     // The tenant's own rate limit, hit by this run's own calls. Nothing was written, so wait and retry.
@@ -203,7 +290,7 @@ public class EvalService {
                     continue;
                 }
                 if ("RISK_BLOCKED".equals(e.code())) {
-                    return AssertionResult.fail("CALL_RISK_BLOCKED");
+                    return new Answered(AssertionResult.fail("CALL_RISK_BLOCKED"), null);
                 }
                 throw new GatewayException(HttpStatus.SERVICE_UNAVAILABLE, "EVAL_INCOMPLETE",
                         "A call failed for reasons unrelated to the candidate, so no score was recorded.", null, null)

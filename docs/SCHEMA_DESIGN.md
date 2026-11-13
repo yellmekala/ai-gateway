@@ -28,6 +28,7 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 | `V7` | 8 | outbox publish markers, DLQ tracking |
 | `V10` | 13.1 | `invocation_ledger.first_token_ms` (nullable, checked non-negative); V8 and V9 are listed in the migration folder |
 | `V11` | 13.2 | `model_descriptor.max_sensitivity` (NOT NULL, default `INTERNAL`, checked), `invocation_ledger.data_sensitivity` (nullable, checked), seed model `stub-private` (`RESTRICTED`, not fallback-eligible) with a zero price row |
+| `V12` | 14.1 | `eval_judge_score` (insert-only through the V6 trigger function; FK to `eval_run`; one per run; nullable score, null exactly when nothing was scored; integer scores and reason codes in JSONB, never text). Promotion never reads it (ADR-22) |
 
 Migrations are never edited after CI has applied them. A correction ships as a new version.
 
@@ -385,6 +386,27 @@ impossible, because v3 is immutable and the checksums would differ.
 - Both tables are insert-only: a trigger raises on `UPDATE` and `DELETE`. A correction is a new dataset version or a new run.
 - The link from a promotion to its evidence is `prompt_template.activation_eval_run`, set by the promotion transaction.
   A rollback leaves it as it was: it names the run that cleared the version the first time.
+
+### 6.1 Advisory judge scores (V12, Phase 14.1, ADR-22)
+
+```sql
+CREATE TABLE eval_judge_score (
+    id UUID PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL,
+    eval_run_id UUID NOT NULL REFERENCES eval_run (id),
+    rubric_id VARCHAR(64) NOT NULL, rubric_version INTEGER NOT NULL,
+    judged INTEGER NOT NULL, not_scored INTEGER NOT NULL,
+    advisory_score_pct NUMERIC(5,2),        -- NULL exactly when judged = 0: no score, not zero
+    judge_cost_usd NUMERIC(18,8) NOT NULL,  -- sum of the judge calls' ledger rows
+    cases JSONB NOT NULL,                   -- [{caseKey, scores:{criterion:int}} | {caseKey, reason}]
+    ran_by VARCHAR(128) NOT NULL, ran_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (tenant_id, eval_run_id)
+);
+```
+
+- A separate table on purpose: `eval_run` is promotion evidence and this is not. No promotion query touches it.
+- Insert-only through the same `eval_immutable()` trigger as V6.
+- No text: no judge reply, no answer, no input. Each judge call has its own `invocation_ledger` row (idempotency key
+  `judge-<eval run id>-<case key>`), which is where cost and status live.
 
 ---
 

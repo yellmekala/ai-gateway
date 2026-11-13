@@ -20,9 +20,13 @@
       dependency. Nothing here ships in a running service.
 
       "Evaluation" in this repository means deterministic property assertions
-      with pinned settings. Not quality judgement, not model-graded scoring,
-      not baseline comparison. Those are named as a future phase and must not
-      be implied by the module name.
+      with pinned settings. Not quality judgement, not baseline comparison.
+      Model-graded scoring (14.1, ADR-22) exists only as an advisory grade that
+      promotion never reads; the module name must not imply more.
+
+      Phase 14 adds two harnesses here, both CI/offline tools: JudgeCalibration
+      (a judge against hand scores) and RetrievalHarness (an embedding model on a
+      fixed question set, counting wrong answers a semantic cache would serve).
 
       What lives here (Phase 6): the reference datasets (src/main/resources/datasets),
       a loader that applies the same rules the API applies, and the CI tests that keep

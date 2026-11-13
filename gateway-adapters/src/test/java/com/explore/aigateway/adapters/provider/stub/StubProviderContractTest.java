@@ -47,4 +47,14 @@ class StubProviderContractTest extends ModelProviderContract {
         assertThrows(RuntimeException.class, () -> stub.complete(request("stub-echo", content)));
         assertDoesNotThrow(() -> stub.complete(request("stub-echo-b", content)));
     }
+
+    @Test
+    @DisplayName("a reply directive makes its text the whole answer (the scripted judge of 14.1)")
+    void replyDirective() {
+        String content = "grade this [[stub:reply=SCORES relevance=4 faithfulness=5 format=3]]";
+        org.junit.jupiter.api.Assertions.assertEquals("SCORES relevance=4 faithfulness=5 format=3",
+                stub.complete(request("stub-echo", content)).output());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                stub.complete(request("stub-echo", "plain")).output().startsWith("Stub response"));
+    }
 }

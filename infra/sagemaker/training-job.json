@@ -1,0 +1,45 @@
+{
+  "_comment": "Plan 14.2 (ADR-23). Template for aws sagemaker create-training-job. ${...} values are filled by scripts/sagemaker_finetune.sh from Terraform outputs and arguments. Never submitted from CI; submitting it costs money.",
+  "TrainingJobName": "${JOB_NAME}",
+  "RoleArn": "${ROLE_ARN}",
+  "AlgorithmSpecification": {
+    "TrainingImage": "${TRAINING_IMAGE}",
+    "TrainingInputMode": "File"
+  },
+  "HyperParameters": {
+    "base_model": "\"${BASE_MODEL}\"",
+    "epochs": "\"1\"",
+    "batch_size": "\"32\"",
+    "sagemaker_program": "\"train.py\"",
+    "sagemaker_submit_directory": "\"s3://${BUCKET}/code/source.tar.gz\""
+  },
+  "InputDataConfig": [
+    {
+      "ChannelName": "train",
+      "DataSource": {
+        "S3DataSource": {
+          "S3DataType": "S3Prefix",
+          "S3Uri": "s3://${BUCKET}/corpus/",
+          "S3DataDistributionType": "FullyReplicated"
+        }
+      },
+      "ContentType": "application/jsonlines"
+    }
+  ],
+  "OutputDataConfig": {
+    "S3OutputPath": "s3://${BUCKET}/artifacts/"
+  },
+  "ResourceConfig": {
+    "InstanceType": "ml.g5.xlarge",
+    "InstanceCount": 1,
+    "VolumeSizeInGB": 30
+  },
+  "StoppingCondition": {
+    "MaxRuntimeInSeconds": 3600
+  },
+  "EnableManagedSpotTraining": false,
+  "Tags": [
+    { "Key": "project", "Value": "ai-gateway" },
+    { "Key": "plan-item", "Value": "14.2" }
+  ]
+}

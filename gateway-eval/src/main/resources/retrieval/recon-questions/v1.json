@@ -1,0 +1,136 @@
+{
+  "name": "recon-questions",
+  "version": 1,
+  "groups": [
+    {
+      "id": "nostro-break-cause",
+      "canonical": "Why did the nostro reconciliation break today?",
+      "paraphrases": [
+        "What caused today's nostro reconciliation break?",
+        "Reason for the nostro recon break this morning",
+        "Explain why nostro reconciliation broke today"
+      ],
+      "distractors": [
+        "When does the nostro reconciliation run today?",
+        "Who owns the nostro reconciliation?"
+      ]
+    },
+    {
+      "id": "unmatched-fx-trades",
+      "canonical": "Show the unmatched trades for the FX desk.",
+      "paraphrases": [
+        "List FX desk trades that are still unmatched",
+        "Which trades on the FX desk have no match?",
+        "Unmatched FX desk trades, please"
+      ],
+      "distractors": [
+        "Show the matched trades for the FX desk.",
+        "Show the unmatched trades for the rates desk."
+      ]
+    },
+    {
+      "id": "break-ageing",
+      "canonical": "How many breaks are older than five days?",
+      "paraphrases": [
+        "Count of breaks aged over five days",
+        "Number of breaks open for more than five days",
+        "How many reconciliation breaks have been open longer than five days?"
+      ],
+      "distractors": [
+        "How many breaks were closed in the last five days?",
+        "How many breaks are older than thirty days?"
+      ]
+    },
+    {
+      "id": "cash-vs-ledger",
+      "canonical": "Does the cash balance agree with the general ledger?",
+      "paraphrases": [
+        "Is the cash balance in line with the general ledger?",
+        "Check cash against the general ledger balance",
+        "Do cash and general ledger balances match?"
+      ],
+      "distractors": [
+        "Post the cash balance to the general ledger.",
+        "What is the general ledger account for cash fees?"
+      ]
+    },
+    {
+      "id": "tolerance-rule",
+      "canonical": "What tolerance does the matching rule allow on amounts?",
+      "paraphrases": [
+        "Amount tolerance used by the matching rule",
+        "How much amount difference does matching tolerate?",
+        "Which amount tolerance applies when matching?"
+      ],
+      "distractors": [
+        "What tolerance does the matching rule allow on dates?",
+        "Who approved the matching rule change?"
+      ]
+    },
+    {
+      "id": "failed-feed",
+      "canonical": "Which upstream feed failed to arrive this morning?",
+      "paraphrases": [
+        "What upstream feed is missing this morning?",
+        "Which source file did not arrive today morning?",
+        "Name the feed that failed to land this morning"
+      ],
+      "distractors": [
+        "Which upstream feed arrived late yesterday?",
+        "How do I add a new upstream feed?"
+      ]
+    },
+    {
+      "id": "suspense-items",
+      "canonical": "What is sitting in the suspense account?",
+      "paraphrases": [
+        "List the items held in suspense",
+        "Show open entries in the suspense account",
+        "Which items are parked in suspense?"
+      ],
+      "distractors": [
+        "Close the suspense account.",
+        "Who can post to the suspense account?"
+      ]
+    },
+    {
+      "id": "month-end-status",
+      "canonical": "Is the month-end reconciliation complete?",
+      "paraphrases": [
+        "Has month-end reconciliation finished?",
+        "Status of the month end recon",
+        "Is month-end reconciliation done yet?"
+      ],
+      "distractors": [
+        "When does the month-end reconciliation start?",
+        "Is the day-end reconciliation complete?"
+      ]
+    },
+    {
+      "id": "duplicate-payments",
+      "canonical": "Are there duplicate payments in today's batch?",
+      "paraphrases": [
+        "Find duplicate payments in the batch from today",
+        "Does today's payment batch contain duplicates?",
+        "Check today's batch for payments sent twice"
+      ],
+      "distractors": [
+        "Are there failed payments in today's batch?",
+        "How large is today's payment batch?"
+      ]
+    },
+    {
+      "id": "approver",
+      "canonical": "Who needs to approve a write-off above the limit?",
+      "paraphrases": [
+        "Who approves write-offs over the limit?",
+        "Approver for a write-off that exceeds the limit",
+        "Which role signs off a write-off above the limit?"
+      ],
+      "distractors": [
+        "What is the write-off limit?",
+        "Who approved yesterday's write-off?"
+      ]
+    }
+  ]
+}

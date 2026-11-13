@@ -41,7 +41,7 @@ flowchart LR
 9. A React console, metrics, traces, dashboards and alert rules read the same ledger; the live feed is a hint, never the record.
 10. Reference manifests (Helm, verified on kind), Terraform (planned, never applied from here) and a measured load test on the stub.
 
-**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13.1–13.5 built. Not yet done: live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
+**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13 (13.1–13.6) built and committed. Phase 14 is built against mocks and uncommitted: advisory model grading (14.1) and an embedding retrieval harness with a SageMaker fine-tune plan, harness only (14.2). Not yet done: the live judge calibration (14.1) and any fine-tune (14.2), live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
 
 ### Design decisions to ask me about
 
@@ -53,6 +53,7 @@ flowchart LR
 | Cross-tenant access is 404, never 403 | A 403 confirms the resource exists | `CLAUDE.md`, identity rules | `TenantIsolationIT`, `VectorTenantIsolationIT` (release-blocking) |
 | Sensitivity routing refuses rather than downgrades, including on failover | A restricted request must not reach an uncleared model | [ADR-20](docs/SYSTEM_DESIGN.md) | `RestrictedNeverReachesPublicModelIT` (release-blocking) |
 | Semantic cache is opt-in, with a measured reason | Similarity is not identity; the threshold sweep shows where answers diverge | [ADR-5](docs/SYSTEM_DESIGN.md), [`HNSW_SWEEP.md`](docs/HNSW_SWEEP.md) | `SemanticThresholdEvalIT`, `SemanticCacheEndpointIT` |
+| Model grading is advisory and never gates promotion | A judge model is nondeterministic, can be flattered by what it grades, and costs money per call | [ADR-22](docs/SYSTEM_DESIGN.md) | `JudgeIsolationTest`, `JudgeScoringIT` (release-blocking) |
 | Budget fails closed, cache and rate limit fail open | Money is protected; capacity and speed degrade gracefully | [ADR-3](docs/SYSTEM_DESIGN.md), [ADR-21](docs/SYSTEM_DESIGN.md) | `RedisTokenBucketLimiterIT`, `ProjectionFailureIT` |
 
 ## What makes this different from a proxy
@@ -69,7 +70,7 @@ flowchart LR
 
 ## Documentation
 
-`docs/SYSTEM_DESIGN.md` is the one to read first — seventeen ADRs (plus two PROPOSED), each with the cost it accepts.
+`docs/SYSTEM_DESIGN.md` is the one to read first — twenty-three ADRs (ADR-1 to ADR-23), each with the cost it accepts.
 
 | | |
 |---|---|

@@ -1,0 +1,26 @@
+# Phase 14.2 offline Terraform plan (terraform 1.17.2 in Docker, ci.tfvars, offline_plan=true, no account).
+## default (enable_embedding_finetune=false)
+Plan: 64 to add, 0 to change, 0 to destroy.
+  + finetune_bucket   = ""
+  + finetune_role_arn = ""
+
+## -var enable_embedding_finetune=true
+  # aws_iam_role.finetune[0] will be created
+  # aws_iam_role_policy.finetune[0] will be created
+  # aws_s3_bucket.finetune[0] will be created
+  # aws_s3_bucket_lifecycle_configuration.finetune[0] will be created
+  # aws_s3_bucket_public_access_block.finetune[0] will be created
+  # aws_s3_bucket_server_side_encryption_configuration.finetune[0] will be created
+Plan: 70 to add, 0 to change, 0 to destroy.
+
+## scripts/sagemaker_finetune.sh without CONFIRM_SPEND (dry run), placeholder corpus of one line
+note: no Terraform outputs (not applied, or enable_embedding_finetune=false); placeholders shown
+DRY RUN. Nothing was uploaded or submitted. With CONFIRM_SPEND=yes this would run:
+  aws s3 cp /tmp/<work>/source.tar.gz s3://<finetune_bucket>/code/source.tar.gz
+  aws s3 sync private/scratch/corpus-fake s3://<finetune_bucket>/corpus/ --exclude '*' --include '*.jsonl'
+  aws sagemaker create-training-job --cli-input-json file:///tmp/<work>/job.json
+job definition: /tmp/<work>/job.json
+
+## without a corpus
+no *.jsonl in /tmp/nothing-here: a fine-tune needs a real corpus
+exit 2

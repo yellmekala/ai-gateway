@@ -83,8 +83,10 @@ public class StubModelProvider implements ModelProvider {
             throw new StubProviderException(mode);
         });
         int inputTokens = request.messages().stream().mapToInt(m -> words(m.content())).sum();
-        String output = "Stub response for a " + request.taskClass().name().toLowerCase()
-                + " request with " + request.messages().size() + " message(s).";
+        // [[stub:reply=TEXT]] in a user message makes TEXT the whole answer (Phase 14.1: a scripted judge).
+        String output = directive(request, "reply").orElse("Stub response for a "
+                + request.taskClass().name().toLowerCase() + " request with " + request.messages().size()
+                + " message(s).");
         return new CompletionResult(output, FinishReason.STOP,
                 new UsageReport(inputTokens, words(output), 0, UsageSource.PROVIDER_REPORTED),
                 "stub-" + UUID.randomUUID(), ExecutionCertainty.EXECUTED);

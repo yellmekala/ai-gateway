@@ -382,6 +382,57 @@ unreachable: the local burst holds and 15 of 15 fallbacks are counted), and a ca
 processes (30 requests, 10 admitted; cache Redis stopped, each replica then admitted its own 10). Measured added
 latency: not distinguishable from run-to-run noise on one machine (`docs/evidence/phase13/shared-rate-limit.txt`).
 
+## ADR-22 — Model-graded scores are advisory and never gate promotion (ACCEPTED, built against the stub in 14.1)
+
+**Decision.** An evaluation run may also ask a model to grade each answer against a versioned rubric. The grade is
+stored next to the run, in its own insert-only table, and nothing on the promotion path can read it. Promotion stays
+on deterministic property assertions (ADR-12's gate is unchanged).
+
+**Forces.** A judge model is itself nondeterministic, can be flattered by the text it grades (the answer is
+untrusted input to the judge), drifts when its provider changes it, and costs money per call. A gate built on it
+would make promotion depend on a paid, moving dependency. But a reviewer gets real signal from it on qualities
+assertions cannot express (relevance, faithfulness), once the judge has been checked against hand scores.
+
+**How it is kept advisory.** (1) Separate storage: `eval_judge_score`, never a column of `eval_run`. (2) The
+promotion code (API `prompt` package, core `prompt`, JDBC prompt store) never names the judge, which
+`JudgeIsolationTest` checks by scanning sources (release-blocking). (3) `JudgeScoringIT` proves both directions: the
+lowest judge score does not block a passing run, the highest does not clear a failing one (release-blocking). (4)
+Every view carries `"advisory": true`.
+
+**How it is kept governed.** Each judge call is an ordinary call through `InvocationService` as the evaluating
+tenant: masked, screened, routed (including sensitivity routing), budget-checked, rate-limited, with its own ledger
+row and cost (idempotency key `judge-<run>-<case>`). The record holds integer scores and reason codes only, plus the
+sum of those rows' costs. Replies are parsed strictly; an almost-right reply is not scored rather than guessed.
+Unscored cases are counted, never averaged in as zero, and no scored case means no score.
+
+**Cost accepted.** One extra call per case when asked for, off unless `gateway.eval.judge.enabled`. The judge sees
+the case input and the answer, so it is sent only where the candidate's own call could go. A judge that has not
+been calibrated is noise: `JudgeCalibration` (gateway-eval) compares it with a hand-scored sample before anyone
+reads its numbers. **Not done:** the live calibration on a real model (paid; waits for a go-ahead).
+
+## ADR-23 — Measure embeddings before fine-tuning them (ACCEPTED as harness only, 14.2)
+
+**Decision.** Build the retrieval harness and the fine-tune plan; do not train. A SageMaker fine-tune runs only with
+a real corpus and an explicit go-ahead, and is judged by the harness before and after.
+
+**Forces.** The semantic cache serves a stored answer when a new question's embedding is close enough to an old
+one. Its expensive failure is serving the answer to a different question; a miss costs one provider call. A
+fine-tune that raises recall but also raises wrong answers served is a regression. Without a real corpus there is
+nothing honest to train on, and a synthetic corpus would only teach the model the synthetic set.
+
+**As built.** `RetrievalHarness` reports recall@1, recall@3 and MRR of paraphrases against canonical questions, and
+sweeps the threshold counting correct hits and **wrong answers served** (distractors that share words but ask
+something else); it picks the lowest threshold with zero wrong answers and reports at the configured 0.95 and at
+that one. The question set is fixed, synthetic and checksum-pinned. Terraform (`sagemaker_finetune.tf`) creates a
+private bucket and a least-privilege role only with `enable_embedding_finetune=true` (default off: the offline plan
+is unchanged at 64 resources). The job is a template plus `train.py`, submitted by a script that is a dry run unless
+`CONFIRM_SPEND=yes`.
+
+**Leak recorded (ADR-15).** `EmbeddingProvider.DIMENSIONS` is 1536 (the OpenAI model). A fine-tuned open model
+(768 for the default base) needs either a provider with that width and a new vector column and index, or a
+projection; and existing cache entries are invalid either way (entries are versioned by model, so they would miss,
+not mismatch). That change is part of adopting a fine-tuned model, not of this harness.
+
 ---
 ## Phase 5 build notes
 
@@ -525,7 +576,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "Streams are retried or failed over" | Never, once the provider has been asked. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
 | "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
-| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, no model-graded scoring — named as a future phase. A passing run says a candidate satisfied a few dozen assertions at one moment |
+| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, model-graded scoring only as an advisory, separately stored grade that promotion never reads (ADR-22, 14.1), not calibrated against a real model yet. A passing run says a candidate satisfied a few dozen assertions at one moment |
 | "Promotion is gated by evaluation" | A never-active version needs a stored run that measured its exact checksum and scored at or above the threshold. A rollback to a version that was active before does not. The threshold is a configured number, and the dataset is whatever the prompt owner wrote |
 | "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |
 | "High availability" | Three local replicas share one machine. The cloud deployment is a reference deployment; an HA claim would need multi-AZ topology, RPO/RTO, rollback procedure and regional failure behaviour. |

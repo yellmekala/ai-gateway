@@ -1,0 +1,5 @@
+# Pinned SHA-256 of the Phase 14 harness fixtures (line endings normalised to LF).
+# Immutable like the datasets: a change is a new version file and a new line here, never an edit.
+
+8eba146025bf4be0676722d223fb99f70ddfa62e13ac63049b9e0be6b2ef7e75  retrieval/recon-questions/v1.json
+9dfc61cd3336fe4599c62ee6118e9182912c2564133510b755f77956f290e492  judge-calibration/recon-answers/v1.json

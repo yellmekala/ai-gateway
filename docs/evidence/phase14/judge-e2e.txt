@@ -1,0 +1,96 @@
+# Phase 14.1 end-to-end capture, 2026-11-13T12:28Z. Local gateway on the stub provider (scripted judge), Postgres and Redis in Docker. No spend.
+== tenant tenant-judge-1794572930
+== 1. register a prompt pinned to temperature 0
+version 1 checksum 504f693a5a93...
+== 2. dataset: three cases; the stub's reply directive scripts both the answer and the judge's verdict
+{"promptId":"recon.grade","datasetVersion":1,"cases":3}
+== 3. evaluate with judge:true
+{
+    "runId": "78df191e-2b0c-4c8d-8f56-a4a3564c51b2",
+    "promptId": "recon.grade",
+    "candidateVersion": 1,
+    "candidateChecksum": "504f693a5a9318930c6aa8de5f4a08218c183e22d32ea4064d19c0d0283f45fa",
+    "datasetVersion": 1,
+    "pinnedSettings": {
+        "temperature": "0",
+        "topP": null,
+        "maxOutputTokens": null,
+        "seed": null,
+        "temperaturePinnedToZero": true,
+        "repeats": 1,
+        "passMode": "ALL_REPEATS_MUST_PASS"
+    },
+    "passed": 3,
+    "failed": 0,
+    "scorePct": 100.0,
+    "thresholdPct": 90.0,
+    "promotionAllowed": true,
+    "failingCases": [],
+    "ranBy": "owner-1",
+    "ranAt": "2026-11-13T12:28:51.783396600Z",
+    "judge": {
+        "evalRunId": "78df191e-2b0c-4c8d-8f56-a4a3564c51b2",
+        "advisory": true,
+        "rubricId": "answer-quality",
+        "rubricVersion": 1,
+        "judged": 2,
+        "notScored": 1,
+        "advisoryScorePct": 40.0,
+        "judgeCostUsd": 0.0,
+        "cases": [
+            {
+                "caseKey": "garbled",
+                "reason": "JUDGE_UNPARSEABLE"
+            },
+            {
+                "caseKey": "good",
+                "scores": {
+                    "faithfulness": 5,
+                    "format": 3,
+                    "relevance": 4
+                }
+            },
+            {
+                "caseKey": "low",
+                "scores": {
+                    "faithfulness": 1,
+                    "format": 1,
+                    "relevance": 1
+                }
+            }
+        ],
+        "ranAt": "2026-11-13T12:28:51.960591100Z"
+    }
+}
+== 4. read the judge record back; another tenant gets 404
+advisory True judged 2 notScored 1 score 40.0
+other tenant: HTTP 404
+== 5. ledger: candidate calls and judge calls, each with its own row and cost
+  kind  | status | model_key | actual_cost_usd |  prompt_id  | prompt_version 
+--------+--------+-----------+-----------------+-------------+----------------
+ eval-7 | OK     | stub-echo |      0.00000000 | recon.grade |              1
+ eval-7 | OK     | stub-echo |      0.00000000 | recon.grade |              1
+ eval-7 | OK     | stub-echo |      0.00000000 | recon.grade |              1
+ judge- | OK     | stub-echo |      0.00000000 |             |               
+ judge- | OK     | stub-echo |      0.00000000 |             |               
+ judge- | OK     | stub-echo |      0.00000000 |             |               
+(6 rows)
+
+ judged | not_scored | advisory_score_pct | judge_cost_usd |   rubric_id    | rubric_version |                                                                                                          cases                                                                                                           
+--------+------------+--------------------+----------------+----------------+----------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+      2 |          1 |              40.00 |     0.00000000 | answer-quality |              1 | [{"reason": "JUDGE_UNPARSEABLE", "caseKey": "garbled"}, {"scores": {"format": 3, "relevance": 4, "faithfulness": 5}, "caseKey": "good"}, {"scores": {"format": 1, "relevance": 1, "faithfulness": 1}, "caseKey": "low"}]
+(1 row)
+
+== 6. promotion reads only the deterministic run: promotes despite an advisory score of 40
+action PROMOTED evalRunId 78df191e-2b0c-4c8d-8f56-a4a3564c51b2
+== 7. insert-only
+CONTEXT:  PL/pgSQL function eval_immutable() line 3 at RAISE
+== 8. audit
+         action          | score | advisory 
+-------------------------+-------+----------
+ EVAL_DATASET_REGISTERED |       | 
+ EVAL_RUN_RECORDED       |       | 
+ EVAL_JUDGE_RECORDED     | 40.00 | true
+(3 rows)
+
+== 9. a gateway with the judge off refuses before any call (shown by JudgeIsolationTest; here the flag is on)

@@ -82,7 +82,19 @@ public record GatewayProperties(@NotBlank String policyVersion,
      * The evaluation gate. The threshold is configuration, never a request field: a caller who could
      * lower it per run could clear any candidate.
      */
-    public record Eval(@DecimalMin("1.00") @jakarta.validation.constraints.DecimalMax("100.00") BigDecimal thresholdPct) {
+    public record Eval(@DecimalMin("1.00") @jakarta.validation.constraints.DecimalMax("100.00") BigDecimal thresholdPct,
+                       @Valid Judge judge) {
+
+        /**
+         * Model-graded scoring (14.1, ADR-22). Off by default: every judge call is a paid call on a real provider.
+         * The score is advisory and stored apart from the run; there is no setting that makes it gate promotion.
+         */
+        public record Judge(boolean enabled) {
+        }
+
+        public boolean judgeEnabled() {
+            return judge != null && judge.enabled();
+        }
     }
 
 

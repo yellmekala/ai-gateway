@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built and tagged so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 built offline, uncommitted; Phase 12 in the `ops-agent` repository; Phase 13 proposed |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 built against mocks, uncommitted (2026-11-13) |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -61,7 +61,7 @@ principle — that is the difference between a platform and a distributed monoli
 | SRE | Operate, observe and degrade it predictably |
 
 ## 5. Functional Requirements
-> FR-12 to FR-16 and FR-19 to FR-23 are **PROPOSED**: planned additions placed in Phases 3, 10, 11, 12 and 13 of `IMPLEMENTATION_PLAN.md`. They are not approved scope until marked otherwise. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
+> FR-12 to FR-16 and FR-19 to FR-25 were **PROPOSED**: planned additions placed in Phases 3, 10, 11, 12, 13 and 14 of `IMPLEMENTATION_PLAN.md`. Each row says whether it is built. FR-12 was run with the owner's go-ahead (`LIVE_RUN_REPORT.md`).
 > **Built status:** FR-01 to FR-11 are built (Phases 1–10; see `PHASE_TRACKER.md`). FR-10's metrics, traces, dashboards and alert rules are built in Phase 10. FR-13 is built in Phase 10 against a local mail-capture container; delivery through a real SMTP server is not done. FR-17 and FR-18 are built in Phase 9.
 
 | ID | Requirement | Acceptance criterion |
@@ -89,6 +89,8 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-21 | Measured performance evidence (Phase 13.3, built) | A repeatable load test on the stub provider reports p50/p95/p99 latency and error rate for cache hit, provider miss, budget block, sensitivity block and streaming, on stated hardware, with the request count reconciled against ledger rows. It compares virtual threads on and off. It produces no cost figure. |
 | FR-22 | Kubernetes reference manifests (Phase 13.4, built, verified on kind) | A Helm chart deploys the gateway with its separate liveness and readiness probes, resource limits, autoscaling, a disruption budget, and egress limited to its dependencies and the provider allow-list. Verified on a local `kind` cluster. It is a reference deployment, not an availability claim. |
 | FR-23 | Shared rate limit (built) (Phase 13.5, ADR-21, optional) | A deployment may choose a rate limit shared across replicas so that a tenant's rate holds regardless of replica count. The per-replica limiter remains the default. Behaviour when the shared store is unavailable is stated in ADR-21 and tested. |
+| FR-24 | Advisory model grading (built against the stub) (Phase 14.1, ADR-22, optional) | A prompt owner may ask for an evaluation run's answers to be graded by a model against a versioned rubric. The grade is shown beside the run and labelled advisory; it never changes whether promotion is allowed. Each grading call is governed and recorded like any other call, with its cost. Off unless the operator enables it. A live calibration against hand scores is required before the grade is relied on, and waits for the owner's go-ahead. |
+| FR-25 | Embedding measurement before fine-tuning (harness only) (Phase 14.2, ADR-23) | The owner can measure an embedding model on a fixed question set, including how many wrong answers the semantic cache would serve at each threshold, and compare two models. A fine-tune on SageMaker is planned (infrastructure off by default) and runs only with a real corpus and an approved spend. |
 
 ## 6. Non-Functional Requirements
 

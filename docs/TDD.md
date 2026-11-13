@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built and tagged so far: Phases 0–10 (see `PHASE_TRACKER.md`); Phase 11 built offline, uncommitted; Phase 12 in the `ops-agent` repository; Phase 13 proposed |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 built against mocks, uncommitted (2026-11-13) |
 
 ---
 
@@ -423,7 +423,7 @@ downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (bui
 
 ---
 
-## 15. Proposed Extensions (PROPOSED, not built)
+## 15. Proposed Extensions (PROPOSED when written; each item says whether it is built)
 
 All items follow the phasing rules: none starts before its phase, each builds green first.
 
@@ -577,3 +577,35 @@ like the budget). **As built:** `RedisTokenBucketLimiterIT` runs three limiter i
 
 **15.13 README restructure (13.6).** Ten-line summary, then "design decisions to ask me about", each linking
 to its ADR and its test. Done last so it can quote the measured figures from 15.10.
+
+**15.14 Model-graded scoring, advisory (14.1, FR-24, ADR-22). Built against the stub.** Core package
+`eval.judge`: `Rubric` (id, version, weighted criteria, integer 1–5; `ANSWER_QUALITY_V1` = relevance 2,
+faithfulness 2, format 1), `JudgePrompt` (fixed system text from the rubric; input and answer fenced as data in the
+user message), `JudgeReplyParser` (exactly one `SCORES k=n ...` line naming every criterion once, in range; anything
+else is `JUDGE_UNPARSEABLE`, `JUDGE_MISSING_CRITERION` or `JUDGE_SCORE_OUT_OF_RANGE`), `JudgeScoring` (per case
+`(score−1)/4` weighted, run = mean of scored cases truncated to 2 places; unscored counted, never zero; none scored
+= null), `JudgePort`, `JudgeStore`, `JudgeRun`. API: `EvaluateRequest.judge`; `EvalService.run(..., judge)` refuses
+with `JUDGE_DISABLED` (422) unless `gateway.eval.judge.enabled`, scores and stores the deterministic run first, then
+grades each case's first answer through `InvocationJudge` (an ordinary `InvocationService` call, task class
+CLASSIFICATION, temperature 0, 64 output tokens, key `judge-<run>-<case>`; its ledger row's `actual_cost_usd` is
+read back and summed). A failed judge call is `JUDGE_CALL_FAILED`, never an exception. Answers live in memory for the
+length of the run only. Storage: `V12__eval_judge.sql`, table `eval_judge_score` (tenant, eval run FK, rubric id and
+version, counts, nullable score with a CHECK that it is null exactly when nothing was scored, cost, JSONB of case
+keys + integer scores or reason codes), insert-only by the V6 trigger function. Read: `GET
+/api/v1/prompts/{id}/eval-runs/{runId}/judge` (same roles as evaluation; another tenant's record is 404). Audit:
+`EVAL_JUDGE_RECORDED`. The stub honours `[[stub:reply=TEXT]]`, which scripts the judge in tests. Calibration
+(gateway-eval): `JudgeCalibration` against `judge-calibration/recon-answers/v1.json` (8 hand-scored synthetic
+answers), `GatewayChatJudge` for a live run through a gateway's chat API; `scripts/judge_calibration.sh` is a dry run
+unless `CONFIRM_SPEND=yes`.
+
+**15.15 Embedding harness and fine-tune plan (14.2, FR-25, ADR-23). Harness only.** gateway-eval
+`RetrievalHarness.measure(set, EmbeddingProvider, configuredThreshold, sweep)`: recall@1, recall@3, MRR; per
+threshold, correct hits (paraphrase vs own canonical) and wrong answers served (distractor vs the canonical it
+imitates); chosen threshold = lowest with zero wrong answers, flagged when none. Set:
+`retrieval/recon-questions/v1.json` (10 groups × canonical, 3 paraphrases, 2 distractors), pinned in
+`HARNESS_CHECKSUMS.sha256`. Infra: `infra/terraform/sagemaker_finetune.tf` (count-gated on
+`enable_embedding_finetune`, default false: private encrypted bucket with 30-day expiry, role assumable by SageMaker
+with access to that bucket, its log group and image pull only), `infra/sagemaker/training-job.json` and `train.py`
+(sentence-transformers, MultipleNegativesRankingLoss on query/positive pairs), `scripts/sagemaker_finetune.sh` (dry
+run unless `CONFIRM_SPEND=yes`; refuses without a corpus) and `scripts/embedding_eval.sh`. Adopting a fine-tuned
+model is a separate change (vector width, see ADR-23).

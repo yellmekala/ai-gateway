@@ -182,6 +182,10 @@ gateway:
     # A candidate prompt version is promotable only if its weighted pass rate on the dataset is at or above
     # this. Not a request field: a caller could otherwise lower it for their own run.
     threshold-pct: 90.00
+    # Model-graded scoring (14.1, ADR-22). Opt-in per run and off here: each judge call is a paid call on a real
+    # provider. The score is advisory, stored apart from the run, and never read by promotion.
+    judge:
+      enabled: false
 
 # Phase 11.2: on SIGTERM stop accepting, let in-flight requests finish, then close. Boot's default since 3.4, stated
 # here so it is not lost. The phase timeout stays under the orchestrator's stop timeout (ECS stopTimeout 60s).

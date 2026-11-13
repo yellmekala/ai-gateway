@@ -3,8 +3,8 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-13. Phases 1–11 and 13.1–13.6 built and committed (13.5–13.6 in `7217a0b`); Phase 12 built and committed in its own repository (`D:\Dev\ops-agent`, head `588f29e`).
-Previous update: 2026-11-11, end of Phase 10. Test counts are from the last full
+Last updated: 2026-11-13, end of Phase 14. Phases 1–11 and 13.1–13.6 built and committed (13.5–13.6 in `2913d46`); Phase 14 built against mocks, green, uncommitted; Phase 12 built and committed in its own repository (`D:\Dev\ops-agent`, head `588f29e`).
+Previous update: 2026-11-13, Phase 12 and 13.5–13.6 committed. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
 **Legend.** ✅ done · ⏸ waiting on a decision · ⬜ not started · ⚠ done with a recorded deviation.
@@ -27,8 +27,10 @@ from the real one, the real one is listed.
 | 8 Outbox relay, Kafka, aggregator, DLQ | `phase8` ✔ pushed | 6/6 + outbox operations, with recorded deviations | green | ✅ §8.1–8.9, real provider | ✅ |
 | 9 Console, ledger explorer, live feed | `phase9` ✔ pushed (`48a8084`) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ |
 | 10 Observability and profiles | `phase10` ✔ pushed (`bad2dbd`) | 7/7 + 10.8, with recorded deviations | green; telemetry job: promtool, amtool, compose | ✅ §10.1–10.7, stub, `run_faults.sh` exit 0 | ✅ |
-| 11 Cloud, Bedrock, export, consumer | `phase11` (to tag) | 7 items built offline, with recorded deviations | green; 717 run, 3 skipped | ✅ §11.1–11.5, offline | ✅ pending your commit |
+| 11 Cloud, Bedrock, export, consumer | committed (`7f866ed`) | 7 items built offline, with recorded deviations | green; 717 run, 3 skipped | ✅ §11.1–11.5, offline | ✅ |
 | 12 `ops-agent` (separate repo, `D:\Dev\ops-agent`) | committed in its own repo (`588f29e`) | built, 17 tests + 1 live run | green | ✅ §12 in this tracker; live and recorded-webhook run | ✅ committed |
+| 13 Interview-impact hardening | committed (`699f272`, `2913d46`) | 6/6, with recorded deviations | green | ✅ §13.1–13.5 | ✅ |
+| 14 Advisory judge, embedding harness | uncommitted | 2/2 built against mocks; live calibration and fine-tune not run | green; 795 run, 4 skipped | ✅ §14.1–14.2, stub and offline plan | ✅ pending your commit |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -428,11 +430,36 @@ Alertmanager webhook, a LangChain4j agent with four read-only audited tools, ema
 | demo | `deploy/compose.yaml` on the gateway demo network; recorded run through the real Alertmanager: firing and resolved webhooks captured, one triage run (7 steps, 6 tool calls) and one email | `deploy/record-webhooks.sh` |
 
 17 tests in the default build (9 unit, 8 integration). **Defects** (`BUGS.md` #41–#44): LangChain4j's own five-call cap ended a run as `FAILED` before our limits applied; a nested pool submit could deadlock; an empty key matched `@ConditionalOnProperty`; a broken string literal in the mailer.
-**Not done:** a commit (yours), real SMTP, a model other than OpenAI, any write tool (by design).
+**Not done:** real SMTP, a model other than OpenAI, any write tool (by design).
 
 ---
 
-## Totals at the end of Phase 11
+
+## Phase 14 — Advisory model grading and embedding harness (built against mocks, uncommitted)
+
+Owner go-ahead 2026-11-13. Stub provider, local containers and an offline Terraform plan only. **Spend: none.**
+
+| Item | Feature | How | Tests | Manual |
+|---|---|---|---|---|
+| 14.1 | Model-graded scoring, advisory (ADR-22, FR-24) | core `eval.judge` (`Rubric`, `JudgePrompt`, `JudgeReplyParser`, `JudgeScoring`, `JudgePort`, `JudgeStore`, `JudgeRun`); `EvaluateRequest.judge`; `InvocationJudge` (each judge call through `InvocationService`, own ledger row, key `judge-<run>-<case>`); V12 `eval_judge_score` insert-only; `GET .../eval-runs/{runId}/judge`; audit `EVAL_JUDGE_RECORDED`; `gateway.eval.judge.enabled` (default false); stub `[[stub:reply=...]]`; gateway-eval `JudgeCalibration` + `GatewayChatJudge` + 8 hand-scored synthetic answers; `scripts/judge_calibration.sh` (dry run unless `CONFIRM_SPEND=yes`) | `JudgeScoringTest` 9; `JudgeScoringIT` 5 (**2 release-blocking**: low judge score still promotes, high judge score does not clear a failing run); `JudgeIsolationTest` 2 (**release-blocking** source scan of the promotion path; `JUDGE_DISABLED` before any call); `JudgeCalibrationTest` 5 + 1 live (skipped without a gateway); `StubProviderContractTest` +1 | ✅ guide §14.1, `docs/evidence/phase14/judge-e2e.txt` (local gateway, stub) |
+| 14.2 | Embedding harness and SageMaker fine-tune plan, harness only (ADR-23, FR-25) | gateway-eval `RetrievalHarness` (recall@1/@3, MRR, threshold sweep counting wrong answers served, chosen threshold = lowest with none); pinned set `retrieval/recon-questions/v1.json` (10 groups); `infra/terraform/sagemaker_finetune.tf` behind `enable_embedding_finetune` (default false); `infra/sagemaker/training-job.json`, `train.py`; `scripts/sagemaker_finetune.sh` (dry run unless `CONFIRM_SPEND=yes`, refuses without a corpus), `scripts/embedding_eval.sh` | `RetrievalHarnessTest` 5; `HarnessFixtureChecksumTest` 1; `terraform fmt`/`validate` (1.17.2 in Docker); offline plan 64 to add with the flag off (unchanged), 70 with it on | ✅ guide §14.2, `retrieval-harness-selftest.txt` (stand-in embedders), `sagemaker-plan.txt` |
+
+**Defects** (`BUGS.md` #51–#54): three wrong test expectations (case order, the `OK` status name, the promotion refusal code) and one wrong label in a capture. **Known limits** are listed in `BUGS.md` (judge calls can hit the exact cache; the judge record counts zero for a call that failed after sending; calibration client reports zero cost).
+
+**Not done (each waits for your go-ahead):** the live judge calibration on a real model (8 paid calls, inside the $0.05 cap); any SageMaker job or `terraform apply` with the flag on (needs a real corpus and AWS spend); adopting a fine-tuned embedding model (vector width change, ADR-23). A commit (yours).
+
+## Totals at the end of Phase 14
+
+| Module | Unit | Integration |
+|---|---|---|
+| gateway-core | 316 | — |
+| gateway-adapters | 29 | 133 (3 skipped without a key) |
+| gateway-api | 86 | 182 (+ opt-in `LiveRunIT`, `BedrockComparisonIT`, `OpenAiComparisonIT`) |
+| gateway-eval | 17 (1 skipped: live calibration) | — |
+| usage-aggregator | 16 | 16 |
+
+Total **795 run, 4 skipped** (`./mvnw -B -ntp clean install`, 2026-11-13, BUILD SUCCESS, exit 0; log `private/scratch/full-build-p14.log`). New in Phase 14: core +9, adapters +1, api unit +2, api IT +5, eval +12. Outside Maven: `terraform validate` and the offline plan (64; 70 with `enable_embedding_finetune=true`).
+## Totals at the end of Phase 11 (previous)
 
 | Module | Unit | Integration |
 |---|---|---|
@@ -541,16 +568,18 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 | 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ✅ built, s3mock instead of MinIO |
 | Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ✅ built in `D:\\Dev\\ops-agent`, committed (`588f29e`) |
 | — | **Queue order:** Phase 11 commit → 13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6. Credential-gated steps do not block. One item green before the next | plan Phase 13, "Implementation order" | ⬜ |
-| 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ✅ built, uncommitted: timers `gateway_stream_first_token` and `gateway_stream_duration` (labels `model`, `outcome`), `first_token_ms` (V10), span event `first_token`, Grafana panel; `StreamTimingIT` 3, `MetricCardinalityTest` +1; real capture in `docs/evidence/phase13/stream-timing.md`; no figure published (13.3). Found and fixed BUGS #45–#47 |
-| 13.2 | Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ✅ built, uncommitted: V11 (`max_sensitivity`, `data_sensitivity`, model `stub-private`), router clearance filter incl. failover, level in exact and semantic cache identity, RESTRICTED skips the semantic cache, HTTP 422, event field `dataSensitivity`, metric label `sensitivity`, console status. Tests: `SensitivityClassifierTest`, `SensitivityRoutingTest`, `SensitivityCacheKeyTest` 2, `SensitivityRoutingIT` 9, **`RestrictedNeverReachesPublicModelIT` 6 (release-blocking)**, `LedgerCompletenessTest` +1. Capture `docs/evidence/phase13/sensitivity-routing.md`. BUGS #48–#49. Deviations in TDD §15.9 "As built" |
-| 13.3 | Gatling load test on the stub, figures reconciled with ledger counts, virtual threads on and off | plan 13.3 | ✅ built, uncommitted: `perf/` (Gatling 3.16.0, `-Pperf`, `perf/run.sh`, `perf/summarize.py`), 5 scenarios, 60 connections, 2 runs (36,003 and 32,826 requests, 0 failed, Gatling counts equal ledger rows per scenario); `docs/evidence/LOAD_TEST.md` and raw reports in `docs/evidence/load-test/`. One run each, shared host: no claim that virtual threads are better or worse. BUGS #50 |
-| 13.4 | Helm chart with probes, HPA, PDB and NetworkPolicy, verified on `kind` | plan 13.4 | ✅ built, uncommitted: `deploy/helm/ai-gateway`, `deploy/helm/kind/verify.sh`; CI job `helm` (`helm lint --strict`, `kubeconform -strict`); on kind v0.33.0 (Kubernetes 1.37): 2/2 ready in 28 s, one call through a port-forward wrote one row, a rolling restart under load: 127 calls, 127 `200`, 127 ledger rows, an unlabelled caller refused. Evidence `docs/evidence/phase13/kind/`. Reference manifests, not HA |
-| 13.5 | Shared Redis rate limiter as an option behind a core port; failure mode decided in its ADR | plan 13.5, ADR-21, TDD §15.12 | ✅ built, uncommitted: `RateLimiterPort`, `RedisTokenBucketLimiter` (Lua, Redis clock, cache Redis), `gateway.rate-limit.mode`; `RedisTokenBucketLimiterIT` 3 of 3, `RateLimitIT` and `LedgerCompletenessTest` still green; three real replicas on one Redis admitted 10 of 30 against a burst of 10; Redis stopped: local buckets, 12 fallbacks per replica counted; added latency not distinguishable from noise. Evidence `docs/evidence/phase13/shared-rate-limit.txt` |
-| 13.6 | README restructure: a ten-line summary and "design decisions to ask me about" | plan 13.6, TDD §15.13 | ✅ built, uncommitted: seven decisions, each with its ADR and release-blocking or named test; the long status text moved here ("Status narrative") |
+| 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ✅ built and committed: timers `gateway_stream_first_token` and `gateway_stream_duration` (labels `model`, `outcome`), `first_token_ms` (V10), span event `first_token`, Grafana panel; `StreamTimingIT` 3, `MetricCardinalityTest` +1; real capture in `docs/evidence/phase13/stream-timing.md`; no figure published (13.3). Found and fixed BUGS #45–#47 |
+| 13.2 | Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ✅ built and committed: V11 (`max_sensitivity`, `data_sensitivity`, model `stub-private`), router clearance filter incl. failover, level in exact and semantic cache identity, RESTRICTED skips the semantic cache, HTTP 422, event field `dataSensitivity`, metric label `sensitivity`, console status. Tests: `SensitivityClassifierTest`, `SensitivityRoutingTest`, `SensitivityCacheKeyTest` 2, `SensitivityRoutingIT` 9, **`RestrictedNeverReachesPublicModelIT` 6 (release-blocking)**, `LedgerCompletenessTest` +1. Capture `docs/evidence/phase13/sensitivity-routing.md`. BUGS #48–#49. Deviations in TDD §15.9 "As built" |
+| 13.3 | Gatling load test on the stub, figures reconciled with ledger counts, virtual threads on and off | plan 13.3 | ✅ built and committed: `perf/` (Gatling 3.16.0, `-Pperf`, `perf/run.sh`, `perf/summarize.py`), 5 scenarios, 60 connections, 2 runs (36,003 and 32,826 requests, 0 failed, Gatling counts equal ledger rows per scenario); `docs/evidence/LOAD_TEST.md` and raw reports in `docs/evidence/load-test/`. One run each, shared host: no claim that virtual threads are better or worse. BUGS #50 |
+| 13.4 | Helm chart with probes, HPA, PDB and NetworkPolicy, verified on `kind` | plan 13.4 | ✅ built and committed: `deploy/helm/ai-gateway`, `deploy/helm/kind/verify.sh`; CI job `helm` (`helm lint --strict`, `kubeconform -strict`); on kind v0.33.0 (Kubernetes 1.37): 2/2 ready in 28 s, one call through a port-forward wrote one row, a rolling restart under load: 127 calls, 127 `200`, 127 ledger rows, an unlabelled caller refused. Evidence `docs/evidence/phase13/kind/`. Reference manifests, not HA |
+| 13.5 | Shared Redis rate limiter as an option behind a core port; failure mode decided in its ADR | plan 13.5, ADR-21, TDD §15.12 | ✅ built and committed: `RateLimiterPort`, `RedisTokenBucketLimiter` (Lua, Redis clock, cache Redis), `gateway.rate-limit.mode`; `RedisTokenBucketLimiterIT` 3 of 3, `RateLimitIT` and `LedgerCompletenessTest` still green; three real replicas on one Redis admitted 10 of 30 against a burst of 10; Redis stopped: local buckets, 12 fallbacks per replica counted; added latency not distinguishable from noise. Evidence `docs/evidence/phase13/shared-rate-limit.txt` |
+| 13.6 | README restructure: a ten-line summary and "design decisions to ask me about" | plan 13.6, TDD §15.13 | ✅ built and committed: seven decisions, each with its ADR and release-blocking or named test; the long status text moved here ("Status narrative") |
+| 14.1 | Model-graded scoring, advisory only, never gating promotion | plan 14.1, ADR-22, TDD §15.14, BRD FR-24 | ✅ built against the stub (Phase 14 section); live calibration ⬜ needs your go-ahead (paid) |
+| 14.2 | Embedding retrieval harness and SageMaker fine-tune plan | plan 14.2, ADR-23, TDD §15.15, BRD FR-25 | ✅ harness only; fine-tune ⬜ needs a real corpus and AWS go-ahead |
 
 **Considered and not scheduled for this repository:** Google ADK (agents are out of scope here; only if a target role asks),
-SageMaker embedding fine-tuning (no corpus; retrieval is not this system's concern, ADR-1), a reranker (same reason),
-Keycloak (JWT validation by issuer and key already exists), model-graded evaluation (paid API; would be advisory only, never gating promotion; needs a separate go-ahead). Tool calling and agents never run inside the gateway.
+a reranker (retrieval is not this system's concern, ADR-1),
+Keycloak (JWT validation by issuer and key already exists). Model-graded evaluation and the SageMaker embedding fine-tune were later scheduled as Phase 14 (advisory judge; harness only). Tool calling and agents never run inside the gateway.
 
 ## How to update this file at the end of a phase
 
