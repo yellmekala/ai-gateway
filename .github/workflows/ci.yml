@@ -159,3 +159,54 @@ jobs:
           java-version: "21"
           cache: maven
       - run: ./mvnw -B -ntp -f examples/sibling-consumer/pom.xml verify
+
+  # Plan 13.4: the Helm chart's reference manifests. Lint with example values, render, and validate every rendered
+  # resource against the Kubernetes schema. Tools are pinned and checked against their published SHA-256. The kind
+  # verification (pods ready, one ledger row, rolling restart) is local: deploy/helm/kind/verify.sh.
+  helm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HELM_VERSION: v4.3.2
+      HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+      KUBECONFORM_VERSION: v0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install helm and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          curl -sSfL -o kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
+          tar -xzf kubeconform.tgz -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: helm lint
+        run: |
+          helm lint deploy/helm/ai-gateway -f deploy/helm/ci-values.yaml --strict
+          helm lint deploy/helm/ai-gateway -f deploy/helm/kind/values-kind.yaml --strict
+
+      - name: kubeconform
+        run: |
+          for values in deploy/helm/ci-values.yaml deploy/helm/kind/values-kind.yaml; do
+            helm template gw deploy/helm/ai-gateway -f "$values" \
+              | kubeconform -strict -summary -kubernetes-version 1.33.0 -
+          done
+
+  # Plan 13.3: the load-test simulation compiles. It is not run in CI: its figures come from a stated machine
+  # (docs/evidence/LOAD_TEST.md), and a shared runner's numbers would mean nothing.
+  perf-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./mvnw -B -ntp -f perf/pom.xml test-compile

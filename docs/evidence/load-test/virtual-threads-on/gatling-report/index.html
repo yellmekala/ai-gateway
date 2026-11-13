@@ -1,0 +1,1262 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="shortcut icon" type="image/x-icon" href="style/favicon.ico">
+<link href="style/style.css" rel="stylesheet" type="text/css">
+<link href="style/bootstrap.min.css" rel="stylesheet" type="text/css">
+<script src="js/jquery-3.7.1.slim.min.js"></script>
+<script src="js/bootstrap.min.js"></script>
+<script src="js/gatling.js"></script>
+<script src="js/menu.js"></script>
+<script src="js/ellipsis.js"></script>
+<script src="js/highstock.js"></script>
+<script src="js/highcharts-more.js"></script>
+<script src="js/theme.js"></script>
+<script src="js/stats.js"></script>
+<title>Gatling Stats - Global Information</title>
+</head>
+<body>
+<script>
+  const storedTheme = localStorage.getItem('theme') || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  if (storedTheme) document.documentElement.setAttribute('data-theme', storedTheme)
+
+  function toggleTheme() {
+    const currentTheme = document.documentElement.getAttribute("data-theme");
+    const targetTheme = currentTheme === "light" ? "dark" : "light";
+
+    document.documentElement.setAttribute('data-theme', targetTheme)
+    localStorage.setItem('theme', targetTheme);
+  };
+</script>
+<div class="app-container">
+<div class="frise"></div>
+<div class="head">
+  <div class="gatling-open-source">
+    <a class="gatling-logo gatling-logo-light" href="https://gatling.io" target="blank_" title="Gatling Home Page"><img alt="Gatling" src="style/logo-light.svg"></a>
+    <a class="gatling-logo gatling-logo-dark" href="https://gatling.io" target="blank_" title="Gatling Home Page"><img alt="Gatling" src="style/logo-dark.svg"></a>
+    <a class="gatling-documentation" href="https://gatling.io/docs/" target="_blank">Documentation</a>
+  </div>
+  <div class="nav spacer"></div>
+  <a class="enterprise" href="https://gatling.io/enterprise/next-step/" target="_blank">
+    <span class="button-text-state">Try Enterprise Edition</span>
+    <span class="button-text-hover">Try Enterprise Edition</span>
+  </a>
+  <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Toggle user interface mode">
+    <span class="toggle-dark"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-moon"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></span>
+    <span class="toggle-light"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-sun"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></span>
+  </button>
+</div>
+<div class="container details">
+  <div class="nav">
+    <ul><li><a class="item" href="#RangesContainerId"><span class="nav-label">Ranges</span></a></li>
+<li><a class="item" href="#StatsContainerId"><span class="nav-label">Stats</span></a></li>
+<li><a class="item" href="#UserStartRateContainerId"><span class="nav-label">Users start rate</span></a></li>
+<li><a class="item" href="#MaxConcurrentUsersContainerId"><span class="nav-label">Concurrent users</span></a></li>
+<li><a class="item" href="#ResponseTimeDistributionContainerId"><span class="nav-label">Response time distribution</span></a></li>
+<li><a class="item" href="#ResponseTimeContainerId"><span class="nav-label">Response time percentiles</span></a></li>
+<li><a class="item" href="#RequestsContainerId"><span class="nav-label">Requests / sec</span></a></li>
+<li><a class="item" href="#ResponsesContainerId"><span class="nav-label">Responses / sec</span></a></li></ul>
+  </div>
+  <div class="cadre">
+    <div class="content">
+      <div class="content-header">
+        <div class="onglet">
+          GatewayLoadSimulation
+        </div>
+        <div class="sous-menu" id="sousMenu">
+          <div class="sous-menu-spacer">
+            <div class="item ouvert"><a href="index.html">Global</a></div>
+<div class="item"><a id="details_link" href="req_stub-miss--2035805715.html">Details</a></div>
+          </div>
+        </div>
+      </div>
+      <div class="content-in">
+        <div class="container-article">
+          <div class="article">
+            
+            
+<div class="schema-container">
+
+            <div id="RangesContainerId" class="schema ranges">
+            </div>
+
+            <div class="schema polar">
+              <div id="container_number_of_requests"></div>
+            </div>
+<div class="simulation-card">
+  <div class="simulation-version-information">
+  <span class="simulation-information-title">Gatling Version</span>
+    <span class="simulation-information-item">
+      <span class="simulation-information-label">Version: </span>
+      <span>3.16.0</span>
+    </span>
+    <span class="simulation-information-item">
+      <span class="simulation-information-label">Released: </span>
+      <span>2026-09-29</span>
+    </span>
+  </div>
+  <div id="simulation-information" class="simulation-version-information">
+    <span class="simulation-information-title">Run Information</span>
+    <div class="simulation-information-container">
+      <span class="simulation-information-item">
+        <span class="simulation-information-label">Date: </span>
+        <span>2026-11-13 08:58:42 GMT</span>
+      </span>
+      <span class="simulation-information-item">
+        <span class="simulation-information-label">Duration: </span>
+        <span>1m 57s </span>
+      </span>
+      <span class="simulation-tooltip simulation-information-item description" title="Description" data-content="virtual-threads-on">
+        <span class="simulation-information-label">Description: </span>
+        <span>virtual-threads-on</span>
+      </span>
+
+    </div>
+  </div>
+</div>
+</div>
+
+                      <div id="statistics_table_container">
+                        <div id="StatsContainerId" class="statistics extensible-geant collapsed">
+                            <div class="title">
+                              <div id="statistics_title" class="title_base"><span class="title_base_stats">Stats</span><span class="expand-table">Fixed height</span><span id="toggle-stats" class="toggle-table"></span><span class="collapse-table">Full size</span></div>
+                              <div class="right">
+                                  <button class="statistics-button expand-all-button">Expand all groups</button>
+                                  <button class="statistics-button collapse-all-button">Collapse all groups</button>
+                                  <button id="statistics_full_screen" class="statistics-button" onclick="openStatisticsTableModal()"><img alt="Fullscreen" src="style/fullscreen.svg"></button>
+                              </div>
+                            </div>
+                            <div class="scrollable">
+                              <table id="container_statistics_head" class="statistics-in extensible-geant">
+                                  <thead>
+                                      <tr>
+                                          <th rowspan="2" id="col-1" class="header sortable sorted-up"><span>Requests</span></th>
+                                          <th colspan="5" class="header"><span class="executions">Executions</span></th>
+                                          <th colspan="8" class="header"><span class="response-time">Response Time (ms)</span></th>
+                                      </tr>
+                                      <tr>
+                                          <th id="col-2" class="header sortable"><span>Total</span></th>
+                                          <th id="col-3" class="header sortable"><span>OK</span></th>
+                                          <th id="col-4" class="header sortable"><span>KO</span></th>
+                                          <th id="col-5" class="header sortable"><span>% KO</span></th>
+                                          <th id="col-6" class="header sortable"><span><abbr title="Count of events per second">Cnt/s</abbr></span></th>
+                                          <th id="col-7" class="header sortable"><span>Min</span></th>
+<th id="col-8" class="header sortable"><span>50th pct</span></th>
+<th id="col-9" class="header sortable"><span>75th pct</span></th>
+<th id="col-10" class="header sortable"><span>95th pct</span></th>
+<th id="col-11" class="header sortable"><span>99th pct</span></th>
+<th id="col-12" class="header sortable"><span>Max</span></th>
+<th id="col-13" class="header sortable"><span>Mean</span></th>
+<th id="col-14" class="header sortable"><span><abbr title="Standard Deviation">Std Dev</abbr></span></th>
+                                      </tr>
+                                  </thead>
+                                  <tbody><tr id="ROOT" >
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="ROOT" style="margin-left: 0px;" class="expand-button ">&nbsp;</span>
+        <a href="index.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-ROOT" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-ROOT')" id="stats-table-ROOT" class="ellipsed-name">All Requests</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">36003</td>
+  <td class="value ok col-3">36003</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">305.11</td>
+  <td class="value total col-7">8</td>
+  <td class="value total col-8">106</td>
+  <td class="value total col-9">203</td>
+  <td class="value total col-10">430</td>
+  <td class="value total col-11">626</td>
+  <td class="value total col-12">1269</td>
+  <td class="value total col-13">150</td>
+  <td class="value total col-14">135</td>
+</tr></tbody>
+                              </table>
+                              <table id="container_statistics_body" class="statistics-in extensible-geant">
+                                  <tbody><tr id="req_stub-miss--2035805715" data-parent="ROOT">
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="req_stub-miss--2035805715" style="margin-left: 0px;" class="expand-button hidden">&nbsp;</span>
+        <a href="req_stub-miss--2035805715.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-req_stub-miss--2035805715" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-req_stub-miss--2035805715')" id="stats-table-req_stub-miss--2035805715" class="ellipsed-name">stub_miss</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">3465</td>
+  <td class="value ok col-3">3465</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">29.36</td>
+  <td class="value total col-7">70</td>
+  <td class="value total col-8">287</td>
+  <td class="value total col-9">402</td>
+  <td class="value total col-10">611</td>
+  <td class="value total col-11">791</td>
+  <td class="value total col-12">1269</td>
+  <td class="value total col-13">312</td>
+  <td class="value total col-14">159</td>
+</tr><tr id="req_sensitivity-blo--733441299" data-parent="ROOT">
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="req_sensitivity-blo--733441299" style="margin-left: 0px;" class="expand-button hidden">&nbsp;</span>
+        <a href="req_sensitivity-blo--733441299.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-req_sensitivity-blo--733441299" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-req_sensitivity-blo--733441299')" id="stats-table-req_sensitivity-blo--733441299" class="ellipsed-name">sensitivity_block</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">11551</td>
+  <td class="value ok col-3">11551</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">97.89</td>
+  <td class="value total col-7">9</td>
+  <td class="value total col-8">70</td>
+  <td class="value total col-9">121</td>
+  <td class="value total col-10">249</td>
+  <td class="value total col-11">376</td>
+  <td class="value total col-12">803</td>
+  <td class="value total col-13">93</td>
+  <td class="value total col-14">79</td>
+</tr><tr id="req_streaming--315615134" data-parent="ROOT">
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="req_streaming--315615134" style="margin-left: 0px;" class="expand-button hidden">&nbsp;</span>
+        <a href="req_streaming--315615134.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-req_streaming--315615134" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-req_streaming--315615134')" id="stats-table-req_streaming--315615134" class="ellipsed-name">streaming</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">3293</td>
+  <td class="value ok col-3">3293</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">27.91</td>
+  <td class="value total col-7">70</td>
+  <td class="value total col-8">306</td>
+  <td class="value total col-9">423</td>
+  <td class="value total col-10">630</td>
+  <td class="value total col-11">812</td>
+  <td class="value total col-12">1195</td>
+  <td class="value total col-13">328</td>
+  <td class="value total col-14">166</td>
+</tr><tr id="req_budget-block--1365405933" data-parent="ROOT">
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="req_budget-block--1365405933" style="margin-left: 0px;" class="expand-button hidden">&nbsp;</span>
+        <a href="req_budget-block--1365405933.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-req_budget-block--1365405933" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-req_budget-block--1365405933')" id="stats-table-req_budget-block--1365405933" class="ellipsed-name">budget_block</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">7589</td>
+  <td class="value ok col-3">7589</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">64.31</td>
+  <td class="value total col-7">12</td>
+  <td class="value total col-8">119</td>
+  <td class="value total col-9">192</td>
+  <td class="value total col-10">346</td>
+  <td class="value total col-11">485</td>
+  <td class="value total col-12">878</td>
+  <td class="value total col-13">142</td>
+  <td class="value total col-14">104</td>
+</tr><tr id="req_cache-hit--553262762" data-parent="ROOT">
+  <td class="total col-1">
+    <div class="expandable-container">
+      <span id="req_cache-hit--553262762" style="margin-left: 0px;" class="expand-button hidden">&nbsp;</span>
+        <a href="req_cache-hit--553262762.html" class="withTooltip">
+          <span class="table-cell-tooltip" id="parent-stats-table-req_cache-hit--553262762" data-toggle="popover" data-placement="right" data-container="body" data-content="">
+            <span onmouseover="isEllipsed('stats-table-req_cache-hit--553262762')" id="stats-table-req_cache-hit--553262762" class="ellipsed-name">cache_hit</span>
+          </span>
+        </a>
+      <span class="value" style="display:none;">0</span>
+    </div>
+  </td>
+  <td class="value total col-2">10105</td>
+  <td class="value ok col-3">10105</td>
+  <td class="value ko col-4">0</td>
+  <td class="value ko col-5">0</td>
+  <td class="value total col-6">85.64</td>
+  <td class="value total col-7">8</td>
+  <td class="value total col-8">83</td>
+  <td class="value total col-9">144</td>
+  <td class="value total col-10">278</td>
+  <td class="value total col-11">417</td>
+  <td class="value total col-12">1009</td>
+  <td class="value total col-13">107</td>
+  <td class="value total col-14">88</td>
+</tr></tbody>
+                              </table>
+                            </div>
+                        </div>
+                      </div>
+<dialog id="statistics_table_modal" class="statistics-table-modal">
+  <div class="statistics-table-modal-header"><button class="button-modal" onclick="closeStatisticsTableModal()"><img alt="Close" src="style/close.svg"></button></div>
+  <div class="statistics-table-modal-container">
+    <div id="statistics_table_modal_content" class="statistics-table-modal-content"></div>
+  </div>
+</dialog>
+
+            <div class="schema geant">
+              <div id="UserStartRateContainerId" class="geant"></div>
+            </div>
+
+            <div class="schema geant">
+              <div id="MaxConcurrentUsersContainerId" class="geant"></div>
+            </div>
+
+            <div class="schema geant">
+              <div id="ResponseTimeDistributionContainerId" class="geant"></div>
+            </div>
+
+            <div class="schema geant">
+              <div id="ResponseTimeContainerId" class="geant"></div>
+            </div>
+
+            <div class="schema geant">
+                <div id="RequestsContainerId" class="geant"></div>
+            </div>
+
+            <div class="schema geant">
+                <div id="ResponsesContainerId" class="geant"></div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+    $(document).ready(function() {
+        $('.simulation-tooltip').popover({trigger:'hover', placement:'left'});
+        
+        setActiveMenu();
+        
+Highcharts.setOptions({
+  global: { useUTC: false }
+});
+
+new Highcharts.Chart({
+  chart: {
+    renderTo: 'RangesContainerId',
+    marginRight: 100
+  },
+  credits: { enabled: false },
+  legend: { enabled: false },
+  title: {
+    text: '<span class="chart_title">Response Time Ranges</span>',
+    useHTML: true
+  },
+  xAxis: {
+    categories: [
+      "t < 800 ms",
+      "t >= 800 ms <br> t < 1200 ms",
+      "t >= 1200 ms",
+      "failed"
+    ]
+  },
+  yAxis: {
+    title: { text: 'Number of Requests' },
+    reversedStacks: false
+  },
+  tooltip: {
+    formatter: function() {
+      var s;
+      if (this.point.name) { // the pie chart
+        s = ''+ this.point.name +': '+ this.y +'% requests';
+      } else {
+        s = ''+ this.y + ' requests';
+      }
+      return s;
+    }
+  },
+  plotOptions: {
+    series: {
+      stacking: 'normal',
+      shadow: true
+    }
+  },
+  series: [
+    {
+      type: 'column',
+      data: [{
+      	color: '#68b65c',
+      	y: 35930
+      },
+      {
+      	color: '#FFDD00',
+      	y: 72
+      },
+      {
+      	color: '#FFA900',
+      	y: 1
+      },
+      {
+      	color: '#f15b4f',
+      	y: 0
+      }]
+    },
+    {
+      type: 'pie',
+      name: 'Percentages',
+      data: [
+        {
+          name: "t < 800 ms",
+          y: 99.79723911896231,
+          color: '#68b65c'
+        },
+        {
+          name: "800 ms <= t < 1200 ms",
+          y: 0.19998333472210647,
+          color: '#FFDD00'
+        },
+        {
+          name: "t >= 1200 ms",
+          y: 0.0027775463155848123,
+          color: '#FFA900'
+        },
+        {
+          name: "failed",
+          y: 0.0,
+          color: '#f15b4f'
+        }
+      ],
+      center: [345, 0],
+      size: 90,
+      showInLegend: false,
+      dataLabels: { enabled: false }
+    }
+  ]
+});
+
+var tickInterval = 1.0;
+
+new Highcharts.Chart({
+  chart: {
+    renderTo:'container_number_of_requests',
+    polar:true,
+    type:'column',
+    height:330
+  },
+  credits:{
+    enabled:false
+  },
+  title:{
+    text:'<span class="chart_title">Number of requests</span>',
+    useHTML: true,
+    widthAdjust:-20
+  },
+  xAxis:{
+    tickmarkPlacement:'on',
+    tickInterval: tickInterval,
+    categories: ['stub_miss', 'sensitivity_block', 'streaming', 'budget_block', 'cache_hit'],
+    labels:{ enabled:false }
+  },
+  yAxis:{
+    min:0,
+    reversedStacks: false
+  },
+  plotOptions:{
+    series:{
+      stacking:'normal',
+      groupPadding:0,
+      pointPlacement:'on',
+      shadow: true
+    }
+  },
+  legend: {
+      borderWidth: 0,
+      itemStyle: { fontWeight: "normal" },
+      symbolRadius: 0
+  },
+  series:[
+      {
+      name:'OK',
+      data:[3465, 11551, 3293, 7589, 10105],
+      color:"#68b65c"
+    },
+    {
+      name:'KO',
+      data:[0, 0, 0, 0, 0],
+      color:"#f15b4f"
+    }
+  ]
+});
+
+	    $('#container_exceptions').sortable('#container_exceptions');
+    
+$('#container_statistics_head').sortable('#container_statistics_body');
+$('.statistics').expandable();
+
+$('#statistics_title span').attr('style', 'display: none;');
+
+$('.table-cell-tooltip').popover({trigger:'hover'});
+
+	    $('#container_errors').sortable('#container_errors');
+    
+new Highcharts.StockChart({
+  chart: {
+    renderTo: 'UserStartRateContainerId',
+    zoomType: 'x'
+  },
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    align: 'right',
+    verticalAlign: 'top',
+    layout: 'vertical',
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title">Number of users started per second</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false
+  },
+  rangeSelector: {
+    buttonSpacing: 0,
+    buttonTheme: {
+      fill: '#CFC9C6',
+      padding: 1,
+      stroke: '#000000',
+      'stroke-width': 0.25,
+      style: {
+        color: '#000000',
+        fontWeight: 'bold',
+      },
+      states: {
+        stroke: '#000000',
+        'stroke-width': 0.25,
+        hover: {
+          fill: '#92918C',
+          style: { color: 'black' }
+        },
+        select: {
+          fill: '#FFA900',
+          style: { color: 'white' }
+        }
+      }
+    },
+    buttons : [
+      {
+        type : 'minute',
+        count : 1,
+        text : '1m'
+      }, {
+        type : 'minute',
+        count : 10,
+        text : '10m'
+      }, {
+        type : 'hour',
+        count : 1,
+        text : '1h'
+      }, {
+        type : 'all',
+        count : 1,
+        text : 'All'
+      }
+    ],
+    selected : 3,
+    inputEnabled : false
+  },
+  xAxis: {
+    type: 'datetime',
+    ordinal: false,
+    maxZoom: 10000 // three days
+  },
+  yAxis: {
+    title: { text: 'Number of users started' },
+    opposite: false,
+    min: 0
+  },
+  series: [
+    {
+color: '#5E7BE2',
+name: 'sensitivity_block',
+data: [
+  [1794560322000, 1],[1794560323000, 1],[1794560324000, 0],[1794560325000, 0],[1794560326000, 1],[1794560327000, 0],[1794560328000, 1],[1794560329000, 0],[1794560330000, 0],[1794560331000, 1],[1794560332000, 0],[1794560333000, 1],[1794560334000, 0],[1794560335000, 0],[1794560336000, 1],[1794560337000, 0],[1794560338000, 1],[1794560339000, 0],[1794560340000, 0],[1794560341000, 1],[1794560342000, 0],[1794560343000, 1],[1794560344000, 0],[1794560345000, 0],[1794560346000, 1],[1794560347000, 0],[1794560348000, 1],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#68b65c',
+name: 'cache_hit',
+data: [
+  [1794560322000, 1],[1794560323000, 1],[1794560324000, 0],[1794560325000, 0],[1794560326000, 1],[1794560327000, 0],[1794560328000, 1],[1794560329000, 0],[1794560330000, 0],[1794560331000, 1],[1794560332000, 0],[1794560333000, 1],[1794560334000, 0],[1794560335000, 0],[1794560336000, 1],[1794560337000, 0],[1794560338000, 1],[1794560339000, 0],[1794560340000, 0],[1794560341000, 1],[1794560342000, 0],[1794560343000, 1],[1794560344000, 0],[1794560345000, 0],[1794560346000, 1],[1794560347000, 0],[1794560348000, 1],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#f15b4f',
+name: 'stub_miss',
+data: [
+  [1794560322000, 1],[1794560323000, 1],[1794560324000, 0],[1794560325000, 0],[1794560326000, 1],[1794560327000, 0],[1794560328000, 1],[1794560329000, 0],[1794560330000, 0],[1794560331000, 1],[1794560332000, 0],[1794560333000, 1],[1794560334000, 0],[1794560335000, 0],[1794560336000, 1],[1794560337000, 0],[1794560338000, 1],[1794560339000, 0],[1794560340000, 0],[1794560341000, 1],[1794560342000, 0],[1794560343000, 1],[1794560344000, 0],[1794560345000, 0],[1794560346000, 1],[1794560347000, 0],[1794560348000, 1],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#FFDD00',
+name: 'budget_block',
+data: [
+  [1794560322000, 1],[1794560323000, 1],[1794560324000, 0],[1794560325000, 0],[1794560326000, 1],[1794560327000, 0],[1794560328000, 1],[1794560329000, 0],[1794560330000, 0],[1794560331000, 1],[1794560332000, 0],[1794560333000, 1],[1794560334000, 0],[1794560335000, 0],[1794560336000, 1],[1794560337000, 0],[1794560338000, 1],[1794560339000, 0],[1794560340000, 0],[1794560341000, 1],[1794560342000, 0],[1794560343000, 1],[1794560344000, 0],[1794560345000, 0],[1794560346000, 1],[1794560347000, 0],[1794560348000, 1],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#00D5FF',
+name: 'streaming',
+data: [
+  [1794560322000, 1],[1794560323000, 1],[1794560324000, 0],[1794560325000, 0],[1794560326000, 1],[1794560327000, 0],[1794560328000, 1],[1794560329000, 0],[1794560330000, 0],[1794560331000, 1],[1794560332000, 0],[1794560333000, 1],[1794560334000, 0],[1794560335000, 0],[1794560336000, 1],[1794560337000, 0],[1794560338000, 1],[1794560339000, 0],[1794560340000, 0],[1794560341000, 0],[1794560342000, 1],[1794560343000, 1],[1794560344000, 0],[1794560345000, 0],[1794560346000, 1],[1794560347000, 0],[1794560348000, 1],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+    {
+color: '#FFA900',
+name: 'All users',
+data: [
+  [1794560322000, 5],[1794560323000, 5],[1794560324000, 0],[1794560325000, 0],[1794560326000, 5],[1794560327000, 0],[1794560328000, 5],[1794560329000, 0],[1794560330000, 0],[1794560331000, 5],[1794560332000, 0],[1794560333000, 5],[1794560334000, 0],[1794560335000, 0],[1794560336000, 5],[1794560337000, 0],[1794560338000, 5],[1794560339000, 0],[1794560340000, 0],[1794560341000, 4],[1794560342000, 1],[1794560343000, 5],[1794560344000, 0],[1794560345000, 0],[1794560346000, 5],[1794560347000, 0],[1794560348000, 5],[1794560349000, 0],[1794560350000, 0],[1794560351000, 0],[1794560352000, 0],[1794560353000, 0],[1794560354000, 0],[1794560355000, 0],[1794560356000, 0],[1794560357000, 0],[1794560358000, 0],[1794560359000, 0],[1794560360000, 0],[1794560361000, 0],[1794560362000, 0],[1794560363000, 0],[1794560364000, 0],[1794560365000, 0],[1794560366000, 0],[1794560367000, 0],[1794560368000, 0],[1794560369000, 0],[1794560370000, 0],[1794560371000, 0],[1794560372000, 0],[1794560373000, 0],[1794560374000, 0],[1794560375000, 0],[1794560376000, 0],[1794560377000, 0],[1794560378000, 0],[1794560379000, 0],[1794560380000, 0],[1794560381000, 0],[1794560382000, 0],[1794560383000, 0],[1794560384000, 0],[1794560385000, 0],[1794560386000, 0],[1794560387000, 0],[1794560388000, 0],[1794560389000, 0],[1794560390000, 0],[1794560391000, 0],[1794560392000, 0],[1794560393000, 0],[1794560394000, 0],[1794560395000, 0],[1794560396000, 0],[1794560397000, 0],[1794560398000, 0],[1794560399000, 0],[1794560400000, 0],[1794560401000, 0],[1794560402000, 0],[1794560403000, 0],[1794560404000, 0],[1794560405000, 0],[1794560406000, 0],[1794560407000, 0],[1794560408000, 0],[1794560409000, 0],[1794560410000, 0],[1794560411000, 0],[1794560412000, 0],[1794560413000, 0],[1794560414000, 0],[1794560415000, 0],[1794560416000, 0],[1794560417000, 0],[1794560418000, 0],[1794560419000, 0],[1794560420000, 0],[1794560421000, 0],[1794560422000, 0],[1794560423000, 0],[1794560424000, 0],[1794560425000, 0],[1794560426000, 0],[1794560427000, 0],[1794560428000, 0],[1794560429000, 0],[1794560430000, 0],[1794560431000, 0],[1794560432000, 0],[1794560433000, 0],[1794560434000, 0],[1794560435000, 0],[1794560436000, 0],[1794560437000, 0],[1794560438000, 0],[1794560439000, 0]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+}
+  ]
+});
+
+new Highcharts.StockChart({
+  chart: {
+    renderTo: 'MaxConcurrentUsersContainerId',
+    zoomType: 'x'
+  },
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    align: 'right',
+    verticalAlign: 'top',
+    layout: 'vertical',
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title">Number of concurrent users</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false
+  },
+  rangeSelector: {
+    buttonSpacing: 0,
+    buttonTheme: {
+      fill: '#CFC9C6',
+      padding: 1,
+      stroke: '#000000',
+      'stroke-width': 0.25,
+      style: {
+        color: '#000000',
+        fontWeight: 'bold',
+      },
+      states: {
+        stroke: '#000000',
+        'stroke-width': 0.25,
+        hover: {
+          fill: '#92918C',
+          style: { color: 'black' }
+        },
+        select: {
+          fill: '#FFA900',
+          style: { color: 'white' }
+        }
+      }
+    },
+    buttons : [
+      {
+        type : 'minute',
+        count : 1,
+        text : '1m'
+      }, {
+        type : 'minute',
+        count : 10,
+        text : '10m'
+      }, {
+        type : 'hour',
+        count : 1,
+        text : '1h'
+      }, {
+        type : 'all',
+        count : 1,
+        text : 'All'
+      }
+    ],
+    selected : 3,
+    inputEnabled : false
+  },
+  xAxis: {
+    type: 'datetime',
+    ordinal: false,
+    maxZoom: 10000 // three days
+  },
+  yAxis: {
+    title: { text: 'Number of concurrent users' },
+    opposite: false,
+    min: 0
+  },
+  series: [
+    {
+color: '#5E7BE2',
+name: 'sensitivity_block',
+data: [
+  [1794560322000, 1],[1794560323000, 2],[1794560324000, 2],[1794560325000, 2],[1794560326000, 3],[1794560327000, 3],[1794560328000, 4],[1794560329000, 4],[1794560330000, 4],[1794560331000, 5],[1794560332000, 5],[1794560333000, 6],[1794560334000, 6],[1794560335000, 6],[1794560336000, 7],[1794560337000, 7],[1794560338000, 8],[1794560339000, 8],[1794560340000, 8],[1794560341000, 9],[1794560342000, 9],[1794560343000, 10],[1794560344000, 10],[1794560345000, 10],[1794560346000, 11],[1794560347000, 11],[1794560348000, 12],[1794560349000, 12],[1794560350000, 12],[1794560351000, 12],[1794560352000, 12],[1794560353000, 12],[1794560354000, 12],[1794560355000, 12],[1794560356000, 12],[1794560357000, 12],[1794560358000, 12],[1794560359000, 12],[1794560360000, 12],[1794560361000, 12],[1794560362000, 12],[1794560363000, 12],[1794560364000, 12],[1794560365000, 12],[1794560366000, 12],[1794560367000, 12],[1794560368000, 12],[1794560369000, 12],[1794560370000, 12],[1794560371000, 12],[1794560372000, 12],[1794560373000, 12],[1794560374000, 12],[1794560375000, 12],[1794560376000, 12],[1794560377000, 12],[1794560378000, 12],[1794560379000, 12],[1794560380000, 12],[1794560381000, 12],[1794560382000, 12],[1794560383000, 12],[1794560384000, 12],[1794560385000, 12],[1794560386000, 12],[1794560387000, 12],[1794560388000, 12],[1794560389000, 12],[1794560390000, 12],[1794560391000, 12],[1794560392000, 12],[1794560393000, 12],[1794560394000, 12],[1794560395000, 12],[1794560396000, 12],[1794560397000, 12],[1794560398000, 12],[1794560399000, 12],[1794560400000, 12],[1794560401000, 12],[1794560402000, 12],[1794560403000, 12],[1794560404000, 12],[1794560405000, 12],[1794560406000, 12],[1794560407000, 12],[1794560408000, 12],[1794560409000, 12],[1794560410000, 12],[1794560411000, 12],[1794560412000, 12],[1794560413000, 11],[1794560414000, 11],[1794560415000, 10],[1794560416000, 10],[1794560417000, 10],[1794560418000, 9],[1794560419000, 9],[1794560420000, 8],[1794560421000, 8],[1794560422000, 8],[1794560423000, 7],[1794560424000, 7],[1794560425000, 6],[1794560426000, 6],[1794560427000, 6],[1794560428000, 5],[1794560429000, 5],[1794560430000, 4],[1794560431000, 4],[1794560432000, 4],[1794560433000, 3],[1794560434000, 3],[1794560435000, 3],[1794560436000, 2],[1794560437000, 2],[1794560438000, 1],[1794560439000, 1]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#68b65c',
+name: 'cache_hit',
+data: [
+  [1794560322000, 1],[1794560323000, 2],[1794560324000, 2],[1794560325000, 2],[1794560326000, 3],[1794560327000, 3],[1794560328000, 4],[1794560329000, 4],[1794560330000, 4],[1794560331000, 5],[1794560332000, 5],[1794560333000, 6],[1794560334000, 6],[1794560335000, 6],[1794560336000, 7],[1794560337000, 7],[1794560338000, 8],[1794560339000, 8],[1794560340000, 8],[1794560341000, 9],[1794560342000, 9],[1794560343000, 10],[1794560344000, 10],[1794560345000, 10],[1794560346000, 11],[1794560347000, 11],[1794560348000, 12],[1794560349000, 12],[1794560350000, 12],[1794560351000, 12],[1794560352000, 12],[1794560353000, 12],[1794560354000, 12],[1794560355000, 12],[1794560356000, 12],[1794560357000, 12],[1794560358000, 12],[1794560359000, 12],[1794560360000, 12],[1794560361000, 12],[1794560362000, 12],[1794560363000, 12],[1794560364000, 12],[1794560365000, 12],[1794560366000, 12],[1794560367000, 12],[1794560368000, 12],[1794560369000, 12],[1794560370000, 12],[1794560371000, 12],[1794560372000, 12],[1794560373000, 12],[1794560374000, 12],[1794560375000, 12],[1794560376000, 12],[1794560377000, 12],[1794560378000, 12],[1794560379000, 12],[1794560380000, 12],[1794560381000, 12],[1794560382000, 12],[1794560383000, 12],[1794560384000, 12],[1794560385000, 12],[1794560386000, 12],[1794560387000, 12],[1794560388000, 12],[1794560389000, 12],[1794560390000, 12],[1794560391000, 12],[1794560392000, 12],[1794560393000, 12],[1794560394000, 12],[1794560395000, 12],[1794560396000, 12],[1794560397000, 12],[1794560398000, 12],[1794560399000, 12],[1794560400000, 12],[1794560401000, 12],[1794560402000, 12],[1794560403000, 12],[1794560404000, 12],[1794560405000, 12],[1794560406000, 12],[1794560407000, 12],[1794560408000, 12],[1794560409000, 12],[1794560410000, 12],[1794560411000, 12],[1794560412000, 12],[1794560413000, 11],[1794560414000, 11],[1794560415000, 10],[1794560416000, 10],[1794560417000, 10],[1794560418000, 9],[1794560419000, 9],[1794560420000, 8],[1794560421000, 8],[1794560422000, 8],[1794560423000, 7],[1794560424000, 7],[1794560425000, 6],[1794560426000, 6],[1794560427000, 6],[1794560428000, 5],[1794560429000, 5],[1794560430000, 4],[1794560431000, 4],[1794560432000, 4],[1794560433000, 3],[1794560434000, 3],[1794560435000, 2],[1794560436000, 2],[1794560437000, 2],[1794560438000, 2],[1794560439000, 1]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#f15b4f',
+name: 'stub_miss',
+data: [
+  [1794560322000, 1],[1794560323000, 2],[1794560324000, 2],[1794560325000, 2],[1794560326000, 3],[1794560327000, 3],[1794560328000, 4],[1794560329000, 4],[1794560330000, 4],[1794560331000, 5],[1794560332000, 5],[1794560333000, 6],[1794560334000, 6],[1794560335000, 6],[1794560336000, 7],[1794560337000, 7],[1794560338000, 8],[1794560339000, 8],[1794560340000, 8],[1794560341000, 9],[1794560342000, 9],[1794560343000, 10],[1794560344000, 10],[1794560345000, 10],[1794560346000, 11],[1794560347000, 11],[1794560348000, 12],[1794560349000, 12],[1794560350000, 12],[1794560351000, 12],[1794560352000, 12],[1794560353000, 12],[1794560354000, 12],[1794560355000, 12],[1794560356000, 12],[1794560357000, 12],[1794560358000, 12],[1794560359000, 12],[1794560360000, 12],[1794560361000, 12],[1794560362000, 12],[1794560363000, 12],[1794560364000, 12],[1794560365000, 12],[1794560366000, 12],[1794560367000, 12],[1794560368000, 12],[1794560369000, 12],[1794560370000, 12],[1794560371000, 12],[1794560372000, 12],[1794560373000, 12],[1794560374000, 12],[1794560375000, 12],[1794560376000, 12],[1794560377000, 12],[1794560378000, 12],[1794560379000, 12],[1794560380000, 12],[1794560381000, 12],[1794560382000, 12],[1794560383000, 12],[1794560384000, 12],[1794560385000, 12],[1794560386000, 12],[1794560387000, 12],[1794560388000, 12],[1794560389000, 12],[1794560390000, 12],[1794560391000, 12],[1794560392000, 12],[1794560393000, 12],[1794560394000, 12],[1794560395000, 12],[1794560396000, 12],[1794560397000, 12],[1794560398000, 12],[1794560399000, 12],[1794560400000, 12],[1794560401000, 12],[1794560402000, 12],[1794560403000, 12],[1794560404000, 12],[1794560405000, 12],[1794560406000, 12],[1794560407000, 12],[1794560408000, 12],[1794560409000, 12],[1794560410000, 12],[1794560411000, 12],[1794560412000, 12],[1794560413000, 11],[1794560414000, 11],[1794560415000, 10],[1794560416000, 10],[1794560417000, 10],[1794560418000, 9],[1794560419000, 9],[1794560420000, 8],[1794560421000, 8],[1794560422000, 8],[1794560423000, 7],[1794560424000, 7],[1794560425000, 6],[1794560426000, 6],[1794560427000, 6],[1794560428000, 5],[1794560429000, 5],[1794560430000, 4],[1794560431000, 4],[1794560432000, 4],[1794560433000, 3],[1794560434000, 3],[1794560435000, 3],[1794560436000, 2],[1794560437000, 2],[1794560438000, 2],[1794560439000, 1]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#FFDD00',
+name: 'budget_block',
+data: [
+  [1794560322000, 1],[1794560323000, 2],[1794560324000, 2],[1794560325000, 2],[1794560326000, 3],[1794560327000, 3],[1794560328000, 4],[1794560329000, 4],[1794560330000, 4],[1794560331000, 5],[1794560332000, 5],[1794560333000, 6],[1794560334000, 6],[1794560335000, 6],[1794560336000, 7],[1794560337000, 7],[1794560338000, 8],[1794560339000, 8],[1794560340000, 8],[1794560341000, 9],[1794560342000, 9],[1794560343000, 10],[1794560344000, 10],[1794560345000, 10],[1794560346000, 11],[1794560347000, 11],[1794560348000, 12],[1794560349000, 12],[1794560350000, 12],[1794560351000, 12],[1794560352000, 12],[1794560353000, 12],[1794560354000, 12],[1794560355000, 12],[1794560356000, 12],[1794560357000, 12],[1794560358000, 12],[1794560359000, 12],[1794560360000, 12],[1794560361000, 12],[1794560362000, 12],[1794560363000, 12],[1794560364000, 12],[1794560365000, 12],[1794560366000, 12],[1794560367000, 12],[1794560368000, 12],[1794560369000, 12],[1794560370000, 12],[1794560371000, 12],[1794560372000, 12],[1794560373000, 12],[1794560374000, 12],[1794560375000, 12],[1794560376000, 12],[1794560377000, 12],[1794560378000, 12],[1794560379000, 12],[1794560380000, 12],[1794560381000, 12],[1794560382000, 12],[1794560383000, 12],[1794560384000, 12],[1794560385000, 12],[1794560386000, 12],[1794560387000, 12],[1794560388000, 12],[1794560389000, 12],[1794560390000, 12],[1794560391000, 12],[1794560392000, 12],[1794560393000, 12],[1794560394000, 12],[1794560395000, 12],[1794560396000, 12],[1794560397000, 12],[1794560398000, 12],[1794560399000, 12],[1794560400000, 12],[1794560401000, 12],[1794560402000, 12],[1794560403000, 12],[1794560404000, 12],[1794560405000, 12],[1794560406000, 12],[1794560407000, 12],[1794560408000, 12],[1794560409000, 12],[1794560410000, 12],[1794560411000, 12],[1794560412000, 12],[1794560413000, 11],[1794560414000, 10],[1794560415000, 10],[1794560416000, 10],[1794560417000, 9],[1794560418000, 9],[1794560419000, 9],[1794560420000, 8],[1794560421000, 8],[1794560422000, 8],[1794560423000, 7],[1794560424000, 7],[1794560425000, 6],[1794560426000, 6],[1794560427000, 6],[1794560428000, 5],[1794560429000, 5],[1794560430000, 4],[1794560431000, 4],[1794560432000, 4],[1794560433000, 3],[1794560434000, 3],[1794560435000, 2],[1794560436000, 2],[1794560437000, 2],[1794560438000, 2],[1794560439000, 1]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+{
+color: '#00D5FF',
+name: 'streaming',
+data: [
+  [1794560322000, 1],[1794560323000, 2],[1794560324000, 2],[1794560325000, 2],[1794560326000, 3],[1794560327000, 3],[1794560328000, 4],[1794560329000, 4],[1794560330000, 4],[1794560331000, 5],[1794560332000, 5],[1794560333000, 6],[1794560334000, 6],[1794560335000, 6],[1794560336000, 7],[1794560337000, 7],[1794560338000, 8],[1794560339000, 8],[1794560340000, 8],[1794560341000, 8],[1794560342000, 9],[1794560343000, 10],[1794560344000, 10],[1794560345000, 10],[1794560346000, 11],[1794560347000, 11],[1794560348000, 12],[1794560349000, 12],[1794560350000, 12],[1794560351000, 12],[1794560352000, 12],[1794560353000, 12],[1794560354000, 12],[1794560355000, 12],[1794560356000, 12],[1794560357000, 12],[1794560358000, 12],[1794560359000, 12],[1794560360000, 12],[1794560361000, 12],[1794560362000, 12],[1794560363000, 12],[1794560364000, 12],[1794560365000, 12],[1794560366000, 12],[1794560367000, 12],[1794560368000, 12],[1794560369000, 12],[1794560370000, 12],[1794560371000, 12],[1794560372000, 12],[1794560373000, 12],[1794560374000, 12],[1794560375000, 12],[1794560376000, 12],[1794560377000, 12],[1794560378000, 12],[1794560379000, 12],[1794560380000, 12],[1794560381000, 12],[1794560382000, 12],[1794560383000, 12],[1794560384000, 12],[1794560385000, 12],[1794560386000, 12],[1794560387000, 12],[1794560388000, 12],[1794560389000, 12],[1794560390000, 12],[1794560391000, 12],[1794560392000, 12],[1794560393000, 12],[1794560394000, 12],[1794560395000, 12],[1794560396000, 12],[1794560397000, 12],[1794560398000, 12],[1794560399000, 12],[1794560400000, 12],[1794560401000, 12],[1794560402000, 12],[1794560403000, 12],[1794560404000, 12],[1794560405000, 12],[1794560406000, 12],[1794560407000, 12],[1794560408000, 12],[1794560409000, 12],[1794560410000, 12],[1794560411000, 12],[1794560412000, 12],[1794560413000, 11],[1794560414000, 11],[1794560415000, 10],[1794560416000, 10],[1794560417000, 10],[1794560418000, 9],[1794560419000, 9],[1794560420000, 8],[1794560421000, 8],[1794560422000, 8],[1794560423000, 7],[1794560424000, 7],[1794560425000, 6],[1794560426000, 6],[1794560427000, 6],[1794560428000, 5],[1794560429000, 5],[1794560430000, 4],[1794560431000, 4],[1794560432000, 4],[1794560433000, 3],[1794560434000, 3],[1794560435000, 3],[1794560436000, 2],[1794560437000, 2],[1794560438000, 2],[1794560439000, 1]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+},
+    {
+color: '#FFA900',
+name: 'All users',
+data: [
+  [1794560322000, 5],[1794560323000, 10],[1794560324000, 10],[1794560325000, 10],[1794560326000, 15],[1794560327000, 15],[1794560328000, 20],[1794560329000, 20],[1794560330000, 20],[1794560331000, 25],[1794560332000, 25],[1794560333000, 30],[1794560334000, 30],[1794560335000, 30],[1794560336000, 35],[1794560337000, 35],[1794560338000, 40],[1794560339000, 40],[1794560340000, 40],[1794560341000, 44],[1794560342000, 45],[1794560343000, 50],[1794560344000, 50],[1794560345000, 50],[1794560346000, 55],[1794560347000, 55],[1794560348000, 60],[1794560349000, 60],[1794560350000, 60],[1794560351000, 60],[1794560352000, 60],[1794560353000, 60],[1794560354000, 60],[1794560355000, 60],[1794560356000, 60],[1794560357000, 60],[1794560358000, 60],[1794560359000, 60],[1794560360000, 60],[1794560361000, 60],[1794560362000, 60],[1794560363000, 60],[1794560364000, 60],[1794560365000, 60],[1794560366000, 60],[1794560367000, 60],[1794560368000, 60],[1794560369000, 60],[1794560370000, 60],[1794560371000, 60],[1794560372000, 60],[1794560373000, 60],[1794560374000, 60],[1794560375000, 60],[1794560376000, 60],[1794560377000, 60],[1794560378000, 60],[1794560379000, 60],[1794560380000, 60],[1794560381000, 60],[1794560382000, 60],[1794560383000, 60],[1794560384000, 60],[1794560385000, 60],[1794560386000, 60],[1794560387000, 60],[1794560388000, 60],[1794560389000, 60],[1794560390000, 60],[1794560391000, 60],[1794560392000, 60],[1794560393000, 60],[1794560394000, 60],[1794560395000, 60],[1794560396000, 60],[1794560397000, 60],[1794560398000, 60],[1794560399000, 60],[1794560400000, 60],[1794560401000, 60],[1794560402000, 60],[1794560403000, 60],[1794560404000, 60],[1794560405000, 60],[1794560406000, 60],[1794560407000, 60],[1794560408000, 60],[1794560409000, 60],[1794560410000, 60],[1794560411000, 60],[1794560412000, 60],[1794560413000, 55],[1794560414000, 54],[1794560415000, 50],[1794560416000, 50],[1794560417000, 49],[1794560418000, 45],[1794560419000, 45],[1794560420000, 40],[1794560421000, 40],[1794560422000, 40],[1794560423000, 35],[1794560424000, 35],[1794560425000, 30],[1794560426000, 30],[1794560427000, 30],[1794560428000, 25],[1794560429000, 25],[1794560430000, 20],[1794560431000, 20],[1794560432000, 20],[1794560433000, 15],[1794560434000, 15],[1794560435000, 13],[1794560436000, 10],[1794560437000, 10],[1794560438000, 9],[1794560439000, 5]
+],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+}
+  ]
+});
+
+new Highcharts.Chart({
+  chart: {
+    renderTo: 'ResponseTimeDistributionContainerId',
+    type: 'column',
+    marginBottom: 60
+  },
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    y: 5,
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title">Response Time Distribution</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false
+  },
+  xAxis: {
+    categories: ['14', '27', '40', '52', '65', '77', '90', '103', '115', '128', '140', '153', '166', '178', '191', '203', '216', '229', '241', '254', '267', '279', '292', '304', '317', '330', '342', '355', '367', '380', '393', '405', '418', '430', '443', '456', '468', '481', '493', '506', '519', '531', '544', '557', '569', '582', '594', '607', '620', '632', '645', '657', '670', '683', '695', '708', '720', '733', '746', '758', '771', '784', '796', '809', '821', '834', '847', '859', '872', '884', '897', '910', '922', '935', '947', '960', '973', '985', '998', '1010', '1023', '1036', '1048', '1061', '1074', '1086', '1099', '1111', '1124', '1137', '1149', '1162', '1174', '1187', '1200', '1212', '1225', '1237', '1250', '1263'],
+    tickInterval: 20
+  },
+  yAxis: {
+    min: 0,
+    title: { text: 'Percentage of Requests' },
+    reversedStacks: false
+  },
+  tooltip: {
+    formatter: function() {
+      return '<b>'+ this.x +' ms</b><br/>'+
+      this.series.name +': '+ this.y +' %<br/>'+
+      'Total: '+ this.point.stackTotal + ' %';
+    }
+  },
+  plotOptions: {
+    series: {
+      groupPadding: 0,
+      stacking: 'normal',
+	    shadow: true
+    }
+  },
+  series: [
+  	{
+type: 'column',
+color: '#68b65c',
+name: 'OK',
+data: [
+  5.68,7.61,7.14,7.2,6.71,5.93,5.76,4.9,4.74,4.01,3.19,3.41,2.72,2.51,2.47,2.0,2.04,1.67,1.63,1.68,1.42,1.4,1.16,1.01,0.96,0.89,0.9,0.77,0.73,0.67,0.61,0.55,0.54,0.47,0.53,0.42,0.32,0.36,0.29,0.25,0.3,0.19,0.2,0.13,0.21,0.11,0.13,0.14,0.1,0.13,0.1,0.06,0.08,0.08,0.04,0.07,0.01,0.04,0.03,0.03,0.03,0.01,0.03,0.01,0.01,0.03,0.01,0.0,0.0,0.0,0.01,0.0,0.01,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+],
+tooltip: { yDecimals: 0, ySuffix: 'ms' }
+},
+  	{
+type: 'column',
+color: '#f15b4f',
+name: 'KO',
+data: [
+  0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+],
+tooltip: { yDecimals: 0, ySuffix: 'ms' }
+}
+  ]
+});
+
+new Highcharts.StockChart({
+  chart: {
+    renderTo: 'ResponseTimeContainerId',
+    zoomType: 'x',
+    marginBottom: 60
+  },
+  colors: ['#c4fd90', '#7ff77f', '#6ff2ad', '#61ede6', '#58c7e0', '#4ea1d4', '#487ad9', '#3f52cc', '#7335dc', '#c73905', '#FFA900'],
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    y: -65,
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title chart_title_">Response Time Percentiles over Time (OK)</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false,
+    baseSeries: 9
+  },
+  rangeSelector: {
+    rangeSelector: { align: "left" },
+    buttonSpacing: 0,
+    buttonTheme: {
+      fill: '#CFC9C6',
+      padding: 1,
+      stroke: '#000000',
+      'stroke-width': 0.25,
+      style: {
+        color: '#000000',
+        fontWeight: 'bold',
+      },
+      states: {
+        stroke: '#92918C',
+        'stroke-width': 0.25,
+        hover: {
+          fill: '#92918C',
+          style: { color: 'black' }
+        },
+        select: {
+          fill: '#FFA900',
+          style: { color: 'white' }
+        }
+      }
+    },
+    buttons : [
+      {
+        type : 'minute',
+        count : 1,
+        text : '1m'
+      }, {
+        type : 'minute',
+        count : 10,
+        text : '10m'
+      }, {
+        type : 'hour',
+        count : 1,
+        text : '1h'
+      }, {
+        type : 'all',
+        count : 1,
+        text : 'All'
+      }
+    ],
+    selected : 3,
+    inputEnabled : false
+  },
+  xAxis: {
+    type: 'datetime',
+    ordinal: false,
+    maxZoom: 10000 // three days
+  },
+  yAxis:[
+    {
+      min: 0,
+      title: { text: 'Response Time (ms)' },
+      opposite: false
+    }
+  ],
+  plotOptions: {
+    arearange: { lineWidth: 1 },
+    series: {
+      dataGrouping: { enabled: false }
+    }
+  },
+  series: [
+  
+         {
+pointInterval: 1000,
+name: 'min',
+data: [[1794560322000, 620], [1794560323000, 43], [1794560324000, 41], [1794560325000, 38], [1794560326000, 33], [1794560327000, 31], [1794560328000, 35], [1794560329000, 30], [1794560330000, 28], [1794560331000, 43], [1794560332000, 36], [1794560333000, 49], [1794560334000, 44], [1794560335000, 27], [1794560336000, 33], [1794560337000, 39], [1794560338000, 32], [1794560339000, 34], [1794560340000, 37], [1794560341000, 31], [1794560342000, 28], [1794560343000, 34], [1794560344000, 35], [1794560345000, 29], [1794560346000, 29], [1794560347000, 41], [1794560348000, 31], [1794560349000, 22], [1794560350000, 28], [1794560351000, 30], [1794560352000, 29], [1794560353000, 23], [1794560354000, 25], [1794560355000, 23], [1794560356000, 25], [1794560357000, 25], [1794560358000, 27], [1794560359000, 28], [1794560360000, 25], [1794560361000, 27], [1794560362000, 31], [1794560363000, 30], [1794560364000, 25], [1794560365000, 28], [1794560366000, 25], [1794560367000, 30], [1794560368000, 17], [1794560369000, 27], [1794560370000, 31], [1794560371000, 32], [1794560372000, 26], [1794560373000, 26], [1794560374000, 30], [1794560375000, 25], [1794560376000, 22], [1794560377000, 23], [1794560378000, 25], [1794560379000, 30], [1794560380000, 22], [1794560381000, 25], [1794560382000, 18], [1794560383000, 24], [1794560384000, 20], [1794560385000, 27], [1794560386000, 21], [1794560387000, 32], [1794560388000, 22], [1794560389000, 24], [1794560390000, 17], [1794560391000, 19], [1794560392000, 21], [1794560393000, 18], [1794560394000, 18], [1794560395000, 13], [1794560396000, 19], [1794560397000, 21], [1794560398000, 30], [1794560399000, 28], [1794560400000, 23], [1794560401000, 23], [1794560402000, 19], [1794560403000, 19], [1794560404000, 16], [1794560405000, 18], [1794560406000, 18], [1794560407000, 19], [1794560408000, 28], [1794560409000, 15], [1794560410000, 15], [1794560411000, 17], [1794560412000, 22], [1794560413000, 22], [1794560414000, 16], [1794560415000, 15], [1794560416000, 15], [1794560417000, 16], [1794560418000, 17], [1794560419000, 13], [1794560420000, 17], [1794560421000, 18], [1794560422000, 19], [1794560423000, 18], [1794560424000, 20], [1794560425000, 15], [1794560426000, 16], [1794560427000, 17], [1794560428000, 16], [1794560429000, 15], [1794560430000, 12], [1794560431000, 15], [1794560432000, 13], [1794560433000, 11], [1794560434000, 10], [1794560435000, 10], [1794560436000, 10], [1794560437000, 9], [1794560438000, 8], [1794560439000, 9]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 10
+},
+         {
+pointInterval: 1000,
+name: '25%',
+data: [[1794560322000, 776], [1794560323000, 48], [1794560324000, 55], [1794560325000, 58], [1794560326000, 50], [1794560327000, 50], [1794560328000, 56], [1794560329000, 56], [1794560330000, 71], [1794560331000, 66], [1794560332000, 70], [1794560333000, 98], [1794560334000, 88], [1794560335000, 72], [1794560336000, 69], [1794560337000, 80], [1794560338000, 74], [1794560339000, 74], [1794560340000, 95], [1794560341000, 81], [1794560342000, 82], [1794560343000, 88], [1794560344000, 85], [1794560345000, 76], [1794560346000, 108], [1794560347000, 111], [1794560348000, 107], [1794560349000, 95], [1794560350000, 96], [1794560351000, 122], [1794560352000, 105], [1794560353000, 116], [1794560354000, 94], [1794560355000, 86], [1794560356000, 108], [1794560357000, 91], [1794560358000, 85], [1794560359000, 92], [1794560360000, 85], [1794560361000, 100], [1794560362000, 85], [1794560363000, 103], [1794560364000, 88], [1794560365000, 86], [1794560366000, 94], [1794560367000, 96], [1794560368000, 85], [1794560369000, 91], [1794560370000, 104], [1794560371000, 94], [1794560372000, 87], [1794560373000, 79], [1794560374000, 80], [1794560375000, 86], [1794560376000, 85], [1794560377000, 90], [1794560378000, 92], [1794560379000, 86], [1794560380000, 69], [1794560381000, 80], [1794560382000, 87], [1794560383000, 82], [1794560384000, 78], [1794560385000, 150], [1794560386000, 92], [1794560387000, 172], [1794560388000, 102], [1794560389000, 85], [1794560390000, 83], [1794560391000, 92], [1794560392000, 98], [1794560393000, 94], [1794560394000, 81], [1794560395000, 66], [1794560396000, 77], [1794560397000, 76], [1794560398000, 89], [1794560399000, 94], [1794560400000, 93], [1794560401000, 87], [1794560402000, 93], [1794560403000, 71], [1794560404000, 67], [1794560405000, 75], [1794560406000, 62], [1794560407000, 69], [1794560408000, 110], [1794560409000, 69], [1794560410000, 72], [1794560411000, 69], [1794560412000, 60], [1794560413000, 68], [1794560414000, 65], [1794560415000, 60], [1794560416000, 54], [1794560417000, 60], [1794560418000, 56], [1794560419000, 44], [1794560420000, 44], [1794560421000, 45], [1794560422000, 42], [1794560423000, 56], [1794560424000, 45], [1794560425000, 35], [1794560426000, 34], [1794560427000, 31], [1794560428000, 28], [1794560429000, 24], [1794560430000, 22], [1794560431000, 24], [1794560432000, 20], [1794560433000, 17], [1794560434000, 15], [1794560435000, 13], [1794560436000, 13], [1794560437000, 12], [1794560438000, 11], [1794560439000, 11]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 9
+},
+         {
+pointInterval: 1000,
+name: '50%',
+data: [[1794560322000, 1009], [1794560323000, 54], [1794560324000, 71], [1794560325000, 78], [1794560326000, 64], [1794560327000, 72], [1794560328000, 72], [1794560329000, 74], [1794560330000, 90], [1794560331000, 89], [1794560332000, 94], [1794560333000, 135], [1794560334000, 119], [1794560335000, 102], [1794560336000, 93], [1794560337000, 113], [1794560338000, 108], [1794560339000, 116], [1794560340000, 151], [1794560341000, 130], [1794560342000, 128], [1794560343000, 152], [1794560344000, 131], [1794560345000, 139], [1794560346000, 167], [1794560347000, 217], [1794560348000, 188], [1794560349000, 155], [1794560350000, 193], [1794560351000, 216], [1794560352000, 192], [1794560353000, 186], [1794560354000, 163], [1794560355000, 155], [1794560356000, 190], [1794560357000, 142], [1794560358000, 157], [1794560359000, 164], [1794560360000, 153], [1794560361000, 178], [1794560362000, 170], [1794560363000, 191], [1794560364000, 149], [1794560365000, 158], [1794560366000, 165], [1794560367000, 165], [1794560368000, 153], [1794560369000, 159], [1794560370000, 175], [1794560371000, 158], [1794560372000, 144], [1794560373000, 145], [1794560374000, 150], [1794560375000, 151], [1794560376000, 140], [1794560377000, 149], [1794560378000, 163], [1794560379000, 167], [1794560380000, 136], [1794560381000, 141], [1794560382000, 155], [1794560383000, 147], [1794560384000, 152], [1794560385000, 262], [1794560386000, 158], [1794560387000, 281], [1794560388000, 182], [1794560389000, 143], [1794560390000, 146], [1794560391000, 148], [1794560392000, 158], [1794560393000, 167], [1794560394000, 126], [1794560395000, 122], [1794560396000, 131], [1794560397000, 130], [1794560398000, 167], [1794560399000, 153], [1794560400000, 152], [1794560401000, 144], [1794560402000, 161], [1794560403000, 121], [1794560404000, 115], [1794560405000, 129], [1794560406000, 105], [1794560407000, 122], [1794560408000, 183], [1794560409000, 124], [1794560410000, 116], [1794560411000, 111], [1794560412000, 100], [1794560413000, 112], [1794560414000, 107], [1794560415000, 89], [1794560416000, 87], [1794560417000, 95], [1794560418000, 89], [1794560419000, 65], [1794560420000, 66], [1794560421000, 67], [1794560422000, 63], [1794560423000, 91], [1794560424000, 67], [1794560425000, 47], [1794560426000, 46], [1794560427000, 41], [1794560428000, 37], [1794560429000, 33], [1794560430000, 29], [1794560431000, 29], [1794560432000, 25], [1794560433000, 22], [1794560434000, 20], [1794560435000, 15], [1794560436000, 16], [1794560437000, 14], [1794560438000, 13], [1794560439000, 13]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 8
+},
+         {
+pointInterval: 1000,
+name: '75%',
+data: [[1794560322000, 1014], [1794560323000, 66], [1794560324000, 96], [1794560325000, 103], [1794560326000, 84], [1794560327000, 120], [1794560328000, 96], [1794560329000, 109], [1794560330000, 131], [1794560331000, 134], [1794560332000, 197], [1794560333000, 224], [1794560334000, 170], [1794560335000, 162], [1794560336000, 146], [1794560337000, 194], [1794560338000, 164], [1794560339000, 205], [1794560340000, 283], [1794560341000, 225], [1794560342000, 228], [1794560343000, 273], [1794560344000, 239], [1794560345000, 222], [1794560346000, 271], [1794560347000, 365], [1794560348000, 333], [1794560349000, 303], [1794560350000, 298], [1794560351000, 348], [1794560352000, 308], [1794560353000, 343], [1794560354000, 278], [1794560355000, 285], [1794560356000, 334], [1794560357000, 270], [1794560358000, 280], [1794560359000, 317], [1794560360000, 289], [1794560361000, 327], [1794560362000, 314], [1794560363000, 342], [1794560364000, 276], [1794560365000, 259], [1794560366000, 294], [1794560367000, 266], [1794560368000, 257], [1794560369000, 290], [1794560370000, 293], [1794560371000, 291], [1794560372000, 257], [1794560373000, 242], [1794560374000, 259], [1794560375000, 259], [1794560376000, 262], [1794560377000, 268], [1794560378000, 278], [1794560379000, 273], [1794560380000, 227], [1794560381000, 258], [1794560382000, 260], [1794560383000, 259], [1794560384000, 266], [1794560385000, 387], [1794560386000, 290], [1794560387000, 477], [1794560388000, 292], [1794560389000, 240], [1794560390000, 247], [1794560391000, 251], [1794560392000, 273], [1794560393000, 275], [1794560394000, 208], [1794560395000, 231], [1794560396000, 216], [1794560397000, 227], [1794560398000, 275], [1794560399000, 280], [1794560400000, 253], [1794560401000, 258], [1794560402000, 264], [1794560403000, 222], [1794560404000, 207], [1794560405000, 223], [1794560406000, 187], [1794560407000, 218], [1794560408000, 297], [1794560409000, 207], [1794560410000, 203], [1794560411000, 204], [1794560412000, 184], [1794560413000, 177], [1794560414000, 206], [1794560415000, 156], [1794560416000, 154], [1794560417000, 164], [1794560418000, 144], [1794560419000, 112], [1794560420000, 108], [1794560421000, 117], [1794560422000, 101], [1794560423000, 157], [1794560424000, 131], [1794560425000, 71], [1794560426000, 67], [1794560427000, 69], [1794560428000, 51], [1794560429000, 49], [1794560430000, 39], [1794560431000, 39], [1794560432000, 35], [1794560433000, 29], [1794560434000, 27], [1794560435000, 18], [1794560436000, 22], [1794560437000, 19], [1794560438000, 15], [1794560439000, 16]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 7
+},
+         {
+pointInterval: 1000,
+name: '80%',
+data: [[1794560322000, 1020], [1794560323000, 82], [1794560324000, 140], [1794560325000, 135], [1794560326000, 109], [1794560327000, 137], [1794560328000, 127], [1794560329000, 141], [1794560330000, 158], [1794560331000, 150], [1794560332000, 229], [1794560333000, 256], [1794560334000, 216], [1794560335000, 186], [1794560336000, 166], [1794560337000, 226], [1794560338000, 198], [1794560339000, 232], [1794560340000, 319], [1794560341000, 264], [1794560342000, 259], [1794560343000, 312], [1794560344000, 271], [1794560345000, 282], [1794560346000, 294], [1794560347000, 399], [1794560348000, 364], [1794560349000, 356], [1794560350000, 344], [1794560351000, 393], [1794560352000, 355], [1794560353000, 371], [1794560354000, 334], [1794560355000, 320], [1794560356000, 405], [1794560357000, 300], [1794560358000, 329], [1794560359000, 366], [1794560360000, 329], [1794560361000, 357], [1794560362000, 354], [1794560363000, 380], [1794560364000, 321], [1794560365000, 294], [1794560366000, 332], [1794560367000, 290], [1794560368000, 305], [1794560369000, 325], [1794560370000, 330], [1794560371000, 347], [1794560372000, 299], [1794560373000, 282], [1794560374000, 307], [1794560375000, 281], [1794560376000, 303], [1794560377000, 295], [1794560378000, 328], [1794560379000, 310], [1794560380000, 264], [1794560381000, 289], [1794560382000, 306], [1794560383000, 278], [1794560384000, 307], [1794560385000, 422], [1794560386000, 325], [1794560387000, 525], [1794560388000, 321], [1794560389000, 274], [1794560390000, 269], [1794560391000, 286], [1794560392000, 314], [1794560393000, 307], [1794560394000, 250], [1794560395000, 266], [1794560396000, 251], [1794560397000, 260], [1794560398000, 313], [1794560399000, 316], [1794560400000, 288], [1794560401000, 293], [1794560402000, 286], [1794560403000, 249], [1794560404000, 234], [1794560405000, 250], [1794560406000, 205], [1794560407000, 240], [1794560408000, 321], [1794560409000, 241], [1794560410000, 223], [1794560411000, 229], [1794560412000, 199], [1794560413000, 197], [1794560414000, 226], [1794560415000, 175], [1794560416000, 173], [1794560417000, 181], [1794560418000, 164], [1794560419000, 135], [1794560420000, 131], [1794560421000, 136], [1794560422000, 123], [1794560423000, 175], [1794560424000, 147], [1794560425000, 88], [1794560426000, 83], [1794560427000, 97], [1794560428000, 59], [1794560429000, 58], [1794560430000, 43], [1794560431000, 42], [1794560432000, 40], [1794560433000, 32], [1794560434000, 30], [1794560435000, 20], [1794560436000, 25], [1794560437000, 21], [1794560438000, 16], [1794560439000, 17]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 6
+},
+         {
+pointInterval: 1000,
+name: '85%',
+data: [[1794560322000, 1026], [1794560323000, 115], [1794560324000, 159], [1794560325000, 159], [1794560326000, 154], [1794560327000, 158], [1794560328000, 162], [1794560329000, 189], [1794560330000, 202], [1794560331000, 213], [1794560332000, 248], [1794560333000, 290], [1794560334000, 277], [1794560335000, 245], [1794560336000, 218], [1794560337000, 265], [1794560338000, 247], [1794560339000, 288], [1794560340000, 349], [1794560341000, 317], [1794560342000, 321], [1794560343000, 352], [1794560344000, 356], [1794560345000, 342], [1794560346000, 324], [1794560347000, 478], [1794560348000, 444], [1794560349000, 403], [1794560350000, 397], [1794560351000, 460], [1794560352000, 404], [1794560353000, 410], [1794560354000, 402], [1794560355000, 359], [1794560356000, 477], [1794560357000, 331], [1794560358000, 379], [1794560359000, 419], [1794560360000, 362], [1794560361000, 392], [1794560362000, 413], [1794560363000, 411], [1794560364000, 395], [1794560365000, 331], [1794560366000, 384], [1794560367000, 325], [1794560368000, 339], [1794560369000, 351], [1794560370000, 381], [1794560371000, 395], [1794560372000, 349], [1794560373000, 319], [1794560374000, 371], [1794560375000, 309], [1794560376000, 358], [1794560377000, 337], [1794560378000, 361], [1794560379000, 357], [1794560380000, 298], [1794560381000, 320], [1794560382000, 359], [1794560383000, 321], [1794560384000, 358], [1794560385000, 494], [1794560386000, 374], [1794560387000, 587], [1794560388000, 365], [1794560389000, 306], [1794560390000, 294], [1794560391000, 326], [1794560392000, 355], [1794560393000, 348], [1794560394000, 284], [1794560395000, 289], [1794560396000, 282], [1794560397000, 300], [1794560398000, 354], [1794560399000, 362], [1794560400000, 331], [1794560401000, 331], [1794560402000, 315], [1794560403000, 285], [1794560404000, 273], [1794560405000, 286], [1794560406000, 233], [1794560407000, 267], [1794560408000, 351], [1794560409000, 270], [1794560410000, 255], [1794560411000, 252], [1794560412000, 229], [1794560413000, 218], [1794560414000, 254], [1794560415000, 203], [1794560416000, 197], [1794560417000, 199], [1794560418000, 187], [1794560419000, 158], [1794560420000, 153], [1794560421000, 156], [1794560422000, 145], [1794560423000, 203], [1794560424000, 168], [1794560425000, 120], [1794560426000, 116], [1794560427000, 115], [1794560428000, 100], [1794560429000, 92], [1794560430000, 72], [1794560431000, 71], [1794560432000, 62], [1794560433000, 39], [1794560434000, 36], [1794560435000, 21], [1794560436000, 33], [1794560437000, 26], [1794560438000, 18], [1794560439000, 18]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 5
+},
+         {
+pointInterval: 1000,
+name: '90%',
+data: [[1794560322000, 1032], [1794560323000, 137], [1794560324000, 187], [1794560325000, 180], [1794560326000, 169], [1794560327000, 206], [1794560328000, 190], [1794560329000, 218], [1794560330000, 260], [1794560331000, 262], [1794560332000, 294], [1794560333000, 357], [1794560334000, 329], [1794560335000, 273], [1794560336000, 279], [1794560337000, 305], [1794560338000, 285], [1794560339000, 388], [1794560340000, 427], [1794560341000, 366], [1794560342000, 384], [1794560343000, 401], [1794560344000, 407], [1794560345000, 408], [1794560346000, 387], [1794560347000, 549], [1794560348000, 519], [1794560349000, 494], [1794560350000, 458], [1794560351000, 536], [1794560352000, 470], [1794560353000, 443], [1794560354000, 470], [1794560355000, 428], [1794560356000, 553], [1794560357000, 378], [1794560358000, 436], [1794560359000, 476], [1794560360000, 409], [1794560361000, 449], [1794560362000, 480], [1794560363000, 478], [1794560364000, 451], [1794560365000, 398], [1794560366000, 453], [1794560367000, 374], [1794560368000, 401], [1794560369000, 423], [1794560370000, 441], [1794560371000, 439], [1794560372000, 433], [1794560373000, 368], [1794560374000, 428], [1794560375000, 377], [1794560376000, 423], [1794560377000, 372], [1794560378000, 446], [1794560379000, 417], [1794560380000, 339], [1794560381000, 355], [1794560382000, 404], [1794560383000, 368], [1794560384000, 430], [1794560385000, 590], [1794560386000, 446], [1794560387000, 667], [1794560388000, 410], [1794560389000, 374], [1794560390000, 345], [1794560391000, 375], [1794560392000, 403], [1794560393000, 410], [1794560394000, 336], [1794560395000, 322], [1794560396000, 338], [1794560397000, 338], [1794560398000, 393], [1794560399000, 399], [1794560400000, 388], [1794560401000, 363], [1794560402000, 373], [1794560403000, 320], [1794560404000, 314], [1794560405000, 331], [1794560406000, 258], [1794560407000, 323], [1794560408000, 410], [1794560409000, 304], [1794560410000, 292], [1794560411000, 281], [1794560412000, 252], [1794560413000, 249], [1794560414000, 288], [1794560415000, 229], [1794560416000, 220], [1794560417000, 221], [1794560418000, 217], [1794560419000, 176], [1794560420000, 179], [1794560421000, 178], [1794560422000, 162], [1794560423000, 239], [1794560424000, 205], [1794560425000, 134], [1794560426000, 137], [1794560427000, 123], [1794560428000, 118], [1794560429000, 111], [1794560430000, 104], [1794560431000, 103], [1794560432000, 96], [1794560433000, 91], [1794560434000, 82], [1794560435000, 76], [1794560436000, 78], [1794560437000, 70], [1794560438000, 70], [1794560439000, 70]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 4
+},
+         {
+pointInterval: 1000,
+name: '95%',
+data: [[1794560322000, 1032], [1794560323000, 159], [1794560324000, 199], [1794560325000, 205], [1794560326000, 184], [1794560327000, 272], [1794560328000, 217], [1794560329000, 249], [1794560330000, 307], [1794560331000, 283], [1794560332000, 381], [1794560333000, 384], [1794560334000, 392], [1794560335000, 339], [1794560336000, 357], [1794560337000, 365], [1794560338000, 339], [1794560339000, 465], [1794560340000, 495], [1794560341000, 420], [1794560342000, 477], [1794560343000, 486], [1794560344000, 462], [1794560345000, 467], [1794560346000, 446], [1794560347000, 629], [1794560348000, 607], [1794560349000, 577], [1794560350000, 549], [1794560351000, 642], [1794560352000, 570], [1794560353000, 558], [1794560354000, 606], [1794560355000, 516], [1794560356000, 662], [1794560357000, 463], [1794560358000, 512], [1794560359000, 559], [1794560360000, 513], [1794560361000, 523], [1794560362000, 576], [1794560363000, 588], [1794560364000, 554], [1794560365000, 528], [1794560366000, 530], [1794560367000, 449], [1794560368000, 458], [1794560369000, 489], [1794560370000, 583], [1794560371000, 549], [1794560372000, 505], [1794560373000, 445], [1794560374000, 487], [1794560375000, 452], [1794560376000, 475], [1794560377000, 480], [1794560378000, 521], [1794560379000, 456], [1794560380000, 426], [1794560381000, 456], [1794560382000, 459], [1794560383000, 444], [1794560384000, 621], [1794560385000, 663], [1794560386000, 543], [1794560387000, 788], [1794560388000, 466], [1794560389000, 457], [1794560390000, 411], [1794560391000, 490], [1794560392000, 453], [1794560393000, 527], [1794560394000, 408], [1794560395000, 388], [1794560396000, 408], [1794560397000, 420], [1794560398000, 478], [1794560399000, 481], [1794560400000, 502], [1794560401000, 435], [1794560402000, 426], [1794560403000, 391], [1794560404000, 368], [1794560405000, 408], [1794560406000, 304], [1794560407000, 426], [1794560408000, 516], [1794560409000, 372], [1794560410000, 327], [1794560411000, 329], [1794560412000, 313], [1794560413000, 297], [1794560414000, 342], [1794560415000, 262], [1794560416000, 269], [1794560417000, 259], [1794560418000, 254], [1794560419000, 216], [1794560420000, 209], [1794560421000, 223], [1794560422000, 192], [1794560423000, 280], [1794560424000, 241], [1794560425000, 147], [1794560426000, 160], [1794560427000, 150], [1794560428000, 129], [1794560429000, 132], [1794560430000, 115], [1794560431000, 111], [1794560432000, 107], [1794560433000, 97], [1794560434000, 93], [1794560435000, 80], [1794560436000, 86], [1794560437000, 80], [1794560438000, 74], [1794560439000, 73]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 3
+},
+         {
+pointInterval: 1000,
+name: '99%',
+data: [[1794560322000, 1032], [1794560323000, 178], [1794560324000, 233], [1794560325000, 235], [1794560326000, 191], [1794560327000, 340], [1794560328000, 238], [1794560329000, 280], [1794560330000, 371], [1794560331000, 349], [1794560332000, 518], [1794560333000, 488], [1794560334000, 444], [1794560335000, 387], [1794560336000, 442], [1794560337000, 519], [1794560338000, 425], [1794560339000, 625], [1794560340000, 618], [1794560341000, 568], [1794560342000, 634], [1794560343000, 628], [1794560344000, 616], [1794560345000, 607], [1794560346000, 596], [1794560347000, 785], [1794560348000, 859], [1794560349000, 804], [1794560350000, 828], [1794560351000, 792], [1794560352000, 918], [1794560353000, 834], [1794560354000, 703], [1794560355000, 838], [1794560356000, 806], [1794560357000, 648], [1794560358000, 739], [1794560359000, 759], [1794560360000, 696], [1794560361000, 675], [1794560362000, 686], [1794560363000, 756], [1794560364000, 740], [1794560365000, 678], [1794560366000, 682], [1794560367000, 575], [1794560368000, 665], [1794560369000, 664], [1794560370000, 636], [1794560371000, 684], [1794560372000, 702], [1794560373000, 725], [1794560374000, 643], [1794560375000, 654], [1794560376000, 643], [1794560377000, 732], [1794560378000, 661], [1794560379000, 630], [1794560380000, 547], [1794560381000, 594], [1794560382000, 622], [1794560383000, 549], [1794560384000, 897], [1794560385000, 831], [1794560386000, 688], [1794560387000, 1046], [1794560388000, 739], [1794560389000, 560], [1794560390000, 523], [1794560391000, 598], [1794560392000, 598], [1794560393000, 623], [1794560394000, 520], [1794560395000, 503], [1794560396000, 549], [1794560397000, 530], [1794560398000, 629], [1794560399000, 656], [1794560400000, 657], [1794560401000, 553], [1794560402000, 511], [1794560403000, 490], [1794560404000, 530], [1794560405000, 624], [1794560406000, 460], [1794560407000, 621], [1794560408000, 572], [1794560409000, 435], [1794560410000, 398], [1794560411000, 424], [1794560412000, 441], [1794560413000, 389], [1794560414000, 444], [1794560415000, 360], [1794560416000, 362], [1794560417000, 332], [1794560418000, 326], [1794560419000, 282], [1794560420000, 264], [1794560421000, 274], [1794560422000, 236], [1794560423000, 346], [1794560424000, 297], [1794560425000, 178], [1794560426000, 208], [1794560427000, 222], [1794560428000, 152], [1794560429000, 189], [1794560430000, 131], [1794560431000, 131], [1794560432000, 123], [1794560433000, 117], [1794560434000, 102], [1794560435000, 83], [1794560436000, 99], [1794560437000, 95], [1794560438000, 80], [1794560439000, 75]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 2
+},
+         {
+pointInterval: 1000,
+name: 'max',
+data: [[1794560322000, 1032], [1794560323000, 178], [1794560324000, 236], [1794560325000, 241], [1794560326000, 194], [1794560327000, 384], [1794560328000, 271], [1794560329000, 287], [1794560330000, 442], [1794560331000, 358], [1794560332000, 575], [1794560333000, 491], [1794560334000, 497], [1794560335000, 467], [1794560336000, 592], [1794560337000, 592], [1794560338000, 462], [1794560339000, 785], [1794560340000, 644], [1794560341000, 617], [1794560342000, 657], [1794560343000, 800], [1794560344000, 745], [1794560345000, 715], [1794560346000, 630], [1794560347000, 897], [1794560348000, 947], [1794560349000, 939], [1794560350000, 868], [1794560351000, 966], [1794560352000, 1037], [1794560353000, 953], [1794560354000, 755], [1794560355000, 964], [1794560356000, 851], [1794560357000, 960], [1794560358000, 967], [1794560359000, 838], [1794560360000, 787], [1794560361000, 790], [1794560362000, 916], [1794560363000, 934], [1794560364000, 793], [1794560365000, 1176], [1794560366000, 743], [1794560367000, 900], [1794560368000, 984], [1794560369000, 852], [1794560370000, 697], [1794560371000, 770], [1794560372000, 731], [1794560373000, 794], [1794560374000, 769], [1794560375000, 841], [1794560376000, 765], [1794560377000, 1067], [1794560378000, 975], [1794560379000, 817], [1794560380000, 614], [1794560381000, 911], [1794560382000, 769], [1794560383000, 677], [1794560384000, 1130], [1794560385000, 1195], [1794560386000, 820], [1794560387000, 1269], [1794560388000, 799], [1794560389000, 680], [1794560390000, 588], [1794560391000, 802], [1794560392000, 670], [1794560393000, 879], [1794560394000, 574], [1794560395000, 563], [1794560396000, 727], [1794560397000, 613], [1794560398000, 653], [1794560399000, 710], [1794560400000, 838], [1794560401000, 692], [1794560402000, 568], [1794560403000, 684], [1794560404000, 625], [1794560405000, 852], [1794560406000, 614], [1794560407000, 787], [1794560408000, 754], [1794560409000, 486], [1794560410000, 436], [1794560411000, 524], [1794560412000, 536], [1794560413000, 442], [1794560414000, 515], [1794560415000, 374], [1794560416000, 436], [1794560417000, 439], [1794560418000, 426], [1794560419000, 355], [1794560420000, 317], [1794560421000, 308], [1794560422000, 251], [1794560423000, 450], [1794560424000, 423], [1794560425000, 196], [1794560426000, 234], [1794560427000, 242], [1794560428000, 171], [1794560429000, 208], [1794560430000, 150], [1794560431000, 153], [1794560432000, 133], [1794560433000, 127], [1794560434000, 112], [1794560435000, 87], [1794560436000, 121], [1794560437000, 102], [1794560438000, 83], [1794560439000, 76]],
+tooltip: { yDecimals: 0, ySuffix: 'ms' },
+type : 'area',
+yAxis: 0,
+zIndex: 1
+}
+  ]
+});
+
+new Highcharts.StockChart({
+  chart: {
+    renderTo: 'RequestsContainerId',
+    zoomType: 'x',
+    marginBottom: 60
+  },
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    y: -65,
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title">Number of requests per second</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false
+  },
+  rangeSelector: {
+    buttonSpacing: 0,
+    buttonTheme: {
+      fill: '#CFC9C6',
+      padding: 1,
+      stroke: '#000000',
+      'stroke-width': 0.25,
+      style: {
+        color: '#000000',
+        fontWeight: 'bold',
+      },
+      states: {
+        stroke: '#000000',
+        'stroke-width': 0.25,
+        hover: {
+          fill: '#92918C',
+          style: { color: 'black' }
+         },
+         select: {
+          fill: '#FFA900',
+          style: { color: 'white' }
+        }
+      }
+    },
+    buttons : [
+      {
+        type : 'minute',
+        count : 1,
+        text : '1m'
+      }, {
+        type : 'minute',
+        count : 10,
+        text : '10m'
+      }, {
+        type : 'hour',
+        count : 1,
+        text : '1h'
+      }, {
+        type : 'all',
+        count : 1,
+        text : 'All'
+      }
+    ],
+    selected : 3,
+    inputEnabled : false
+  },
+  plotOptions: {
+    series: {
+      dataGrouping: { enabled: false }
+    },
+    area: {
+      stacking: 'normal'
+    }
+  },
+  xAxis: {
+    type: 'datetime',
+    ordinal: false,
+    maxZoom: 10000 // three days
+  },
+  yAxis:[
+    {
+      min: 0,
+      title: { text: 'Number of requests' },
+      opposite: false,
+      reversedStacks: false
+    }
+  ],
+  series: [
+    {
+color: '#5E7BE2',
+name: 'All',
+data: [[1794560322000, 5], [1794560323000, 39], [1794560324000, 85], [1794560325000, 104], [1794560326000, 119], [1794560327000, 143], [1794560328000, 149], [1794560329000, 188], [1794560330000, 161], [1794560331000, 166], [1794560332000, 175], [1794560333000, 134], [1794560334000, 181], [1794560335000, 218], [1794560336000, 239], [1794560337000, 216], [1794560338000, 245], [1794560339000, 230], [1794560340000, 206], [1794560341000, 227], [1794560342000, 250], [1794560343000, 234], [1794560344000, 258], [1794560345000, 271], [1794560346000, 246], [1794560347000, 216], [1794560348000, 211], [1794560349000, 286], [1794560350000, 254], [1794560351000, 233], [1794560352000, 250], [1794560353000, 246], [1794560354000, 281], [1794560355000, 295], [1794560356000, 232], [1794560357000, 312], [1794560358000, 298], [1794560359000, 263], [1794560360000, 313], [1794560361000, 251], [1794560362000, 275], [1794560363000, 252], [1794560364000, 301], [1794560365000, 293], [1794560366000, 282], [1794560367000, 297], [1794560368000, 312], [1794560369000, 294], [1794560370000, 279], [1794560371000, 292], [1794560372000, 300], [1794560373000, 326], [1794560374000, 309], [1794560375000, 321], [1794560376000, 311], [1794560377000, 302], [1794560378000, 295], [1794560379000, 290], [1794560380000, 351], [1794560381000, 327], [1794560382000, 311], [1794560383000, 324], [1794560384000, 348], [1794560385000, 165], [1794560386000, 307], [1794560387000, 186], [1794560388000, 228], [1794560389000, 336], [1794560390000, 346], [1794560391000, 311], [1794560392000, 306], [1794560393000, 302], [1794560394000, 362], [1794560395000, 367], [1794560396000, 367], [1794560397000, 358], [1794560398000, 308], [1794560399000, 296], [1794560400000, 326], [1794560401000, 301], [1794560402000, 324], [1794560403000, 369], [1794560404000, 401], [1794560405000, 363], [1794560406000, 436], [1794560407000, 410], [1794560408000, 260], [1794560409000, 379], [1794560410000, 412], [1794560411000, 426], [1794560412000, 430], [1794560413000, 426], [1794560414000, 365], [1794560415000, 438], [1794560416000, 438], [1794560417000, 400], [1794560418000, 413], [1794560419000, 477], [1794560420000, 469], [1794560421000, 444], [1794560422000, 459], [1794560423000, 310], [1794560424000, 328], [1794560425000, 483], [1794560426000, 473], [1794560427000, 454], [1794560428000, 493], [1794560429000, 466], [1794560430000, 497], [1794560431000, 475], [1794560432000, 474], [1794560433000, 466], [1794560434000, 418], [1794560435000, 435], [1794560436000, 385], [1794560437000, 331], [1794560438000, 258], [1794560439000, 124]],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+,type: 'area'
+}
+  ]
+});
+
+new Highcharts.StockChart({
+  chart: {
+    renderTo: 'ResponsesContainerId',
+    zoomType: 'x',
+    marginBottom: 60
+  },
+  credits: { enabled: false },
+  legend: {
+    enabled: true,
+    floating: true,
+    y: -65,
+    borderWidth: 0,
+    itemStyle: { fontWeight: "normal" },
+    symbolRadius: 0
+  },
+  title: {
+    text: '<span class="chart_title">Number of responses per second</span>',
+    useHTML: true
+  },
+  navigator: {
+    maskInside: false
+  },
+  rangeSelector: {
+    buttonSpacing: 0,
+    buttonTheme: {
+      fill: '#CFC9C6',
+      padding: 1,
+      stroke: '#000000',
+      'stroke-width': 0.25,
+      style: {
+        color: '#000000',
+        fontWeight: 'bold',
+      },
+      states: {
+        stroke: '#000000',
+        'stroke-width': 0.25,
+        hover: {
+          fill: '#92918C',
+          style: { color: 'black' }
+         },
+         select: {
+          fill: '#FFA900',
+          style: { color: 'white' }
+        }
+      }
+    },
+    buttons : [
+      {
+        type : 'minute',
+        count : 1,
+        text : '1m'
+      }, {
+        type : 'minute',
+        count : 10,
+        text : '10m'
+      }, {
+        type : 'hour',
+        count : 1,
+        text : '1h'
+      }, {
+        type : 'all',
+        count : 1,
+        text : 'All'
+      }
+    ],
+    selected : 3,
+    inputEnabled : false
+  },
+  plotOptions: {
+    series: {
+      dataGrouping: { enabled: false }
+    },
+    area: {
+      stacking: 'normal'
+    }
+  },
+  xAxis: {
+    type: 'datetime',
+    ordinal: false,
+    maxZoom: 10000 // three days
+  },
+  yAxis:[
+    {
+      min: 0,
+      title: { text: 'Number of responses' },
+      opposite: false,
+      reversedStacks: false
+    }
+  ],
+  series: [
+    {
+color: '#5E7BE2',
+name: 'All',
+data: [[1794560322000, 0], [1794560323000, 39], [1794560324000, 80], [1794560325000, 104], [1794560326000, 120], [1794560327000, 137], [1794560328000, 149], [1794560329000, 183], [1794560330000, 161], [1794560331000, 166], [1794560332000, 170], [1794560333000, 134], [1794560334000, 176], [1794560335000, 218], [1794560336000, 239], [1794560337000, 211], [1794560338000, 245], [1794560339000, 225], [1794560340000, 206], [1794560341000, 227], [1794560342000, 245], [1794560343000, 234], [1794560344000, 254], [1794560345000, 270], [1794560346000, 246], [1794560347000, 211], [1794560348000, 211], [1794560349000, 281], [1794560350000, 254], [1794560351000, 233], [1794560352000, 250], [1794560353000, 246], [1794560354000, 281], [1794560355000, 295], [1794560356000, 232], [1794560357000, 312], [1794560358000, 298], [1794560359000, 263], [1794560360000, 313], [1794560361000, 251], [1794560362000, 275], [1794560363000, 252], [1794560364000, 301], [1794560365000, 293], [1794560366000, 282], [1794560367000, 297], [1794560368000, 312], [1794560369000, 294], [1794560370000, 279], [1794560371000, 292], [1794560372000, 300], [1794560373000, 326], [1794560374000, 309], [1794560375000, 321], [1794560376000, 311], [1794560377000, 302], [1794560378000, 295], [1794560379000, 290], [1794560380000, 351], [1794560381000, 327], [1794560382000, 311], [1794560383000, 324], [1794560384000, 348], [1794560385000, 165], [1794560386000, 307], [1794560387000, 186], [1794560388000, 228], [1794560389000, 336], [1794560390000, 346], [1794560391000, 311], [1794560392000, 306], [1794560393000, 302], [1794560394000, 362], [1794560395000, 367], [1794560396000, 367], [1794560397000, 358], [1794560398000, 308], [1794560399000, 296], [1794560400000, 326], [1794560401000, 301], [1794560402000, 324], [1794560403000, 369], [1794560404000, 401], [1794560405000, 363], [1794560406000, 436], [1794560407000, 410], [1794560408000, 260], [1794560409000, 379], [1794560410000, 412], [1794560411000, 426], [1794560412000, 435], [1794560413000, 426], [1794560414000, 370], [1794560415000, 438], [1794560416000, 438], [1794560417000, 405], [1794560418000, 413], [1794560419000, 482], [1794560420000, 469], [1794560421000, 444], [1794560422000, 464], [1794560423000, 310], [1794560424000, 333], [1794560425000, 483], [1794560426000, 473], [1794560427000, 459], [1794560428000, 493], [1794560429000, 471], [1794560430000, 497], [1794560431000, 475], [1794560432000, 479], [1794560433000, 466], [1794560434000, 423], [1794560435000, 435], [1794560436000, 385], [1794560437000, 336], [1794560438000, 258], [1794560439000, 129]],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+
+},
+{
+color: '#68b65c',
+name: 'OK',
+data: [[1794560322000, 0], [1794560323000, 39], [1794560324000, 80], [1794560325000, 104], [1794560326000, 120], [1794560327000, 137], [1794560328000, 149], [1794560329000, 183], [1794560330000, 161], [1794560331000, 166], [1794560332000, 170], [1794560333000, 134], [1794560334000, 176], [1794560335000, 218], [1794560336000, 239], [1794560337000, 211], [1794560338000, 245], [1794560339000, 225], [1794560340000, 206], [1794560341000, 227], [1794560342000, 245], [1794560343000, 234], [1794560344000, 254], [1794560345000, 270], [1794560346000, 246], [1794560347000, 211], [1794560348000, 211], [1794560349000, 281], [1794560350000, 254], [1794560351000, 233], [1794560352000, 250], [1794560353000, 246], [1794560354000, 281], [1794560355000, 295], [1794560356000, 232], [1794560357000, 312], [1794560358000, 298], [1794560359000, 263], [1794560360000, 313], [1794560361000, 251], [1794560362000, 275], [1794560363000, 252], [1794560364000, 301], [1794560365000, 293], [1794560366000, 282], [1794560367000, 297], [1794560368000, 312], [1794560369000, 294], [1794560370000, 279], [1794560371000, 292], [1794560372000, 300], [1794560373000, 326], [1794560374000, 309], [1794560375000, 321], [1794560376000, 311], [1794560377000, 302], [1794560378000, 295], [1794560379000, 290], [1794560380000, 351], [1794560381000, 327], [1794560382000, 311], [1794560383000, 324], [1794560384000, 348], [1794560385000, 165], [1794560386000, 307], [1794560387000, 186], [1794560388000, 228], [1794560389000, 336], [1794560390000, 346], [1794560391000, 311], [1794560392000, 306], [1794560393000, 302], [1794560394000, 362], [1794560395000, 367], [1794560396000, 367], [1794560397000, 358], [1794560398000, 308], [1794560399000, 296], [1794560400000, 326], [1794560401000, 301], [1794560402000, 324], [1794560403000, 369], [1794560404000, 401], [1794560405000, 363], [1794560406000, 436], [1794560407000, 410], [1794560408000, 260], [1794560409000, 379], [1794560410000, 412], [1794560411000, 426], [1794560412000, 435], [1794560413000, 426], [1794560414000, 370], [1794560415000, 438], [1794560416000, 438], [1794560417000, 405], [1794560418000, 413], [1794560419000, 482], [1794560420000, 469], [1794560421000, 444], [1794560422000, 464], [1794560423000, 310], [1794560424000, 333], [1794560425000, 483], [1794560426000, 473], [1794560427000, 459], [1794560428000, 493], [1794560429000, 471], [1794560430000, 497], [1794560431000, 475], [1794560432000, 479], [1794560433000, 466], [1794560434000, 423], [1794560435000, 435], [1794560436000, 385], [1794560437000, 336], [1794560438000, 258], [1794560439000, 129]],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+,type: 'area'
+},
+{
+color: '#f15b4f',
+name: 'KO',
+data: [[1794560322000, 0], [1794560323000, 0], [1794560324000, 0], [1794560325000, 0], [1794560326000, 0], [1794560327000, 0], [1794560328000, 0], [1794560329000, 0], [1794560330000, 0], [1794560331000, 0], [1794560332000, 0], [1794560333000, 0], [1794560334000, 0], [1794560335000, 0], [1794560336000, 0], [1794560337000, 0], [1794560338000, 0], [1794560339000, 0], [1794560340000, 0], [1794560341000, 0], [1794560342000, 0], [1794560343000, 0], [1794560344000, 0], [1794560345000, 0], [1794560346000, 0], [1794560347000, 0], [1794560348000, 0], [1794560349000, 0], [1794560350000, 0], [1794560351000, 0], [1794560352000, 0], [1794560353000, 0], [1794560354000, 0], [1794560355000, 0], [1794560356000, 0], [1794560357000, 0], [1794560358000, 0], [1794560359000, 0], [1794560360000, 0], [1794560361000, 0], [1794560362000, 0], [1794560363000, 0], [1794560364000, 0], [1794560365000, 0], [1794560366000, 0], [1794560367000, 0], [1794560368000, 0], [1794560369000, 0], [1794560370000, 0], [1794560371000, 0], [1794560372000, 0], [1794560373000, 0], [1794560374000, 0], [1794560375000, 0], [1794560376000, 0], [1794560377000, 0], [1794560378000, 0], [1794560379000, 0], [1794560380000, 0], [1794560381000, 0], [1794560382000, 0], [1794560383000, 0], [1794560384000, 0], [1794560385000, 0], [1794560386000, 0], [1794560387000, 0], [1794560388000, 0], [1794560389000, 0], [1794560390000, 0], [1794560391000, 0], [1794560392000, 0], [1794560393000, 0], [1794560394000, 0], [1794560395000, 0], [1794560396000, 0], [1794560397000, 0], [1794560398000, 0], [1794560399000, 0], [1794560400000, 0], [1794560401000, 0], [1794560402000, 0], [1794560403000, 0], [1794560404000, 0], [1794560405000, 0], [1794560406000, 0], [1794560407000, 0], [1794560408000, 0], [1794560409000, 0], [1794560410000, 0], [1794560411000, 0], [1794560412000, 0], [1794560413000, 0], [1794560414000, 0], [1794560415000, 0], [1794560416000, 0], [1794560417000, 0], [1794560418000, 0], [1794560419000, 0], [1794560420000, 0], [1794560421000, 0], [1794560422000, 0], [1794560423000, 0], [1794560424000, 0], [1794560425000, 0], [1794560426000, 0], [1794560427000, 0], [1794560428000, 0], [1794560429000, 0], [1794560430000, 0], [1794560431000, 0], [1794560432000, 0], [1794560433000, 0], [1794560434000, 0], [1794560435000, 0], [1794560436000, 0], [1794560437000, 0], [1794560438000, 0], [1794560439000, 0]],
+tooltip: { yDecimals: 0, ySuffix: '', valueDecimals: 0 }
+,type: 'area'
+},
+{
+type: 'pie',
+name: 'Distribution',
+data: [
+  {name: 'OK', y: 36003, color: '#68b65c'},
+  {name: 'KO', y: 0, color: '#f15b4f'}
+],
+center: [775, -40],
+size: 70,
+showInLegend: false,
+dataLabels: { enabled: false },
+dataGrouping: { enabled: false }
+}
+  ]
+});
+
+    });
+</script>
+</div>
+</body>
+</html>

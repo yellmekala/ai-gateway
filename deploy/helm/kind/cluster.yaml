@@ -1,0 +1,7 @@
+# Plan 13.4: the local cluster the chart is verified on. One node; kind's default CNI (kindnet) enforces
+# NetworkPolicy from kind v0.24. Local only.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ai-gateway-p134
+nodes:
+  - role: control-plane

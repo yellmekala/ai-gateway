@@ -42,7 +42,8 @@ gateway:
     clock-skew: 30s
   routing:
     # Operator preference, first eligible wins. Consumers never pick a model (ADR-6).
-    models: stub-echo,stub-echo-b
+    # stub-private is cleared for RESTRICTED data and is never a failover target for lower levels (13.2, ADR-20).
+    models: stub-echo,stub-echo-b,stub-private
   provider:
     # Includes the first call. Only NOT_SENT and RETRYABLE_FAILURE are repeated; a post-send
     # timeout is attempted exactly once whatever this says (ADR-12).
@@ -99,6 +100,12 @@ gateway:
     #   tenants: { tenant-x: { annotate-at: 0.10, block-at: 0.50 } }
     annotate-at: 0.30
     block-at: 0.80
+    tenants: {}
+  sensitivity:
+    # Data-sensitivity routing (ADR-20). The level comes from what the detectors find (card, IBAN, national id:
+    # RESTRICTED; email, phone: INTERNAL). A minimum can raise it, never lower it. Per tenant:
+    #   tenants: { tenant-x: RESTRICTED }
+    default-minimum: PUBLIC
     tenants: {}
   rate-limit:
     # Per tenant, per replica, separate from the budget. A burst, then a steady rate.

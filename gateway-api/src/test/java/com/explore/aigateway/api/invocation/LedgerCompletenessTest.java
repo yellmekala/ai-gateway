@@ -34,6 +34,7 @@ import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.ProviderExecutor;
 import com.explore.aigateway.core.provider.ProviderId;
 import com.explore.aigateway.core.routing.ModelRouter;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.tenant.TenantContext;
 import com.explore.aigateway.core.tokens.TokenEstimator;
 import org.junit.jupiter.api.DisplayName;
@@ -63,6 +64,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -101,6 +103,7 @@ class LedgerCompletenessTest {
             InvocationStatus.CACHE_HIT_SEMANTIC,
             InvocationStatus.BUDGET_BLOCKED,
             InvocationStatus.RISK_BLOCKED,
+            InvocationStatus.SENSITIVITY_BLOCKED,
             InvocationStatus.PARTIAL_STREAM,
             InvocationStatus.GOVERNANCE_UNAVAILABLE);
 
@@ -379,6 +382,30 @@ class LedgerCompletenessTest {
 
 
     @Test
+    @DisplayName("SENSITIVITY_BLOCKED: no model is cleared, one row with the level, no reservation, no provider, key released")
+    void sensitivityBlockedWritesOneRow() {
+        Fixture f = new Fixture();
+        // A card number is RESTRICTED by the detectors; this fixture's catalogue holds only INTERNAL models.
+        GatewayException e = assertThrows(GatewayException.class, () -> f.service.invoke(TENANT, "key-sb",
+                command("Summarise the dispute on card 4111 1111 1111 1111 for the customer")));
+
+        assertEquals(422, e.status().value());
+        assertEquals("SENSITIVITY_BLOCKED", e.code());
+        assertFalse(e.getMessage().contains("4111"), "the refusal never echoes the request");
+        assertEquals(1, f.ledger.rows.size());
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertEquals(InvocationStatus.SENSITIVITY_BLOCKED, row.status());
+        assertEquals(DataSensitivity.RESTRICTED, row.dataSensitivity(), "the level is recorded, nothing else about it");
+        assertEquals(ExecutionCertainty.NOT_EXECUTED, row.executionCertainty());
+        assertEquals(null, row.modelKey(), "no model was involved");
+        assertEquals(null, row.reservationId());
+        assertEquals(0, f.provider.calls, "nothing was sent");
+        assertTrue(f.gov.calls.isEmpty(), "no budget, cache or reservation step ran: " + f.gov.calls);
+        assertTrue(f.idempotency.records.isEmpty(), "released: a replay must not turn a refusal into a success");
+        assertFalse(row.toString().contains("4111"));
+    }
+
+    @Test
     @DisplayName("RISK_BLOCKED: refused before routing, one row, the audit event with it, no provider, key released")
     void riskBlockedWritesOneRow() {
         Fixture f = new Fixture();
@@ -405,7 +432,8 @@ class LedgerCompletenessTest {
     @Test
     @DisplayName("masking comes before the cache and the provider: neither ever sees the identifier")
     void maskingPrecedesCacheAndProvider() {
-        Fixture f = new Fixture();
+        // A card number is RESTRICTED (13.2), so this call needs a model cleared for it.
+        Fixture f = new Fixture(List.of("stub-private"));
         f.service.invoke(TENANT, "key-mask1", command("refund card 4111 1111 1111 1111 to jane@example.com"));
 
         assertEquals(1, f.provider.seen.size());
@@ -744,7 +772,10 @@ class LedgerCompletenessTest {
                         Set.of(Capability.CHAT, Capability.STREAMING), 128000, 4096, "local", ModelLifecycle.ACTIVE, false,
                         "o200k_base"),
                 "stub-echo-b", new ModelDescriptor("stub-echo-b", ProviderId.STUB, "stub-echo-b",
-                        Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, true, "o200k_base"));
+                        Set.of(Capability.CHAT), 128000, 4096, "local", ModelLifecycle.ACTIVE, true, "o200k_base"),
+                "stub-private", new ModelDescriptor("stub-private", ProviderId.STUB, "stub-private",
+                        Set.of(Capability.CHAT, Capability.STREAMING), 128000, 4096, "local", ModelLifecycle.ACTIVE,
+                        false, "o200k_base", DataSensitivity.RESTRICTED));
 
         @Override
         public Optional<ModelDescriptor> findModel(String modelKey) {

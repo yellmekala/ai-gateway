@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      Plan 13.3: the load test. NOT a module of the gateway build and NOT a deployable.
+
+      Deliberately standalone: no parent and not listed in the root pom's <modules>. The root pom imports the
+      Spring Boot BOM, which would pin Netty and Jackson to Boot's versions and break Gatling's own. This project
+      shares no code with the gateway; it speaks HTTP to a running stack, the same as any client.
+
+      `./mvnw -f perf/pom.xml verify` only compiles the simulation. The load runs under the `perf` profile:
+        ./mvnw -f perf/pom.xml -Pperf gatling:test -Dperf.tokens=... (perf/run.sh sets everything)
+    -->
+
+    <groupId>com.explore.aigateway</groupId>
+    <artifactId>gateway-perf</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>gateway-perf</name>
+    <description>Gatling load test against the compose stack on the stub provider (plan 13.3)</description>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <gatling.version>3.16.0</gatling.version>
+        <gatling-maven-plugin.version>4.21.12</gatling-maven-plugin.version>
+        <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.gatling.highcharts</groupId>
+            <artifactId>gatling-charts-highcharts</artifactId>
+            <version>${gatling.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven-compiler-plugin.version}</version>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <id>perf</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>io.gatling</groupId>
+                        <artifactId>gatling-maven-plugin</artifactId>
+                        <version>${gatling-maven-plugin.version}</version>
+                        <configuration>
+                            <simulationClass>com.explore.aigateway.perf.GatewayLoadSimulation</simulationClass>
+                            <runDescription>${perf.label}</runDescription>
+                            <!-- The figures are reported, not gated: a gate would hide a slow run behind a red build. -->
+                            <failOnError>false</failOnError>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

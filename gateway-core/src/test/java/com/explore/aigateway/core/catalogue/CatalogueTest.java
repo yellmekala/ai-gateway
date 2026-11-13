@@ -1,5 +1,6 @@
 package com.explore.aigateway.core.catalogue;
 
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
@@ -63,8 +64,8 @@ class CatalogueTest {
         catalogue.add(price("m1", "2026-03", Instant.parse("2026-03-01T00:00:00Z"), "0.001"));
         catalogue.add(price("m1", "2026-04", Instant.parse("2026-04-01T00:00:00Z"), "0.003"));
 
-        assertEquals("2026-03", router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH).price().pricingVersion());
-        assertEquals("2026-04", router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, APRIL).price().pricingVersion());
+        assertEquals("2026-03", router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH, DataSensitivity.PUBLIC).price().pricingVersion());
+        assertEquals("2026-04", router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, APRIL, DataSensitivity.PUBLIC).price().pricingVersion());
     }
 
     @Test
@@ -79,7 +80,7 @@ class CatalogueTest {
         catalogue.add(price("retired", "v1", Instant.EPOCH, "0.001"));
 
         RoutedModel routed = router(Set.of(ProviderId.STUB), "missing", "retired", "embed-only", "unwired", "unpriced", "ok")
-                .route(HELLO, null, MARCH);
+                .route(HELLO, null, MARCH, DataSensitivity.PUBLIC);
 
         assertEquals("ok", routed.model().modelKey(), "deprecated still serves");
         assertTrue(routed.reason().contains("missing: not in the catalogue"));
@@ -95,7 +96,7 @@ class CatalogueTest {
     void noneEligible() {
         catalogue.add(model("m1", ProviderId.STUB, ModelLifecycle.RETIRED, Capability.CHAT));
         NoEligibleModelException e = assertThrows(NoEligibleModelException.class,
-                () -> router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH));
+                () -> router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH, DataSensitivity.PUBLIC));
         assertEquals(List.of("m1: RETIRED"), e.reasons());
         assertTrue(router(Set.of(ProviderId.STUB), "m1").eligibleModels(MARCH).isEmpty());
     }
@@ -107,7 +108,7 @@ class CatalogueTest {
         catalogue.add(price("small", "v1", Instant.EPOCH, "0.001"));
         String big = "word ".repeat(9000);
         NoEligibleModelException e = assertThrows(NoEligibleModelException.class, () -> router(Set.of(ProviderId.STUB),
-                "small").route(List.of(new Message(MessageRole.USER, big)), null, MARCH));
+                "small").route(List.of(new Message(MessageRole.USER, big)), null, MARCH, DataSensitivity.PUBLIC));
         assertTrue(e.reasons().get(0).contains("exceeds the context window"));
         assertTrue(!e.getMessage().contains("word word"), "no request text in the reason");
     }
@@ -118,9 +119,9 @@ class CatalogueTest {
         catalogue.add(model("m1", ProviderId.STUB, ModelLifecycle.ACTIVE, Capability.CHAT));
         catalogue.add(price("m1", "v1", Instant.EPOCH, "0.001"));
 
-        RoutedModel defaults = router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH);
+        RoutedModel defaults = router(Set.of(ProviderId.STUB), "m1").route(HELLO, null, MARCH, DataSensitivity.PUBLIC);
         RoutedModel capped = router(Set.of(ProviderId.STUB), "m1").route(HELLO,
-                new GenerationSettings(null, null, 50, null, null), MARCH);
+                new GenerationSettings(null, null, 50, null, null), MARCH, DataSensitivity.PUBLIC);
 
         assertEquals(1000, defaults.outputCeiling(), "no max tokens set: the model's maximum");
         assertEquals(50, capped.outputCeiling());

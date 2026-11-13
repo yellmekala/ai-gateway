@@ -1,5 +1,6 @@
 package com.explore.aigateway.core.routing;
 
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.catalogue.ModelCatalogue;
 import com.explore.aigateway.core.catalogue.ModelDescriptor;
 import com.explore.aigateway.core.catalogue.ModelLifecycle;
@@ -61,8 +62,8 @@ class StreamRoutingTest {
                 "streams", model("streams", Set.of(Capability.CHAT, Capability.STREAMING))),
                 List.of("chat-only", "streams"));
 
-        assertEquals("chat-only", router.route(MESSAGES, GenerationSettings.DEFAULTS, Instant.now()).model().modelKey());
-        RoutedModel forStream = router.routeForStream(MESSAGES, GenerationSettings.DEFAULTS, Instant.now());
+        assertEquals("chat-only", router.route(MESSAGES, GenerationSettings.DEFAULTS, Instant.now(), DataSensitivity.PUBLIC).model().modelKey());
+        RoutedModel forStream = router.routeForStream(MESSAGES, GenerationSettings.DEFAULTS, Instant.now(), DataSensitivity.PUBLIC);
         assertEquals("streams", forStream.model().modelKey());
         assertTrue(forStream.reason().contains("chat-only: lacks capability STREAMING"), forStream.reason());
     }
@@ -73,9 +74,9 @@ class StreamRoutingTest {
         ModelRouter router = router(Map.of("chat-only", model("chat-only", Set.of(Capability.CHAT))),
                 List.of("chat-only"));
 
-        router.route(MESSAGES, GenerationSettings.DEFAULTS, Instant.now());
+        router.route(MESSAGES, GenerationSettings.DEFAULTS, Instant.now(), DataSensitivity.PUBLIC);
         NoEligibleModelException refused = assertThrows(NoEligibleModelException.class,
-                () -> router.routeForStream(MESSAGES, GenerationSettings.DEFAULTS, Instant.now()));
+                () -> router.routeForStream(MESSAGES, GenerationSettings.DEFAULTS, Instant.now(), DataSensitivity.PUBLIC));
         assertTrue(refused.reasons().get(0).contains("STREAMING"), refused.reasons().toString());
     }
 }

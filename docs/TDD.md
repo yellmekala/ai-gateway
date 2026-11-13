@@ -134,8 +134,8 @@ InvocationStatus  OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTE
                   BUDGET_BLOCKED, RISK_BLOCKED, NOT_SENT, RETRYABLE_FAILURE,
                   PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM,
                   CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE
-                  (+ SENSITIVITY_BLOCKED, proposed in Phase 13.2, §15.9)
-DataSensitivity   PUBLIC, INTERNAL, RESTRICTED (proposed, Phase 13.2)
+                  (+ SENSITIVITY_BLOCKED, built in Phase 13.2, §15.9)
+DataSensitivity   PUBLIC, INTERNAL, RESTRICTED (built, Phase 13.2)
 ReservationState  RESERVED, SETTLED, RELEASED, UNKNOWN_OUTCOME, EXPIRED
 UsageSource       PROVIDER_REPORTED, ESTIMATED
 ExecutionCertainty EXECUTED, NOT_EXECUTED, UNKNOWN
@@ -493,7 +493,8 @@ first_token = t1 − t0       duration = t2 − t0
   ≥ delay and `first_token_ms` ≥ delay on the row; client disconnects before any token → no first-token
   sample, one duration sample, one `PARTIAL_STREAM` or provider-failure row as today.
 
-**15.9 Data-sensitivity routing (13.2, FR-20, ADR-20).**
+**15.9 Data-sensitivity routing (13.2, FR-20, ADR-20). Built (2026-11-13).** What was built differs from
+the proposal below in four places, listed under *As built* at the end of this section.
 
 ```
 screen (text as sent) → mask → classify sensitivity → resolve prompt → budget eligibility
@@ -536,15 +537,31 @@ screen (text as sent) → mask → classify sensitivity → resolve prompt → b
   for `PUBLIC` is never served to a `RESTRICTED` request; ArchUnit unchanged.
 - *Limit.* The level is only as good as the pattern detectors. Free-form confidential text, names and
   addresses are classed `PUBLIC` unless tenant policy raises the minimum.
+- *As built.*
+  1. *Order.* The pipeline's existing order is kept: screen → mask → **classify** → route (clearance filter)
+     → budget eligibility → exact cache → semantic cache → reserve. Routing already ran before the cache, so
+     the level is known at both. Classification takes the masking counts (`Map<DetectorType,Integer>`);
+     defaults: card, IBAN, US SSN, PAN, Aadhaar → `RESTRICTED`; email, phone → `INTERNAL`; a detector with
+     no mapping → `RESTRICTED` (fail towards refusal).
+  2. *Semantic cache.* No new column. The level is part of the context digest
+     (`CacheIdentity.semanticContext`) that the vector query already filters on inside the SQL, before
+     `ORDER BY`; the effect is the same and the schema is unchanged. `RESTRICTED` neither probes nor writes.
+  3. *Refusal after a failed send attempt.* A non-stream call whose cleared model fails `NOT_SENT` (for
+     example its breaker is open) and whose only remaining candidates are uncleared is also
+     `SENSITIVITY_BLOCKED` (reservation released, `NOT_EXECUTED`), not `NOT_SENT`, so the reason is
+     visible. A failure after a send keeps its own status (`UNKNOWN_OUTCOME` is never relabelled).
+  4. *Policy.* Per-tenant minimum only (`gateway.sensitivity.tenants`); per-prompt minimum not built.
+     `stub-private` is `fallback_eligible = false`, so `PUBLIC` and `INTERNAL` calls never fail over onto it.
+     The cache-key test is the unit test `SensitivityCacheKeyTest`, not an IT.
 
-**15.10 Load test (13.3, FR-21).** Gatling Java DSL under a Maven `perf` profile, not a module and not a
+**15.10 Load test (13.3, FR-21). Built (2026-11-13).** As built: a standalone `perf/` Maven project (no parent, not in the reactor, because the Boot BOM would pin Netty and Jackson against Gatling's), `-Pperf`; looping keep-alive users ramped to 12 per scenario rather than an open-model arrival rate, because a user per request exhausted Docker Desktop's loopback proxy (LOAD_TEST.md, finding 1); reconciliation is over the whole run window per scenario, not a steady-state sub-window. Gatling Java DSL under a Maven `perf` profile, not a module and not a
 deployable. Target: the compose stack with the stub provider at a fixed configured latency. Scenarios:
 exact cache hit, stub miss, budget block, sensitivity block, streaming. Open-model ramp to a stated rate,
 then a steady phase. Outputs: Gatling HTML report plus `docs/evidence/LOAD_TEST.md` with p50/p95/p99, error
 rate, hardware, JVM, image digests and every setting. Validity check: accepted requests in the steady window
 equal ledger rows for the same window. Two runs, `spring.threads.virtual.enabled` true and false, same load.
 
-**15.11 Kubernetes reference manifests (13.4, FR-22).** Helm chart `deploy/helm/ai-gateway`: Deployment
+**15.11 Kubernetes reference manifests (13.4, FR-22). Built (2026-11-13), verified on kind.** As built: egress to DNS, Postgres, Redis, Kafka when on, and provider CIDRs (NetworkPolicy matches addresses, not names; the identity provider is a JWK URI the gateway fetches, so its CIDR belongs in `provider.egressCidrs` too); `preStop` uses the kubelet sleep action because the image has no shell; the HPA is validated but not exercised on kind (no metrics-server). Helm chart `deploy/helm/ai-gateway`: Deployment
 (non-root, read-only root filesystem, `/tmp` as `emptyDir`, requests and limits), liveness and readiness
 mapped to the existing separate probes (ADR-14), `preStop` and `terminationGracePeriodSeconds` longer than
 the stream deadline so open streams reach their terminal, HPA on CPU, PodDisruptionBudget `minAvailable: 1`,

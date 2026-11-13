@@ -1,0 +1,18 @@
+# Plan 13.3: settings for the load test, layered over deploy/compose.yaml (no profile: postgres, two redis, the
+# gateway on the stub provider). perf/run.sh passes this file; nothing else uses it. Local only.
+#
+# Each setting below exists so a scenario measures the path it names and not a limit it would otherwise hit:
+#   - rate limit and default budget raised, so cache_hit and stub_miss are not refused by a tenant ceiling;
+#   - the routing list without stub-private, so no model is cleared for RESTRICTED and the card-number scenario
+#     is refused at routing (SENSITIVITY_BLOCKED) instead of being served by the private stub;
+#   - virtual threads on or off from PERF_VIRTUAL_THREADS, the one variable the two runs differ in.
+services:
+  gateway:
+    environment:
+      SPRING_THREADS_VIRTUAL_ENABLED: ${PERF_VIRTUAL_THREADS:?set by perf/run.sh}
+      GATEWAY_ROUTING_MODELS: stub-echo,stub-echo-b
+      GATEWAY_RATELIMIT_REQUESTSPERSECOND: "100000"
+      GATEWAY_RATELIMIT_BURST: "100000"
+      GATEWAY_BUDGET_DEFAULTTOKENLIMIT: "1000000000"
+      GATEWAY_BUDGET_DEFAULTCOSTCEILINGUSD: "1000000"
+      GATEWAY_TRACE_SAMPLING: "0.0"

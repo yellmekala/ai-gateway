@@ -48,6 +48,8 @@ import com.explore.aigateway.core.security.SecurityAuditEntry;
 import com.explore.aigateway.core.stream.StreamSettlement;
 import com.explore.aigateway.core.routing.ModelRouter;
 import com.explore.aigateway.core.routing.NoEligibleModelException;
+import com.explore.aigateway.core.routing.SensitivityBlockedException;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.routing.RoutedModel;
 import com.explore.aigateway.core.tenant.TenantContext;
 import com.explore.aigateway.core.tokens.TokenEstimator;
@@ -184,6 +186,8 @@ public class InvocationService {
     private static final class SecurityState {
         final List<SecurityAuditEntry> audit = new ArrayList<>();
         String riskAction;
+        /** Null until the request has been classified; a row written before that carries none (13.2). */
+        DataSensitivity sensitivity;
     }
 
     /** What the steps shared by a plain call and a stream leave behind: finished already, or ready to call. */
@@ -269,10 +273,16 @@ public class InvocationService {
             call.security().riskAction = RiskAction.ANNOTATE.name();
         }
         List<Message> messages = screened.messages();
+        // ADR-20: the level comes from what the detectors found (types and counts), never from the text, and it is
+        // fixed here, before the cache and the router, so both see it.
+        DataSensitivity level = g.sensitivity().classify(tenant.tenantId(), screened.maskCounts());
+        call.security().sensitivity = level;
         RoutedModel routed;
         try {
-            routed = streaming ? router.routeForStream(messages, settings, clock.instant())
-                    : router.route(messages, settings, clock.instant());
+            routed = streaming ? router.routeForStream(messages, settings, clock.instant(), level)
+                    : router.route(messages, settings, clock.instant(), level);
+        } catch (SensitivityBlockedException blocked) {
+            throw sensitivityBlocked(call, Route.unrouted(blocked), UsageAttribution.notCharged(), blocked.reasons());
         } catch (NoEligibleModelException noModel) {
             UUID ledgerId = finish(call, InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
                     Route.unrouted(noModel), UsageAttribution.notCharged(), null, null, null);
@@ -297,7 +307,7 @@ public class InvocationService {
         }
 
         NormalizedCompletionRequest request = request(command, routed, promptRef, messages, settings);
-        String cacheKey = CacheKeys.exact(CacheIdentity.of(tenant.tenantId(), request, policyVersion));
+        String cacheKey = CacheKeys.exact(CacheIdentity.of(tenant.tenantId(), request, policyVersion, level));
         boolean degraded = false;
         try {
             // An evaluation call is a measurement: a cached answer from an earlier run would hide what the
@@ -325,10 +335,10 @@ public class InvocationService {
         // template with a different account, amount or month. Measured in docs/HNSW_SWEEP.md: at no
         // threshold from 0.80 to 0.99 was more than 2.2 percent of hits the same question. The exact
         // cache, keyed by the resolved prompt checksum, still serves a genuine repeat.
-        if (!streaming && command.prompt() == null
+        if (!streaming && command.prompt() == null && level != DataSensitivity.RESTRICTED
                 && g.semanticPolicy().appliesTo(tenant.tenantId(), command.taskClass())) {
             try {
-                probe = SemanticProbe.of(g, tenant, request, policyVersion);
+                probe = SemanticProbe.of(g, tenant, request, policyVersion, level);
                 Optional<SemanticCache.Hit> hit = g.semanticCache().lookup(probe.query(routed.model().modelKey(),
                         g.semanticPolicy().thresholdFor(tenant.tenantId()), command));
                 if (hit.isPresent()) {
@@ -360,7 +370,8 @@ public class InvocationService {
                                             List<Message> messages, GenerationSettings settings,
                                             UsageAttribution unspent, String cacheTier, String cacheKey,
                                             SemanticProbe probe) {
-        List<RoutedModel> fallbacks = router.fallbacksAfter(routed, messages, settings, clock.instant());
+        DataSensitivity level = call.security().sensitivity;
+        List<RoutedModel> fallbacks = router.fallbacksAfter(routed, messages, settings, clock.instant(), level);
         // Hold enough for the most expensive model the call may end up on.
         List<RoutedModel> candidates = new ArrayList<>(fallbacks);
         candidates.add(routed);
@@ -410,6 +421,18 @@ public class InvocationService {
             case ProviderExecutor.Outcome.Failed failed -> {
                 FailureClassification c = failed.classification();
                 UsageAttribution usage = UsageAttribution.forOutcome(used, c.certainty(), null, null, estimator);
+                // The cleared models could not send, and a model that would have served was left out only because
+                // it is not cleared: that is the refusal ADR-20 promises, not a failover to an uncleared model.
+                // Only before anything was sent; a failure after a send keeps its own status.
+                if (c.status() == InvocationStatus.NOT_SENT && router.failoverNarrowedBySensitivity(routed, messages,
+                        settings, clock.instant(), level)) {
+                    UUID blockedId = finish(call, InvocationStatus.SENSITIVITY_BLOCKED, c.certainty(),
+                            usedRoute.withReason("no cleared model could send: " + c.reason()), usage, cacheTier,
+                            reservation, failed.lastAttemptMs());
+                    log.warn("Invocation {} refused: no model cleared for {} data could send ({})",
+                            call.correlationId(), level, c.reason());
+                    throw sensitivityBlockedResponse(call.correlationId(), blockedId);
+                }
                 UUID ledgerId = finish(call, c.status(), c.certainty(), usedRoute, usage, cacheTier, reservation,
                         failed.lastAttemptMs());
                 log.warn("Invocation {} ended {} after {} attempt(s) on {} ({})", call.correlationId(), c.status(),
@@ -613,7 +636,8 @@ public class InvocationService {
         }
         CachedResponse response = new CachedResponse(output, used.model().modelKey(), clock.instant());
         String key = cacheKey != null ? cacheKey
-                : CacheKeys.exact(CacheIdentity.of(call.tenant().tenantId(), request, policyVersion));
+                : CacheKeys.exact(CacheIdentity.of(call.tenant().tenantId(), request, policyVersion,
+                        call.security().sensitivity));
         try {
             g.cache().put(call.tenant().tenantId(), key, response);
         } catch (RuntimeException e) {
@@ -640,6 +664,22 @@ public class InvocationService {
                 UsageAttribution.notChargedAt(unspent.pricingVersion(), unspent.region()), tier.name(), null, null);
         return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name(),
                 call.security().riskAction);
+    }
+
+    /** Refused at routing: no model is cleared for the level. No reservation exists yet and none is taken. */
+    private GatewayException sensitivityBlocked(Call call, Route route, UsageAttribution usage, List<String> reasons) {
+        UUID ledgerId = finish(call, InvocationStatus.SENSITIVITY_BLOCKED, ExecutionCertainty.NOT_EXECUTED, route,
+                usage, null, null, null);
+        // Model keys and the level only, never the text or what was detected.
+        log.warn("Invocation {} refused: no model cleared for {} data ({})", call.correlationId(),
+                call.security().sensitivity, reasons);
+        return sensitivityBlockedResponse(call.correlationId(), ledgerId);
+    }
+
+    private static GatewayException sensitivityBlockedResponse(UUID correlationId, UUID ledgerId) {
+        return new GatewayException(HttpStatus.UNPROCESSABLE_ENTITY, "SENSITIVITY_BLOCKED",
+                "No available model is cleared for the sensitivity of this request. Nothing was sent to a model "
+                        + "that is not cleared for it.", correlationId, ledgerId);
     }
 
     private GatewayException riskBlocked(Call call, RequestScreen.Result screened) {
@@ -837,7 +877,7 @@ public class InvocationService {
                 usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(), usage.source(),
                 usage.estimatedCostUsd(), usage.actualCostUsd(), usage.pricingVersion(), usage.region(),
                 millisSince(call.started()), providerMs, cacheTier, certainty, reservationId, RetentionClass.STANDARD,
-                clock.instant(), firstTokenMs);
+                clock.instant(), firstTokenMs, call.security().sensitivity);
     }
 
     private static GatewayException failureResponse(FailureClassification c, UUID correlationId, UUID ledgerId) {
@@ -868,13 +908,14 @@ public class InvocationService {
     private record SemanticProbe(String text, float[] vector, String context, String embeddingModel, String tenantId) {
 
         static SemanticProbe of(Governance g, TenantContext tenant, NormalizedCompletionRequest request,
-                                String policyVersion) {
+                                String policyVersion, DataSensitivity level) {
             List<Message> messages = request.messages();
             Message last = messages.get(messages.size() - 1);
             if (last.role() != MessageRole.USER) {
                 throw new IllegalStateException("semantic cache needs a final user message");
             }
-            String context = CacheKeys.digest(CacheIdentity.semanticContext(tenant.tenantId(), request, policyVersion));
+            String context = CacheKeys.digest(CacheIdentity.semanticContext(tenant.tenantId(), request, policyVersion,
+                    level));
             return new SemanticProbe(last.content(), g.embeddings().embed(last.content()), context,
                     g.embeddings().model(), tenant.tenantId());
         }

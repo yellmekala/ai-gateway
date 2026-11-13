@@ -28,7 +28,7 @@ flowchart LR
 
 ## Status
 
-**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing) built and uncommitted.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing), 13.2 (data-sensitivity routing), 13.3 (load test) and 13.4 (Kubernetes reference manifests) built and uncommitted.** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
@@ -167,9 +167,9 @@ Planned, not built, not yet approved scope. Details: `docs/IMPLEMENTATION_PLAN.m
 | Ledger metadata export to object storage (no text) | 11.12 |
 | `ops-agent`: incident triage with read-only tools, separate repository | 12 |
 | Time to first token and stream duration, per model | 13.1 |
-| Routing by data sensitivity: restricted identifiers go only to cleared models, refused rather than downgraded (ADR-20) | 13.2 |
-| Measured load test on the stub, figures reconciled with the ledger | 13.3 |
-| Helm chart, verified on `kind` | 13.4 |
+| Routing by data sensitivity: restricted identifiers go only to cleared models, refused rather than downgraded (ADR-20); built, classification is only as good as the pattern detectors | 13.2 |
+| Measured load test on the stub, figures reconciled with the ledger; built, `docs/evidence/LOAD_TEST.md` | 13.3 |
+| Helm chart: reference manifests, verified on kind (not HA), `deploy/helm/ai-gateway` | 13.4 |
 | Shared rate limiter as an option (ADR-21) | 13.5 |
 | README restructure for reviewers | 13.6 |
 

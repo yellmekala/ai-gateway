@@ -8,6 +8,9 @@ import com.explore.aigateway.core.security.Masker;
 import com.explore.aigateway.core.security.PatternDetector;
 import com.explore.aigateway.core.security.RequestScreen;
 import com.explore.aigateway.core.security.RiskPolicy;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
+import com.explore.aigateway.core.sensitivity.SensitivityClassifier;
+import com.explore.aigateway.core.sensitivity.SensitivityPolicy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -33,6 +36,16 @@ public class SecurityWiring {
         }
         RiskPolicy policy = new RiskPolicy(new RiskPolicy.Thresholds(risk.annotateAt(), risk.blockAt()), perTenant);
         return new RequestScreen(new Masker(new PatternDetector()), new InjectionClassifier(), policy);
+    }
+
+    @Bean
+    SensitivityClassifier sensitivityClassifier(GatewayProperties properties) {
+        GatewayProperties.Sensitivity s = properties.sensitivity();
+        if (s == null) {
+            return new SensitivityClassifier(SensitivityPolicy.none());
+        }
+        return new SensitivityClassifier(new SensitivityPolicy(
+                s.defaultMinimum() == null ? DataSensitivity.PUBLIC : s.defaultMinimum(), s.tenants()));
     }
 
     @Bean

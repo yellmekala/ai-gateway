@@ -66,7 +66,7 @@ public final class IdempotencyPolicy {
             case NOT_SENT, RETRYABLE_FAILURE, BUDGET_BLOCKED, GOVERNANCE_UNAVAILABLE -> KeyAction.RELEASE;
             // Refused by policy before anything ran. Replaying it as a success would hide the refusal, so the
             // key is released and a resubmission is screened again (and refused again, unless the policy changed).
-            case RISK_BLOCKED -> KeyAction.RELEASE;
+            case RISK_BLOCKED, SENSITIVITY_BLOCKED -> KeyAction.RELEASE;
             default -> KeyAction.COMPLETE;
         };
     }

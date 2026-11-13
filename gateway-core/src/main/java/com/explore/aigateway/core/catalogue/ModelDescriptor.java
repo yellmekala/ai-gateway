@@ -3,6 +3,8 @@ package com.explore.aigateway.core.catalogue;
 import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.ProviderId;
 
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
+
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
@@ -24,7 +26,16 @@ public record ModelDescriptor(String modelKey,
                               String region,
                               ModelLifecycle lifecycle,
                               boolean fallbackEligible,
-                              String tokenEncoding) {
+                              String tokenEncoding,
+                              DataSensitivity maxSensitivity) {
+
+    /** A model that declares nothing is cleared for {@link DataSensitivity#INTERNAL}, never for RESTRICTED (ADR-20). */
+    public ModelDescriptor(String modelKey, ProviderId provider, String providerModelId, Set<Capability> capabilities,
+                           int contextWindow, int maxOutput, String region, ModelLifecycle lifecycle,
+                           boolean fallbackEligible, String tokenEncoding) {
+        this(modelKey, provider, providerModelId, capabilities, contextWindow, maxOutput, region, lifecycle,
+                fallbackEligible, tokenEncoding, DataSensitivity.INTERNAL);
+    }
 
     public ModelDescriptor {
         Objects.requireNonNull(modelKey, "modelKey");
@@ -33,6 +44,7 @@ public record ModelDescriptor(String modelKey,
         Objects.requireNonNull(region, "region");
         Objects.requireNonNull(lifecycle, "lifecycle");
         Objects.requireNonNull(tokenEncoding, "tokenEncoding");
+        Objects.requireNonNull(maxSensitivity, "maxSensitivity");
         capabilities = capabilities == null || capabilities.isEmpty()
                 ? Set.of() : Set.copyOf(EnumSet.copyOf(capabilities));
         if (contextWindow <= 0 || maxOutput <= 0 || maxOutput > contextWindow) {

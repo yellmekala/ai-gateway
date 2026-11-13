@@ -1,0 +1,9 @@
+ai-gateway {{ .Chart.AppVersion }}: reference manifests, verified on kind. Not an availability claim.
+
+Readiness:  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+Local call: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-gateway.fullname" . }} 8080:{{ .Values.service.port }}
+            then POST /api/v1/chat with a bearer token and an Idempotency-Key header.
+{{- if .Values.networkPolicy.enabled }}
+NetworkPolicy is on: only pods matching networkPolicy.ingressFrom reach the API port; egress is limited to DNS,
+Postgres, Redis{{ if .Values.kafka.enabled }}, Kafka{{ end }}{{ if .Values.provider.egressCidrs }} and the provider CIDRs{{ end }}.
+{{- end }}

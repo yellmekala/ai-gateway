@@ -22,6 +22,10 @@ gateway:
   egress:
     allowed-hosts: api.openai.com,localhost,127.0.0.1
     allow-loopback-http: true
+  sensitivity:
+    # A tenant whose minimum level is RESTRICTED: every call it makes goes only to a model cleared for it (13.2).
+    tenants:
+      tenant-sens-vault: RESTRICTED
   risk:
     tenants:
       # A deliberately stricter tenant: one moderate signal is enough to refuse.

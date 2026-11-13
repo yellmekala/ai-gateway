@@ -33,7 +33,9 @@ public final class OutboxEvents {
             "promptId", "promptVersion", "resolvedPromptHash", "policyVersion",
             "inputTokens", "outputTokens", "cachedInputTokens", "usageSource",
             "estimatedCostUsd", "actualCostUsd", "pricingVersion", "region",
-            "gatewayLatencyMs", "providerLatencyMs", "cacheTier", "executionCertainty");
+            "gatewayLatencyMs", "providerLatencyMs", "cacheTier", "executionCertainty",
+            // Added within v1 (13.2): optional, an enum name, never a matched value.
+            "dataSensitivity");
 
     public static final Set<String> PROMPT_KEYS = Set.of(
             "promptId", "fromVersion", "toVersion", "candidateChecksum", "evalRunId", "promotedBy",
@@ -66,6 +68,7 @@ public final class OutboxEvents {
         put(p, "providerLatencyMs", entry.providerLatencyMs());
         put(p, "cacheTier", entry.cacheTier());
         put(p, "executionCertainty", entry.executionCertainty().name());
+        put(p, "dataSensitivity", entry.dataSensitivity() == null ? null : entry.dataSensitivity().name());
         check(p, CALL_KEYS);
         return new OutboxEvent(UUID.randomUUID(), entry.tenantId(), "invocation", entry.id(), CALLS_TOPIC,
                 CALL_RECORDED, 1, entry.correlationId(), p, entry.createdAt());

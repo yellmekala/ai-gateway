@@ -27,6 +27,7 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 | `V6` | 6 | `eval_case`, `eval_run` |
 | `V7` | 8 | outbox publish markers, DLQ tracking |
 | `V10` | 13.1 | `invocation_ledger.first_token_ms` (nullable, checked non-negative); V8 and V9 are listed in the migration folder |
+| `V11` | 13.2 | `model_descriptor.max_sensitivity` (NOT NULL, default `INTERNAL`, checked), `invocation_ledger.data_sensitivity` (nullable, checked), seed model `stub-private` (`RESTRICTED`, not fallback-eligible) with a zero price row |
 
 Migrations are never edited after CI has applied them. A correction ships as a new version.
 
@@ -64,6 +65,7 @@ CREATE TABLE invocation_ledger (
     gateway_latency_ms    INTEGER       NOT NULL,
     provider_latency_ms   INTEGER,
     first_token_ms        INTEGER,   -- V10 (13.1): streams only; provider send to first content chunk; NULL when none arrived
+    data_sensitivity      VARCHAR(16), -- V11 (13.2): PUBLIC | INTERNAL | RESTRICTED; the level only, never what was detected; NULL on rows written before classification (replay, rate limit, risk block)
     cache_tier            VARCHAR(16),                    -- NONE | L1 | L2 | SEMANTIC
     execution_certainty   VARCHAR(16)   NOT NULL,         -- EXECUTED | NOT_EXECUTED | UNKNOWN
     reservation_id        UUID,
@@ -399,7 +401,8 @@ CREATE TABLE model_descriptor (
     region             VARCHAR(32)   NOT NULL,
     lifecycle          VARCHAR(24)   NOT NULL,     -- ACTIVE | DEPRECATED | RETIRED
     fallback_eligible  BOOLEAN       NOT NULL,
-    token_encoding     VARCHAR(32)   NOT NULL      -- the model's tokeniser, for pre-call estimates
+    token_encoding     VARCHAR(32)   NOT NULL,     -- the model's tokeniser, for pre-call estimates
+    max_sensitivity    VARCHAR(16)   NOT NULL DEFAULT 'INTERNAL'  -- V11 (13.2): highest level the model may receive; a declaration, not a verification of hosting
 );
 
 CREATE TABLE price_entry (

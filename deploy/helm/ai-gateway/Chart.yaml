@@ -1,0 +1,9 @@
+apiVersion: v2
+name: ai-gateway
+description: >-
+  Reference manifests for the ai-gateway (plan 13.4). Verified on a local kind cluster. Postgres, Redis and Kafka are
+  external; the chart deploys the gateway only. A reference deployment, not an availability claim.
+type: application
+version: 0.1.0
+appVersion: "0.1.0-SNAPSHOT"
+kubeVersion: ">=1.30.0-0"

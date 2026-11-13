@@ -1,0 +1,28 @@
+# Values for the kind verification (deploy/helm/kind/verify.sh). The "external" dependencies are throwaway pods in
+# the ai-gateway-deps namespace (kind/deps.yaml), reached the way an external service would be: by name and port,
+# through the egress policy.
+image:
+  repository: ai-gateway
+  tag: local
+  pullPolicy: Never
+resources:
+  requests: {cpu: 250m, memory: 640Mi}
+  limits: {cpu: "2", memory: 1Gi}
+postgres:
+  host: postgres.ai-gateway-deps.svc.cluster.local
+  networkPeer:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-gateway-deps}}
+    podSelector: {matchLabels: {app: postgres}}
+redis:
+  budget: {host: redis-budget.ai-gateway-deps.svc.cluster.local, port: 6379}
+  cache: {host: redis-cache.ai-gateway-deps.svc.cluster.local, port: 6379}
+  networkPeer:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-gateway-deps}}
+    podSelector: {matchExpressions: [{key: app, operator: In, values: [redis-budget, redis-cache]}]}
+jwt:
+  issuer: https://issuer.local.example
+  publicKeyConfigMap: {name: ai-gateway-jwt, key: public.pem}
+# Two replicas, fixed: the rolling-restart check needs both, and kind has no metrics-server for the HPA to read.
+autoscaling:
+  enabled: false
+replicaCount: 2

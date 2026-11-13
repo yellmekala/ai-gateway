@@ -5,6 +5,7 @@ import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -70,17 +71,17 @@ class CacheKeyCompletenessTest {
     void keysAreDeterministicAndCanonical() {
         NormalizedCompletionRequest a = request(new BigDecimal("0.7"), List.of("END"), "hello");
         NormalizedCompletionRequest b = request(new BigDecimal("0.70"), List.of("END"), "hello");
-        assertEquals(CacheKeys.exact(CacheIdentity.of("t1", a, "p1")), CacheKeys.exact(CacheIdentity.of("t1", a, "p1")));
-        assertEquals(CacheKeys.exact(CacheIdentity.of("t1", a, "p1")), CacheKeys.exact(CacheIdentity.of("t1", b, "p1")),
+        assertEquals(CacheKeys.exact(CacheIdentity.of("t1", a, "p1", DataSensitivity.PUBLIC)), CacheKeys.exact(CacheIdentity.of("t1", a, "p1", DataSensitivity.PUBLIC)));
+        assertEquals(CacheKeys.exact(CacheIdentity.of("t1", a, "p1", DataSensitivity.PUBLIC)), CacheKeys.exact(CacheIdentity.of("t1", b, "p1", DataSensitivity.PUBLIC)),
                 "0.7 and 0.70 are the same temperature");
     }
 
     @Test
     @DisplayName("stop-sequence order and message content are significant")
     void orderAndContentMatter() {
-        String ab = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("A", "B"), "x"), "p1"));
-        String ba = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("B", "A"), "x"), "p1"));
-        String other = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("A", "B"), "y"), "p1"));
+        String ab = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("A", "B"), "x"), "p1", DataSensitivity.PUBLIC));
+        String ba = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("B", "A"), "x"), "p1", DataSensitivity.PUBLIC));
+        String other = CacheKeys.exact(CacheIdentity.of("t1", request(null, List.of("A", "B"), "y"), "p1", DataSensitivity.PUBLIC));
         assertNotEquals(ab, ba);
         assertNotEquals(ab, other);
     }
@@ -89,11 +90,31 @@ class CacheKeyCompletenessTest {
     @DisplayName("keys are tenant-namespaced in clear and the tenant is inside the digest")
     void keysAreTenantNamespaced() {
         NormalizedCompletionRequest r = request(null, List.of(), "same question");
-        String a = CacheKeys.exact(CacheIdentity.of("tenant-a", r, "p1"));
-        String b = CacheKeys.exact(CacheIdentity.of("tenant-b", r, "p1"));
+        String a = CacheKeys.exact(CacheIdentity.of("tenant-a", r, "p1", DataSensitivity.PUBLIC));
+        String b = CacheKeys.exact(CacheIdentity.of("tenant-b", r, "p1", DataSensitivity.PUBLIC));
         assertTrue(a.startsWith(CacheKeys.tenantPrefix("tenant-a")));
         assertNotEquals(a.substring(a.lastIndexOf(':')), b.substring(b.lastIndexOf(':')),
                 "the digest itself differs, so a key cannot be moved under another tenant's prefix");
+    }
+
+    @Test
+    @DisplayName("ADR-20: the same request at another sensitivity level never shares a key, in either direction")
+    void sensitivityLevelSeparatesKeys() {
+        NormalizedCompletionRequest r = request(null, List.of(), "same text");
+        for (DataSensitivity a : DataSensitivity.values()) {
+            for (DataSensitivity b : DataSensitivity.values()) {
+                String keyA = CacheKeys.exact(CacheIdentity.of("t1", r, "p1", a));
+                String keyB = CacheKeys.exact(CacheIdentity.of("t1", r, "p1", b));
+                if (a == b) {
+                    assertEquals(keyA, keyB);
+                } else {
+                    assertNotEquals(keyA, keyB, a + " and " + b + " must not share a cache entry");
+                    assertNotEquals(CacheKeys.digest(CacheIdentity.semanticContext("t1", r, "p1", a)),
+                            CacheKeys.digest(CacheIdentity.semanticContext("t1", r, "p1", b)),
+                            "nor a semantic context");
+                }
+            }
+        }
     }
 
     @Test
@@ -106,7 +127,7 @@ class CacheKeyCompletenessTest {
 
     private static CacheIdentity identity(String promptId, String checksum) {
         return new CacheIdentity("t", "m", TaskClass.SUMMARY, promptId, 1, checksum, "d", null, null, null, List.of(),
-                null, null, null, null, null, "p1");
+                null, null, null, null, null, "p1", DataSensitivity.PUBLIC);
     }
 
     private static NormalizedCompletionRequest request(BigDecimal temperature, List<String> stops, String text) {
@@ -131,7 +152,7 @@ class CacheKeyCompletenessTest {
 
     /** Required components are never null; optional ones are null about a third of the time. */
     private static Object random(RecordComponent c) {
-        boolean required = Set.of("tenantId", "modelKey", "taskClass", "messagesDigest", "policyVersion")
+        boolean required = Set.of("tenantId", "modelKey", "taskClass", "messagesDigest", "policyVersion", "sensitivity")
                 .contains(c.getName());
         if (!required && RANDOM.nextInt(3) == 0) {
             return c.getType() == List.class ? List.of() : null;
@@ -151,6 +172,9 @@ class CacheKeyCompletenessTest {
         }
         if (t == TaskClass.class) {
             return TaskClass.values()[RANDOM.nextInt(TaskClass.values().length)];
+        }
+        if (t == DataSensitivity.class) {
+            return DataSensitivity.values()[RANDOM.nextInt(DataSensitivity.values().length)];
         }
         if (t == List.class) {
             List<String> stops = new ArrayList<>();
@@ -179,6 +203,10 @@ class CacheKeyCompletenessTest {
         if (t == TaskClass.class) {
             TaskClass[] all = TaskClass.values();
             return all[(((TaskClass) current).ordinal() + 1) % all.length];
+        }
+        if (t == DataSensitivity.class) {
+            DataSensitivity[] all = DataSensitivity.values();
+            return all[(((DataSensitivity) current).ordinal() + 1) % all.length];
         }
         if (t == List.class) {
             List<String> changed = new ArrayList<>((List<String>) current);

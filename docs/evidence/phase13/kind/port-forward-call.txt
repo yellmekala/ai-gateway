@@ -1,0 +1,3 @@
+{"invocationId":"ba7b61da-2b0a-41b4-b556-9795365456ad","correlationId":"b3608879-4ac3-45d7-853e-faf56eac7f44","status":"OK","output":"Stub response for a summary request with 1 message(s).","usage":{"inputTokens":4,"outputTokens":9,"source":"PROVIDER_REPORTED"}}
+HTTP 200
+OK|stub-echo|PUBLIC|EXECUTED

@@ -6,6 +6,7 @@ import com.explore.aigateway.core.catalogue.ModelLifecycle;
 import com.explore.aigateway.core.pricing.PriceEntry;
 import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.ProviderId;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -41,7 +42,7 @@ public class JdbcModelCatalogue implements ModelCatalogue {
     public Optional<ModelDescriptor> findModel(String modelKey) {
         return jdbc.sql("""
                         SELECT model_key, provider, provider_model_id, capabilities, context_window, max_output,
-                               region, lifecycle, fallback_eligible, token_encoding
+                               region, lifecycle, fallback_eligible, token_encoding, max_sensitivity
                           FROM model_descriptor
                          WHERE model_key = :key
                         """)
@@ -75,7 +76,7 @@ public class JdbcModelCatalogue implements ModelCatalogue {
                 rs.getString("provider_model_id"), capabilities(rs.getArray("capabilities")),
                 rs.getInt("context_window"), rs.getInt("max_output"), rs.getString("region"),
                 ModelLifecycle.valueOf(rs.getString("lifecycle")), rs.getBoolean("fallback_eligible"),
-                rs.getString("token_encoding"));
+                rs.getString("token_encoding"), DataSensitivity.valueOf(rs.getString("max_sensitivity")));
     }
 
     private static Set<Capability> capabilities(Array array) throws SQLException {

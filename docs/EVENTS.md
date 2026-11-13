@@ -96,7 +96,8 @@ One event per ledger row. This is a **projection of the ledger**, not a second r
     "gatewayLatencyMs": 38,
     "providerLatencyMs": 1174,
     "cacheTier": "NONE",
-    "executionCertainty": "EXECUTED"
+    "executionCertainty": "EXECUTED",
+    "dataSensitivity": "INTERNAL"
   }
 }
 ```
@@ -105,6 +106,9 @@ One event per ledger row. This is a **projection of the ledger**, not a second r
 the subject's identity beyond what the tenant already knows. `resolvedPromptHash` lets a consumer
 correlate identical prompts without ever seeing one — which is the entire point of putting a hash
 there instead of text.
+
+`dataSensitivity` (13.2, `ENUM_NAME`, added within v1; absent when the row has no level) is the level the gateway
+gave the request, never what the detectors matched. Consumers that ignore unknown fields are unaffected.
 
 `EventPayloadPrivacyTest` asserts that no field in any published payload can carry free text. It is
 release-blocking. A field added later that could hold content fails the build.

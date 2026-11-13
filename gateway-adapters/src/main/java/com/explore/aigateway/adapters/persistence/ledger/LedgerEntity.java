@@ -4,6 +4,7 @@ import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.invocation.UsageSource;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.ledger.LedgerEntry;
 import com.explore.aigateway.core.ledger.RetentionClass;
 import jakarta.persistence.Column;
@@ -67,6 +68,8 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
     private int gatewayLatencyMs;
     private Integer providerLatencyMs;
     private Integer firstTokenMs;
+    @Enumerated(EnumType.STRING)
+    private DataSensitivity dataSensitivity;
     private String cacheTier;
     @Enumerated(EnumType.STRING)
     private ExecutionCertainty executionCertainty;
@@ -106,6 +109,7 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
         row.gatewayLatencyMs = e.gatewayLatencyMs();
         row.providerLatencyMs = e.providerLatencyMs();
         row.firstTokenMs = e.firstTokenMs();
+        row.dataSensitivity = e.dataSensitivity();
         row.cacheTier = e.cacheTier();
         row.executionCertainty = e.executionCertainty();
         row.reservationId = e.reservationId();
@@ -118,7 +122,7 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
                 modelKey, provider, routingReason, fallback, promptId, promptVersion, resolvedPromptHash,
                 policyVersion, inputTokens, outputTokens, cachedInputTokens, usageSource, estimatedCostUsd,
                 actualCostUsd, pricingVersion, region, gatewayLatencyMs, providerLatencyMs, cacheTier,
-                executionCertainty, reservationId, retentionClass, createdAt, firstTokenMs);
+                executionCertainty, reservationId, retentionClass, createdAt, firstTokenMs, dataSensitivity);
     }
 
     @Override

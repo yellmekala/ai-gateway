@@ -1,0 +1,7 @@
+calls sent: 127; 200: 127; anything else: 0
+ledger rows for kind-roll-1794559325: 127 (OK: 127)
+OK|127
+NAME                            READY   STATUS    RESTARTS   AGE   IP            NODE                            NOMINATED NODE   READINESS GATES
+gw-ai-gateway-58f557b4d-6zc8s   1/1     Running   0          60s   10.244.0.12   ai-gateway-p134-control-plane   <none>           <none>
+gw-ai-gateway-58f557b4d-zgx8f   1/1     Running   0          87s   10.244.0.11   ai-gateway-p134-control-plane   <none>           <none>
+rollout-client                  1/1     Running   0          99s   10.244.0.10   ai-gateway-p134-control-plane   <none>           <none>

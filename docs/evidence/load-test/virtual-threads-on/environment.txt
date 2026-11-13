@@ -1,0 +1,16 @@
+mode: virtual threads on (SPRING_THREADS_VIRTUAL_ENABLED=true)
+run id: 1794560263
+started: 2026-11-13T08:58:26Z
+users per scenario: 12 (each a keep-alive connection looping for ramp + hold; ramp 30s, hold 60s at full concurrency); 5 scenarios; 4 tenants each
+stub delay: 50 ms per non-streamed call; stream: 10 chunks, 5 ms apart
+host cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+host logical processors: 8; host memory GB: 23.7
+docker: 29.8.0 Docker Desktop, 6 cpus, 10429255680 bytes
+gateway jvm: openjdk version "21.0.13" 2026-10-20 LTS
+load generator jvm: java version "21.0.5" 2024-10-15 LTS
+image gateway: eclipse-temurin:21-jre eclipse-temurin@sha256:0b99b3376fbb50dbf9c0af8535fdd5b8eb0d3fdfc8b1e4967f383b6919f6901a
+image postgres: pgvector/pgvector:pg16 pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+image redis-budget: redis:7-alpine redis@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7
+image redis-cache: redis:7-alpine redis@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7
+gateway jar sha256: 253a81f753c50430850723cbcafdfc9f4c72784ca1b5eb338d808be4538c6da9
+git head: 69b9f21 (working tree 59 changed paths)

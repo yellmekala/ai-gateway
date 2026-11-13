@@ -150,6 +150,17 @@ dependency of the request path. `spring-ai-openai` is still used for the request
 
 `usage-aggregator` takes **no gateway module** as a dependency. The shared contract is the fixture in `docs/contracts/`, which both sides' tests read.
 
+## Phase 13 additions: verified 2026-11-13
+
+Nothing is added to the gateway modules. Everything below is test or verification tooling, outside the reactor.
+
+| Tool | Where | Why, and what was not chosen |
+|---|---|---|
+| `io.gatling.highcharts:gatling-charts-highcharts` 3.16.0, `gatling-maven-plugin` 4.21.12 | `perf/` only, test scope, `perf` profile | The load test (13.3) in Java DSL, so no second language. `perf/` has no parent and is not listed in the root `<modules>`: importing the Spring Boot BOM would pin Netty and Jackson to Boot's versions and break Gatling's own. It shares no code with the gateway. JMeter and k6 were not chosen: an XML plan or a JavaScript runtime adds a language, and Gatling's report gives the percentiles directly |
+| Helm v4.3.2, kubeconform v0.8.0 | CI job `helm` (downloaded and checked against the published SHA-256), local `private/tools` | `helm lint --strict` and `kubeconform -strict` over the rendered chart. `kubeval` is unmaintained; `kubectl --dry-run` needs a cluster |
+| kind v0.33.0 | local only, `deploy/helm/kind/verify.sh` | A real Kubernetes node in Docker for the 13.4 checks. Images are loaded as single-platform archives because `kind load docker-image` fails on Docker Desktop's containerd image store |
+| `curlimages/curl:8.17.0` | kind verification only | The in-cluster client for the rolling-restart and NetworkPolicy checks |
+
 ## Phase 10 additions: verified 2026-11-11
 
 Versions come from the Spring Boot 3.5.16 BOM unless stated. Nothing here is added to `gateway-core` (ADR-17).

@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MetricCardinalityTest {
 
     private static final Set<String> ALLOWED_LABELS = Set.of("provider", "model", "status", "task_class", "tier",
-            "outcome");
+            "outcome", "sensitivity");
     private static final List<String> FORBIDDEN_LABELS = List.of("tenant", "tenantid", "tenant_id", "subject", "user",
             "correlation_id", "correlationid", "request_id", "requestid", "idempotency_key", "prompt", "prompt_id",
             "promptid", "invocation_id", "id");

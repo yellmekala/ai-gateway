@@ -1,0 +1,29 @@
+{{- if .Values.autoscaling.enabled }}
+# Scales on CPU only. The gateway's real limits (tenant concurrency, model bulkheads, the budget) are per replica or
+# shared through Redis and Postgres; more replicas add capacity, they do not change any tenant's limits except the
+# per-replica rate limit (ADR-21 describes the shared option).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ai-gateway.fullname" . }}
+  labels:
+    {{- include "ai-gateway.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "ai-gateway.fullname" . }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      # Slower than a stream's life: a scale-down does not chase a short dip.
+      stabilizationWindowSeconds: 300
+{{- end }}

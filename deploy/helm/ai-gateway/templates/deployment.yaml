@@ -1,0 +1,182 @@
+{{- if and (not .Values.jwt.jwkSetUri) (not .Values.jwt.publicKeyConfigMap.name) }}
+{{- fail "jwt.jwkSetUri or jwt.publicKeyConfigMap.name is required: the gateway validates every token" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ai-gateway.fullname" . }}
+  labels:
+    {{- include "ai-gateway.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # A new pod is ready before an old one is told to stop: capacity never drops during a rollout.
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "ai-gateway.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ai-gateway.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "ai-gateway.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.shutdown.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        # The distroless "nonroot" user.
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: {{ include "ai-gateway.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: management
+              containerPort: {{ .Values.service.managementPort }}
+              protocol: TCP
+          env:
+            - name: MANAGEMENT_SERVER_PORT
+              value: {{ .Values.service.managementPort | quote }}
+            - name: SPRING_LIFECYCLE_TIMEOUTPERSHUTDOWNPHASE
+              value: {{ printf "%ds" (int .Values.shutdown.shutdownPhaseSeconds) | quote }}
+            - name: GATEWAY_DB_URL
+              value: {{ printf "jdbc:postgresql://%s:%d/%s" .Values.postgres.host (int .Values.postgres.port) .Values.postgres.database | quote }}
+            - name: GATEWAY_DB_USER
+              value: {{ .Values.postgres.user | quote }}
+            - name: GATEWAY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "postgres.passwordSecret.name is required" .Values.postgres.passwordSecret.name }}
+                  key: {{ .Values.postgres.passwordSecret.key }}
+            - name: GATEWAY_REDIS_BUDGET_URL
+              value: {{ printf "redis://%s:%d" .Values.redis.budget.host (int .Values.redis.budget.port) | quote }}
+            - name: GATEWAY_REDIS_CACHE_URL
+              value: {{ printf "redis://%s:%d" .Values.redis.cache.host (int .Values.redis.cache.port) | quote }}
+            - name: GATEWAY_CACHE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "cache.encryptionKeySecret.name is required" .Values.cache.encryptionKeySecret.name }}
+                  key: {{ .Values.cache.encryptionKeySecret.key }}
+            - name: GATEWAY_JWT_ISSUER
+              value: {{ .Values.jwt.issuer | quote }}
+            - name: GATEWAY_JWT_AUDIENCE
+              value: {{ .Values.jwt.audience | quote }}
+            {{- if .Values.jwt.jwkSetUri }}
+            - name: GATEWAY_JWT_JWK_SET_URI
+              value: {{ .Values.jwt.jwkSetUri | quote }}
+            {{- else }}
+            - name: GATEWAY_JWT_PUBLIC_KEY_LOCATION
+              value: "file:/run/jwt/public.pem"
+            {{- end }}
+            {{- if .Values.kafka.enabled }}
+            - name: GATEWAY_OUTBOX_RELAY_ENABLED
+              value: "true"
+            - name: GATEWAY_KAFKA_BOOTSTRAP_SERVERS
+              value: {{ required "kafka.bootstrapServers is required when kafka.enabled" .Values.kafka.bootstrapServers | quote }}
+            {{- end }}
+            {{- if eq .Values.provider.mode "openai" }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: real-provider
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.provider.openai.apiKeySecret.name }}
+                  key: {{ .Values.provider.openai.apiKeySecret.key }}
+            {{- end }}
+            {{- range $name, $value := .Values.extraEnv }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: management}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          lifecycle:
+            preStop:
+              # The image has no shell, so the kubelet's own sleep action (Kubernetes 1.30+), not an exec.
+              sleep:
+                seconds: {{ .Values.shutdown.preStopSleepSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # The root filesystem is read-only; Tomcat and the JVM write temporary files here only.
+            - name: tmp
+              mountPath: /tmp
+            {{- if not .Values.jwt.jwkSetUri }}
+            - name: jwt
+              mountPath: /run/jwt
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if not .Values.jwt.jwkSetUri }}
+        - name: jwt
+          configMap:
+            name: {{ .Values.jwt.publicKeyConfigMap.name }}
+            items:
+              - key: {{ .Values.jwt.publicKeyConfigMap.key }}
+                path: public.pem
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        - {{ toYaml . | nindent 10 | trim }}
+          labelSelector:
+            matchLabels:
+              {{- include "ai-gateway.selectorLabels" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}

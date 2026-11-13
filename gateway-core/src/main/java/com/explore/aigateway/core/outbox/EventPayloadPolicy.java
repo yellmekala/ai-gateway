@@ -51,6 +51,7 @@ public final class EventPayloadPolicy {
             Map.entry("providerLatencyMs", INTEGER),
             Map.entry("cacheTier", ENUM_NAME),
             Map.entry("executionCertainty", ENUM_NAME),
+            Map.entry("dataSensitivity", ENUM_NAME),
             // gateway.prompt-lifecycle.v1
             Map.entry("fromVersion", INTEGER),
             Map.entry("toVersion", INTEGER),

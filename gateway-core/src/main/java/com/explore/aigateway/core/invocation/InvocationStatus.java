@@ -15,6 +15,8 @@ public enum InvocationStatus {
     IDEMPOTENT_REPLAY,
     BUDGET_BLOCKED,
     RISK_BLOCKED,
+    /** 13.2: no model cleared for the request's sensitivity level could take it. Never sent to an uncleared one. */
+    SENSITIVITY_BLOCKED,
     NOT_SENT,
     RETRYABLE_FAILURE,
     PROVIDER_CONTRACT_FAILURE,

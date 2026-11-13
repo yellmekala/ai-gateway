@@ -9,6 +9,7 @@ import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.pricing.PriceEntry;
 import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.ProviderId;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.explore.aigateway.core.tokens.TokenEstimator;
 
 import java.time.Instant;
@@ -28,6 +29,11 @@ import java.util.Set;
  * <p>
  * No cost-based ranking. Failover candidates (Phase 4) come from {@link #fallbacksAfter}: later models in
  * the same preference list that are marked fallback-eligible.
+ * <p>
+ * <b>Sensitivity (ADR-20).</b> Every call names the level of the data it carries, and a model is eligible only if it
+ * declares clearance for that level. The check is one more eligibility condition, applied in the same place for the
+ * first choice and for every failover candidate, so failover cannot leave the cleared set. There is deliberately no
+ * overload without a level: a caller must decide.
  */
 public final class ModelRouter {
 
@@ -50,26 +56,32 @@ public final class ModelRouter {
         }
     }
 
-    public RoutedModel route(List<Message> messages, GenerationSettings settings, Instant at) {
-        return route(messages, settings, at, CHAT_ONLY);
+    public RoutedModel route(List<Message> messages, GenerationSettings settings, Instant at,
+                             DataSensitivity level) {
+        return route(messages, settings, at, CHAT_ONLY, level);
     }
 
     /** A streamed call also needs {@link Capability#STREAMING}; a model that cannot stream is not a candidate. */
-    public RoutedModel routeForStream(List<Message> messages, GenerationSettings settings, Instant at) {
-        return route(messages, settings, at, CHAT_AND_STREAMING);
+    public RoutedModel routeForStream(List<Message> messages, GenerationSettings settings, Instant at,
+                                      DataSensitivity level) {
+        return route(messages, settings, at, CHAT_AND_STREAMING, level);
     }
 
     private RoutedModel route(List<Message> messages, GenerationSettings settings, Instant at,
-                              Set<Capability> required) {
+                              Set<Capability> required, DataSensitivity level) {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
-        List<String> reasons = new ArrayList<>();
+        Trace trace = new Trace();
         for (String key : preference) {
-            Optional<RoutedModel> routed = tryRoute(key, messages, s, at, reasons, false, required);
+            Optional<RoutedModel> routed = tryRoute(key, messages, s, at, trace, false, required, level);
             if (routed.isPresent()) {
                 return routed.get();
             }
         }
-        throw new NoEligibleModelException(reasons);
+        // A model that would have served but is not cleared: the refusal is about sensitivity, not availability.
+        if (trace.sensitivityRejected) {
+            throw new SensitivityBlockedException(trace.reasons, level);
+        }
+        throw new NoEligibleModelException(trace.reasons);
     }
 
     /**
@@ -78,7 +90,7 @@ public final class ModelRouter {
      * all: only NOT_SENT and RETRYABLE_FAILURE do, never an unknown outcome (ADR-12).
      */
     public List<RoutedModel> fallbacksAfter(RoutedModel primary, List<Message> messages, GenerationSettings settings,
-                                            Instant at) {
+                                            Instant at, DataSensitivity level) {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
         List<RoutedModel> fallbacks = new ArrayList<>();
         boolean afterPrimary = false;
@@ -88,16 +100,41 @@ public final class ModelRouter {
                 continue;
             }
             if (afterPrimary) {
-                tryRoute(key, messages, s, at, new ArrayList<>(), true, CHAT_ONLY).ifPresent(fallbacks::add);
+                tryRoute(key, messages, s, at, new Trace(), true, CHAT_ONLY, level).ifPresent(fallbacks::add);
             }
         }
         return fallbacks;
     }
 
+    /**
+     * True when a model that could have been a failover target was left out only because it is not cleared for
+     * {@code level}: it passes every other test, and would pass this one at {@link DataSensitivity#PUBLIC}. The
+     * caller uses it to say, after the cleared models failed to send, that the refusal is a sensitivity refusal.
+     */
+    public boolean failoverNarrowedBySensitivity(RoutedModel primary, List<Message> messages,
+                                                 GenerationSettings settings, Instant at, DataSensitivity level) {
+        if (level == DataSensitivity.PUBLIC) {
+            return false;
+        }
+        GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
+        for (String key : preference) {
+            if (key.equals(primary.model().modelKey())) {
+                continue;
+            }
+            boolean atPublic = tryRoute(key, messages, s, at, new Trace(), true, CHAT_ONLY, DataSensitivity.PUBLIC)
+                    .isPresent();
+            if (atPublic && tryRoute(key, messages, s, at, new Trace(), true, CHAT_ONLY, level).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private Optional<RoutedModel> tryRoute(String key, List<Message> messages, GenerationSettings s, Instant at,
-                                           List<String> reasons, boolean asFallback,
-                                           Set<Capability> required) {
-        Optional<Candidate> candidate = candidate(key, at, reasons, required);
+                                           Trace trace, boolean asFallback, Set<Capability> required,
+                                           DataSensitivity level) {
+        List<String> reasons = trace.reasons;
+        Optional<Candidate> candidate = candidate(key, at, trace, required, level);
         if (candidate.isEmpty()) {
             return Optional.empty();
         }
@@ -122,7 +159,7 @@ public final class ModelRouter {
     public List<String> eligibleModels(Instant at) {
         List<String> eligible = new ArrayList<>();
         for (String key : preference) {
-            if (candidate(key, at, new ArrayList<>(), CHAT_ONLY).isPresent()) {
+            if (candidate(key, at, new Trace(), CHAT_ONLY, DataSensitivity.PUBLIC).isPresent()) {
                 eligible.add(key);
             }
         }
@@ -133,7 +170,9 @@ public final class ModelRouter {
         return preference;
     }
 
-    private Optional<Candidate> candidate(String key, Instant at, List<String> reasons, Set<Capability> required) {
+    private Optional<Candidate> candidate(String key, Instant at, Trace trace, Set<Capability> required,
+                                          DataSensitivity level) {
+        List<String> reasons = trace.reasons;
         Optional<ModelDescriptor> found = catalogue.findModel(key);
         if (found.isEmpty()) {
             reasons.add(key + ": not in the catalogue");
@@ -162,11 +201,24 @@ public final class ModelRouter {
             reasons.add(key + ": no price in force for region " + model.region());
             return Optional.empty();
         }
+        // Last on purpose: a model rejected here would have served but for its clearance, which is what makes
+        // the refusal a sensitivity refusal. The same test runs for the first choice and for every failover candidate.
+        if (!model.maxSensitivity().clears(level)) {
+            reasons.add(key + ": not cleared for " + level + " data (declares " + model.maxSensitivity() + ")");
+            trace.sensitivityRejected = true;
+            return Optional.empty();
+        }
         return Optional.of(new Candidate(model, price.get()));
     }
 
     private static String truncate(String reason) {
         return reason.length() <= 256 ? reason : reason.substring(0, 253) + "...";
+    }
+
+    /** The reasons a call collected, and whether any model was left out only for its clearance. */
+    private static final class Trace {
+        final List<String> reasons = new ArrayList<>();
+        boolean sensitivityRejected;
     }
 
     private record Candidate(ModelDescriptor model, PriceEntry price) {

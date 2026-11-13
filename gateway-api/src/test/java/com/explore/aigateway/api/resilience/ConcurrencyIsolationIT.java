@@ -49,6 +49,7 @@ class ConcurrencyIsolationIT extends AbstractApiIT {
     void closeCircuits() {
         guards.breaker("stub-echo").transitionToClosedState();
         guards.breaker("stub-echo-b").transitionToClosedState();
+        guards.breaker("stub-private").transitionToClosedState();
     }
 
     private List<Reply> concurrently(List<String> tenants, String content) throws Exception {
@@ -84,7 +85,7 @@ class ConcurrencyIsolationIT extends AbstractApiIT {
     }
 
     @Test
-    @DisplayName("open circuit on one model: its sibling on the same provider keeps serving; both open is 503")
+    @DisplayName("open circuit on one model: its sibling keeps serving; both public models open is 503; ready until none can serve")
     void openCircuitIsPerModel() {
         guards.breaker("stub-echo").transitionToForcedOpenState();
         String tenant = "tenant-cb-" + UUID.randomUUID();
@@ -97,7 +98,12 @@ class ConcurrencyIsolationIT extends AbstractApiIT {
         assertEquals(503, none.status());
         assertEquals("MODEL_UNAVAILABLE", none.text("code"));
         assertTrue(none.headers().containsKey("retry-after"));
-        assertEquals(503, get("/actuator/health/readiness", null).status());
+        // Still ready: stub-private (13.2) can take RESTRICTED calls, and it is never a failover target for this
+        // PUBLIC call. Readiness means at least one model can take a call, never all (ADR-14).
+        assertEquals(200, get("/actuator/health/readiness", null).status(), "the private model can still serve");
+
+        guards.breaker("stub-private").transitionToForcedOpenState();
+        assertEquals(503, get("/actuator/health/readiness", null).status(), "no model can take a call");
     }
 
     @Test

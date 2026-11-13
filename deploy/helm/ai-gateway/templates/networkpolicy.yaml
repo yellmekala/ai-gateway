@@ -1,0 +1,77 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if not (or .Values.postgres.networkPeer.cidr .Values.postgres.networkPeer.podSelector .Values.postgres.networkPeer.namespaceSelector) }}
+{{- fail "postgres.networkPeer is required with networkPolicy.enabled: an egress rule without a destination would allow every address on the port" }}
+{{- end }}
+{{- if not (or .Values.redis.networkPeer.cidr .Values.redis.networkPeer.podSelector .Values.redis.networkPeer.namespaceSelector) }}
+{{- fail "redis.networkPeer is required with networkPolicy.enabled" }}
+{{- end }}
+{{- if and .Values.kafka.enabled (not (or .Values.kafka.networkPeer.cidr .Values.kafka.networkPeer.podSelector .Values.kafka.networkPeer.namespaceSelector)) }}
+{{- fail "kafka.networkPeer is required with kafka.enabled and networkPolicy.enabled" }}
+{{- end }}
+{{- if and (eq .Values.provider.mode "openai") (not .Values.provider.egressCidrs) }}
+{{- fail "provider.egressCidrs is required with provider.mode=openai and networkPolicy.enabled" }}
+{{- end }}
+# Deny by default in both directions for the gateway's pods, then allow exactly: callers to the API port, scrapers to
+# the management port, and egress to DNS, Postgres, Redis, Kafka (when on) and the provider allow-list.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-gateway.fullname" . }}
+  labels:
+    {{- include "ai-gateway.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-gateway.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- with .Values.networkPolicy.ingressFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {port: http, protocol: TCP}
+    {{- end }}
+    {{- with .Values.networkPolicy.metricsFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {port: management, protocol: TCP}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.dns.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.dns.podLabels | nindent 14 }}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        {{- include "ai-gateway.peer" .Values.postgres.networkPeer | nindent 8 }}
+      ports:
+        - {port: {{ .Values.postgres.port }}, protocol: TCP}
+    - to:
+        {{- include "ai-gateway.peer" .Values.redis.networkPeer | nindent 8 }}
+      ports:
+        - {port: {{ .Values.redis.budget.port }}, protocol: TCP}
+        {{- if ne (int .Values.redis.cache.port) (int .Values.redis.budget.port) }}
+        - {port: {{ .Values.redis.cache.port }}, protocol: TCP}
+        {{- end }}
+    {{- if .Values.kafka.enabled }}
+    - to:
+        {{- include "ai-gateway.peer" .Values.kafka.networkPeer | nindent 8 }}
+      ports:
+        - {port: {{ .Values.kafka.port }}, protocol: TCP}
+    {{- end }}
+    {{- with .Values.provider.egressCidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - {port: {{ $.Values.provider.egressPort }}, protocol: TCP}
+    {{- end }}
+{{- end }}

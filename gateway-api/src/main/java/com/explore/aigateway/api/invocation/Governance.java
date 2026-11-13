@@ -11,6 +11,7 @@ import com.explore.aigateway.core.cache.SemanticCachePolicy;
 import com.explore.aigateway.core.concurrency.TenantConcurrencyLimiter;
 import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
 import com.explore.aigateway.core.security.RequestScreen;
+import com.explore.aigateway.core.sensitivity.SensitivityClassifier;
 import com.explore.aigateway.core.security.SecurityAuditStore;
 
 import java.time.Duration;
@@ -33,7 +34,8 @@ public record Governance(BudgetGate budget,
                          RequestScreen screen,
                          TenantRateLimiter rateLimiter,
                          SecurityAuditStore securityAudit,
-                         GatewayProperties.Streaming streaming) {
+                         GatewayProperties.Streaming streaming,
+                         SensitivityClassifier sensitivity) {
 
     public Governance {
         Objects.requireNonNull(budget, "budget");
@@ -50,5 +52,6 @@ public record Governance(BudgetGate budget,
         Objects.requireNonNull(rateLimiter, "rateLimiter");
         Objects.requireNonNull(securityAudit, "securityAudit");
         Objects.requireNonNull(streaming, "streaming");
+        Objects.requireNonNull(sensitivity, "sensitivity");
     }
 }

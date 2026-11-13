@@ -1922,6 +1922,79 @@ Two tests failed once in full builds and passed alone and on rerun (`PayloadLeak
 
 **Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
 
+### 13.2 Routing by data sensitivity (real capture)
+
+Every request gets a level, `PUBLIC`, `INTERNAL` or `RESTRICTED`, from the masking counts (card, IBAN, national ids → `RESTRICTED`; email, phone → `INTERNAL`) and an optional
+per-tenant minimum that can only raise it. Each catalogue model declares `max_sensitivity` (V11, default `INTERNAL`). The router keeps only models cleared for the level, before ranking
+and for failover. The level is part of the exact and semantic cache identity; `RESTRICTED` never reads or writes the semantic cache. When no cleared model can serve it the answer is
+422 `SENSITIVITY_BLOCKED`, one ledger row, reservation released, key released. Full capture: `docs/evidence/phase13/sensitivity-routing.md` (jar, stub provider, synthetic card number).
+
+```
+sens-0001 | OK                  | stub-echo    | PUBLIC     | first configured model
+sens-0002 | OK                  | stub-private | RESTRICTED | first eligible configured model (stub-echo: not cleared for RESTRICTED data (declares INTERNAL); ...
+sens-0003 | OK                  | stub-echo    | INTERNAL   | first configured model            <- an email address
+sens-0004 | SENSITIVITY_BLOCKED | stub-private | RESTRICTED | no cleared model could send: connection failed ...   <- private model made to fail; HTTP 422
+sens-0004 | OK                  | stub-private | RESTRICTED | (same key, private model back: processed, not replayed as a refusal)
+rows containing "4111": ledger 0, outbox 0
+gateway_invocations_total{model="stub-private",sensitivity="RESTRICTED",status="SENSITIVITY_BLOCKED",...} 1.0
+```
+
+**Release-blocking test.** `RestrictedNeverReachesPublicModelIT` forces the private model's breaker open (and, in another case, every breaker) and counts calls at each public model's
+Resilience4j guard: zero, before and after, with one `SENSITIVITY_BLOCKED` row and a `RELEASED` reservation. Control cases prove the counters count. A stream is held to the same rule.
+
+**Honest scope.** The level is only as good as the pattern detectors. Free-form confidential text, names and addresses are `PUBLIC` unless a tenant minimum raises it. "Cleared" is a
+catalogue declaration, not a check of where a model is hosted. `stub-private` is a stand-in for a model inside the network boundary.
+
+**Interview takeaway.** "The rule that matters is on the failure path: when the cleared model is down, the gateway refuses rather than fails over, and I proved it by counting calls at
+the public models' circuit breakers, not by reading the code. Making the private model a possible failover target for public calls would have broken that, so it is not one."
+
+### Defects found in 13.2
+
+`BUGS.md` #48 (a readiness assertion that assumed two models) and #49 (a sensitivity refusal reported as a plain `NOT_SENT`). Full `gateway-api` run: 84 unit + 177 IT green after the fix.
+
+**Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
+
+### 13.3 Measured load test (real capture)
+
+`perf/` is a Gatling (Java DSL) project outside the gateway reactor. `perf/run.sh` brings up the compose stack on the stub provider under its own project name, runs five scenarios (exact cache hit, stub miss, budget block, sensitivity block, streaming) at 12 keep-alive connections each, once with virtual threads on and once off, counts the ledger rows for the run window, and removes its containers. `python3 -I perf/summarize.py docs/evidence/load-test` turns Gatling's report table and the ledger counts into the tables in `docs/evidence/LOAD_TEST.md`.
+
+```
+virtual threads on : 36,003 requests, 0 failed, ledger rows 36,003 (per scenario equal), p50 106 ms, p95 430 ms, p99 626 ms
+virtual threads off: 32,826 requests, 0 failed, ledger rows 32,826 (per scenario equal), p50 142 ms, p95 375 ms, p99 489 ms
+```
+
+One run each, on a laptop that also runs the load generator, with a stub that answers in 50 ms. The report states that it shows no difference worth claiming between the two settings. No cost figure: the stub has no price.
+
+**Interview takeaway.** "I reconciled the load generator's request count with the ledger's row count, and that caught two things before I published anything: my first run's failures were all `Connection refused` from Docker's loopback proxy because every request opened a connection, and a few plain requests were refused as RESTRICTED because a random UUID in the prompt looked like a card number. A load number that is not tied back to the system of record is a guess."
+
+### Defects found in 13.3
+
+`BUGS.md` #50 (a digit run that passes Luhn, such as part of a UUID, is treated as a card number). The first load-test run's figures were discarded for the connection reason above; they are not published.
+
+**Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
+
+### 13.4 Kubernetes reference manifests (real capture)
+
+`deploy/helm/ai-gateway` (Deployment, Service, ServiceAccount, HPA, PDB, NetworkPolicy), with `deploy/helm/ai-gateway/README.md` stating what each object does and the limits. CI job `helm` runs `helm lint --strict` and `kubeconform -strict` on the CI values and the kind values. `deploy/helm/kind/verify.sh` creates a kind cluster, deploys throwaway Postgres and Redis as stand-ins for the external ones, installs the chart, and checks four things. Output: `docs/evidence/phase13/kind/`.
+
+```
+1. release ready after 28s; ready replicas 2/2; securityContext {"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+2. port-forward call: HTTP 200; ledger rows for the tenant: 1        (OK | stub-echo | PUBLIC | EXECUTED)
+3. rolling restart under load, rollout complete after 58s: calls sent 127, 200 127, other 0; ledger rows 127 (OK 127)
+4. caller without the client label: HTTP 000 (no connection)
+PASS: all four checks
+```
+
+**Honest scope.** Reference manifests, verified on kind: a one-node cluster, so node failure, multi-zone spread and a real CNI are not exercised. The HPA is validated by `kubeconform` but not exercised (kind has no metrics-server). The rolling-restart check uses one client sending one call at a time; it shows no completed call was dropped, not that a 90-second call survives a restart (the `preStop` and grace values are set for it, and not tested at that length). NetworkPolicy works on addresses: the provider CIDRs must be supplied.
+
+**Interview takeaway.** "The rollout had `maxUnavailable: 0`, a `preStop` sleep so endpoint removal reaches the proxies first, and a termination grace longer than the longest call. I checked it by running a client through the rollout and matching its 127 successes to 127 ledger rows."
+
+### Defects found in 13.4
+
+Two script defects on the first `kind` run, not in the chart: `MSYS_NO_PATHCONV=1` left the Git-Bash path in `KUBECONFIG` so the native `kubectl` found no cluster, and `kind load docker-image` failed on Docker Desktop's containerd image store (single-platform `docker save` plus `kind load image-archive` works). Both are fixed in `verify.sh` and noted in the dependency rationale.
+
+**Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
+
 ### Phase 12 pointer
 
 The incident-triage agent lives in `D:\Dev\ops-agent` (ADR-18). Its evidence: `docs/evidence/live-triage.md` there and the tracker's Phase 12 table here.

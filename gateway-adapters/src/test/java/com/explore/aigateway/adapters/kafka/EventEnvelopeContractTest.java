@@ -9,6 +9,7 @@ import com.explore.aigateway.core.ledger.RetentionClass;
 import com.explore.aigateway.core.outbox.EventPayloadPolicy;
 import com.explore.aigateway.core.outbox.OutboxEvent;
 import com.explore.aigateway.core.outbox.OutboxEvents;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -44,7 +45,7 @@ class EventEnvelopeContractTest {
                 "9f2c0000000000000000000000000000000000000000000000000000000000aa", "p1", 30, 62, 0,
                 UsageSource.PROVIDER_REPORTED, new BigDecimal("0.00005000"), new BigDecimal("0.00004170"),
                 "openai-2026-09", "us", 41, 7245, "L2", ExecutionCertainty.EXECUTED, null, RetentionClass.STANDARD,
-                Instant.parse("2026-11-10T09:15:30.123Z"));
+                Instant.parse("2026-11-10T09:15:30.123Z"), null, DataSensitivity.INTERNAL);
         OutboxEvent built = OutboxEvents.callRecorded(entry);
         OutboxEvent event = new OutboxEvent(UUID.fromString("5f6c0c1e-6c8a-4a3c-9b3e-2d4f1a7b8c90"), built.tenantId(),
                 built.aggregateType(), built.aggregateId(), built.topic(), built.eventType(), built.schemaVersion(),

@@ -103,7 +103,7 @@ flowchart TD
     elig -- insufficient --> led
     elig -- ok --> cache{Cache<br/>exact → semantic}
     cache -- hit, no reservation --> led
-    cache -- miss --> route{Route<br/>capability · residency · limits}
+    cache -- miss --> route{Route<br/>capability · residency · limits · sensitivity clearance}
     route -- none eligible --> led
     route -- selected --> res[RESERVE<br/>Postgres FOR UPDATE → commit]
     res --> proj{Project to Redis}

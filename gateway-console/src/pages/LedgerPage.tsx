@@ -5,7 +5,7 @@ import { int, shortId, time, usd } from '../format';
 
 /** Highlights for the outcomes an operator must be able to find: blocked, cached, unknown. */
 const GROUPS: Record<string, string[]> = {
-  Blocked: ['BUDGET_BLOCKED', 'RISK_BLOCKED'],
+  Blocked: ['BUDGET_BLOCKED', 'RISK_BLOCKED', 'SENSITIVITY_BLOCKED'],
   Cached: ['CACHE_HIT_EXACT', 'CACHE_HIT_SEMANTIC'],
   Unknown: ['UNKNOWN_OUTCOME', 'PARTIAL_STREAM'],
 };

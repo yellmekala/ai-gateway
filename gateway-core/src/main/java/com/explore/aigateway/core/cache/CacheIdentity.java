@@ -5,6 +5,7 @@ import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -22,6 +23,10 @@ import java.util.Objects;
  * Response schema, tool definitions, safety settings and locale are not accepted by the API yet.
  * They are here, always null for now, so the day one of them is accepted it is already in the key.
  * Tool definitions will stay null: tool calling is out of scope.
+ * <p>
+ * {@code sensitivity} (ADR-20) is the level the request was classified at. It is in the key so an entry stored for
+ * {@code PUBLIC} data is never found by a {@code RESTRICTED} request, and the other way round; it also enters the
+ * semantic cache context digest, which that query already filters on inside the SQL.
  */
 public record CacheIdentity(String tenantId,
                             String modelKey,
@@ -39,7 +44,8 @@ public record CacheIdentity(String tenantId,
                             String toolDefinitionsDigest,
                             String safetySettings,
                             String locale,
-                            String policyVersion) {
+                            String policyVersion,
+                            DataSensitivity sensitivity) {
 
     public CacheIdentity {
         Objects.requireNonNull(tenantId, "tenantId");
@@ -47,11 +53,13 @@ public record CacheIdentity(String tenantId,
         Objects.requireNonNull(taskClass, "taskClass");
         Objects.requireNonNull(messagesDigest, "messagesDigest");
         Objects.requireNonNull(policyVersion, "policyVersion");
+        Objects.requireNonNull(sensitivity, "sensitivity");
         stopSequences = stopSequences == null ? List.of() : List.copyOf(stopSequences);
     }
 
-    public static CacheIdentity of(String tenantId, NormalizedCompletionRequest request, String policyVersion) {
-        return of(tenantId, request, request.messages(), policyVersion);
+    public static CacheIdentity of(String tenantId, NormalizedCompletionRequest request, String policyVersion,
+                                   DataSensitivity sensitivity) {
+        return of(tenantId, request, request.messages(), policyVersion, sensitivity);
     }
 
     /**
@@ -60,17 +68,17 @@ public record CacheIdentity(String tenantId,
      * earlier turns, model, settings or prompt version.
      */
     public static CacheIdentity semanticContext(String tenantId, NormalizedCompletionRequest request,
-                                                String policyVersion) {
+                                                String policyVersion, DataSensitivity sensitivity) {
         List<Message> messages = request.messages();
-        return of(tenantId, request, messages.subList(0, messages.size() - 1), policyVersion);
+        return of(tenantId, request, messages.subList(0, messages.size() - 1), policyVersion, sensitivity);
     }
 
     private static CacheIdentity of(String tenantId, NormalizedCompletionRequest request, List<Message> messages,
-                                    String policyVersion) {
+                                    String policyVersion, DataSensitivity sensitivity) {
         GenerationSettings s = request.settings();
         return new CacheIdentity(tenantId, request.modelKey(), request.taskClass(), request.promptId(),
                 request.promptVersion(), request.resolvedPromptChecksum(), digest(messages), s.temperature(), s.topP(),
-                s.maxOutputTokens(), s.stopSequences(), s.seed(), null, null, null, null, policyVersion);
+                s.maxOutputTokens(), s.stopSequences(), s.seed(), null, null, null, null, policyVersion, sensitivity);
     }
 
     static String digest(List<Message> messages) {

@@ -338,7 +338,7 @@ any copy.
 a cross-tenant negative test. It is not a backup and not an audit source of truth; Postgres stays
 authoritative (ADR-11).
 
-## ADR-20 — Data-sensitivity routing refuses rather than downgrades (PROPOSED)
+## ADR-20 — Data-sensitivity routing refuses rather than downgrades (ACCEPTED, built in 13.2)
 
 **Decision.** Each request is given a level (`PUBLIC`, `INTERNAL`, `RESTRICTED`) by a pure core function of the
 Phase 5 detection summary (types and counts) and tenant policy. Each catalogue model declares `max_sensitivity`.
@@ -354,6 +354,11 @@ the decision is about eligibility, which is core policy (ADR-6, ADR-17). The cac
 Classification inherits the detectors' blind spots, so free-form confidential text is `PUBLIC` unless policy
 raises the minimum. One more ledger status, one more catalogue column, a level in the cache key and no semantic
 cache for `RESTRICTED`. The level is recorded; matched values never are.
+
+**As built (13.2).** The level enters the semantic cache through the context digest the vector query already
+filters on, not a new column. A cleared model that fails before sending, leaving only uncleared candidates, is
+also refused as `SENSITIVITY_BLOCKED`. Evidence: `RestrictedNeverReachesPublicModelIT` (release-blocking) counts
+calls at each public model's circuit breaker and finds none. See TDD §15.9 "As built".
 
 ## ADR-21 — A shared rate limiter falls back to the local bucket (PROPOSED)
 
@@ -519,7 +524,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "A budget can never be exceeded" | Under `HARD_STOP` a reservation is granted only if the worst case fits, so completed calls stay within the limit. An unknown outcome is held and later settled at its estimate; what the provider really billed for it is never learned. Windows are fixed, so spend can approach two windows' worth across a boundary. `ALERT_ONLY` does not block at all |
 | "The semantic cache saves N%" or any hit rate | No hit rate is measured on real traffic. The HNSW sweep uses a synthetic corpus embedded by the real model; it measures index recall and latency, not business savings |
 | "Tenant-isolated cache, so safe for any task" | The tenant filter is inside the query and tested, but similarity is not identity. Classification, extraction and reasoning are refused in code (ADR-5) |
-| "Sensitive data never leaves the boundary" (proposed, ADR-20) | Requests with detected structured identifiers are routed only to models declared for their level, including on failover and from the cache, and refused otherwise. Free-form confidential text is not detected and is classed `PUBLIC` unless tenant policy raises the minimum. "Cleared" is a catalogue declaration, not a verification of the model's hosting |
+| "Sensitive data never leaves the boundary" (built in 13.2, ADR-20) | Requests with detected structured identifiers are routed only to models declared for their level, including on failover and from the cache, and refused otherwise. Free-form confidential text is not detected and is classed `PUBLIC` unless tenant policy raises the minimum. "Cleared" is a catalogue declaration, not a verification of the model's hosting |
 | Any cost or latency figure | Nothing published until measured in this repository, from its own ledger rows, on stated hardware. |
 | The sibling project's measured savings | Attributed to that project, and left there. |
 

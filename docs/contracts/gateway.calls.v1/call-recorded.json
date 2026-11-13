@@ -28,6 +28,7 @@
     "gatewayLatencyMs" : 41,
     "providerLatencyMs" : 7245,
     "cacheTier" : "L2",
-    "executionCertainty" : "EXECUTED"
+    "executionCertainty" : "EXECUTED",
+    "dataSensitivity" : "INTERNAL"
   }
 }

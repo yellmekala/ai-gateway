@@ -1,0 +1,141 @@
+# ai-gateway reference manifests (plan 13.4). Every value that names a credential names a Kubernetes Secret and a
+# key in it; the chart never holds a credential value. Postgres, Redis and Kafka are external and named here.
+
+replicaCount: 2
+
+image:
+  # The distroless image from gateway-api/Dockerfile (non-root, no shell). Pin by digest in a real deployment.
+  repository: ai-gateway
+  tag: local
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  # The gateway calls no Kubernetes API.
+  automountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+  # Metrics and probes. Not exposed through the Service unless a scraper needs it; see metrics.serviceMonitorPort.
+  managementPort: 9464
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 768Mi
+  limits:
+    # No CPU limit by default would let one replica starve its node; a limit throttles instead. Stated, not tuned.
+    cpu: "2"
+    memory: 1Gi
+
+# Shutdown is aligned with the longest thing in flight. Spring's graceful shutdown waits up to
+# shutdownPhaseSeconds for open requests (a non-streamed call can take call-deadline, 90 s; a stream at most
+# streaming.max-duration, 75 s). preStop first waits for the endpoint removal to reach every proxy, so no new
+# request is routed to a stopping pod. terminationGracePeriodSeconds covers both plus a margin.
+shutdown:
+  preStopSleepSeconds: 10
+  shutdownPhaseSeconds: 95
+  terminationGracePeriodSeconds: 115
+
+probes:
+  # The gateway's separate probes (Phase 4): liveness is the process only; readiness is the database, at least one
+  # model and the budget projection. A dependency outage takes a replica out of rotation, it does not restart it.
+  startup:
+    periodSeconds: 5
+    failureThreshold: 36
+  liveness:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 2
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# External dependencies. Hosts and ports are also what the NetworkPolicy allows egress to.
+postgres:
+  host: postgres.example.internal
+  port: 5432
+  database: gateway
+  user: gateway
+  passwordSecret: {name: ai-gateway-db, key: password}
+  # Egress destination for the NetworkPolicy: a CIDR (e.g. a managed database's subnet) or a pod/namespace selector.
+  networkPeer: {}
+
+redis:
+  budget: {host: redis-budget.example.internal, port: 6379}
+  cache: {host: redis-cache.example.internal, port: 6379}
+  networkPeer: {}
+
+kafka:
+  # Off: the outbox keeps its rows until a relay publishes them. On: the relay publishes to these brokers.
+  enabled: false
+  bootstrapServers: ""
+  port: 9092
+  networkPeer: {}
+
+jwt:
+  issuer: https://issuer.example.internal
+  audience: ai-gateway
+  # One of the two. A JWK set URI is the production form; a public key in an existing ConfigMap is for local runs.
+  jwkSetUri: ""
+  publicKeyConfigMap: {name: "", key: public.pem}
+
+cache:
+  # 32 bytes, base64. One value for every replica, or an entry written by one is unreadable to another.
+  encryptionKeySecret: {name: ai-gateway-cache, key: key}
+
+provider:
+  # stub: the built-in stub provider, no key, no egress beyond the dependencies.
+  # openai: the real-provider profile; the key comes from the Secret below and egress is the allow-list.
+  mode: stub
+  openai:
+    apiKeySecret: {name: ai-gateway-openai, key: api-key}
+  # Provider endpoints the gateway may reach. NetworkPolicy works on addresses, not names: list the CIDRs the
+  # provider publishes, or use an egress proxy. The gateway's own allow-list (gateway.egress.allowed-hosts) still
+  # checks the host name.
+  egressCidrs: []
+  egressPort: 443
+
+# The DNS service the pods resolve names through (kube-dns in kube-system on most clusters).
+dns:
+  namespace: kube-system
+  podLabels: {k8s-app: kube-dns}
+
+networkPolicy:
+  enabled: true
+  # Who may call the API port. Empty means nobody from outside the namespace's own allowed clients.
+  ingressFrom:
+    - podSelector:
+        matchLabels: {ai-gateway-client: "true"}
+  # Who may scrape metrics and probe the management port (the kubelet's probes are not subject to it).
+  metricsFrom: []
+
+# Extra, non-secret settings passed as environment variables, e.g. GATEWAY_CONSOLE_ORIGINS.
+extraEnv: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway

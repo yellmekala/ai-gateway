@@ -22,7 +22,8 @@ import java.util.regex.Pattern;
  * writes exactly one row, so every invocation is counted once, whichever path it took, and a call that rolled back
  * is not counted at all. The counters can be checked against the ledger ({@code MetricLedgerAgreementIT}).
  * <p>
- * <strong>Labels: {@code provider}, {@code model}, {@code status}, {@code task_class}. Nothing else.</strong> Never a
+ * <strong>Labels: {@code provider}, {@code model}, {@code status}, {@code task_class}, and on the invocation counter
+ * {@code sensitivity} (an enum). Nothing else.</strong> Never a
  * tenant, a subject, a request or correlation id, a prompt id or any text: per-tenant detail is in the ledger and the
  * rollups, read on demand (TDD section 10). Provider, status and task class are enums. The model comes from the
  * catalogue and passes through a {@link BoundedLabel}, so its cardinality has a ceiling whatever the catalogue holds.
@@ -81,7 +82,10 @@ public class InvocationMetrics implements LedgerCommitListener, StreamTimings {
         Tags tags = Tags.of("provider", provider, "model", model, "status", row.status().name(),
                 "task_class", taskClass);
 
-        meters.counter(INVOCATIONS, tags).increment();
+        // 13.2: the invocation counter also carries the sensitivity level, three enum values and "none" for a row
+        // written before the request was classified. The level, never what was detected.
+        meters.counter(INVOCATIONS, tags.and("sensitivity",
+                row.dataSensitivity() == null ? NONE : row.dataSensitivity().name())).increment();
         timer(DURATION, "Gateway time for one governed invocation, from admission to the ledger row", tags)
                 .record(row.gatewayLatencyMs(), TimeUnit.MILLISECONDS);
         if (row.providerLatencyMs() != null) {

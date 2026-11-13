@@ -58,6 +58,7 @@ public final class CacheKeys {
                 .field(id.safetySettings())
                 .field(id.locale())
                 .field(id.policyVersion())
+                .field(id.sensitivity().name())
                 .hex();
     }
 

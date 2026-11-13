@@ -380,6 +380,7 @@ whose fate nobody observed.
 | `IDEMPOTENT_REPLAY` | Flow 5 | none taken | No |
 | `BUDGET_BLOCKED` | Flow 2 | none taken | No |
 | `RISK_BLOCKED` | Flow 1 (screening) | none taken | No |
+| `SENSITIVITY_BLOCKED` | Flow 1 (routing), and Flow 4 when every cleared model failed before a send | none taken, or `RELEASED` | No |
 | `NOT_SENT` | Flow 4 | `RELEASED` | No |
 | `RETRYABLE_FAILURE` (exhausted) | Flow 4 | `RELEASED` | No |
 | `PROVIDER_CONTRACT_FAILURE` | Flow 4 | `SETTLED` at actual | Yes |
@@ -398,6 +399,15 @@ is left.
 `RISK_BLOCKED` is written after the key is claimed and before any model is chosen: no budget step, no cache
 lookup and no reservation run, the row has no model, and the key is released so a resubmission is screened again
 instead of replaying as a success. The response is 422 `RISK_BLOCKED` and does not echo the request.
+
+`SENSITIVITY_BLOCKED` (13.2, ADR-20) has two refusal points. At routing: the request was classified from what the
+detectors found, no model in the catalogue is cleared for that level, so no reservation is taken and no cache lookup
+runs; the row has no model. After a failed send: a cleared model could not send (breaker open, bulkhead full, no
+connection) and a model that would have served was left out only because it is not cleared, so the reservation is
+released and the request is refused rather than failed over to it. A failure after a send keeps its own status. The row
+records the level, never what was detected. The key is released and the response is 422 `SENSITIVITY_BLOCKED`, with no
+echo of the request. Free-form confidential text has no structure for a detector to find, so it is classed `PUBLIC`
+unless the tenant's minimum is higher.
 
 **Refusals that are not invocations.** `RATE_LIMITED` (429), `REQUEST_TOO_LARGE` (413), a bad token (401), a
 wrong role (403) and a validation error (400) happen before a key is claimed. They write no ledger row, by

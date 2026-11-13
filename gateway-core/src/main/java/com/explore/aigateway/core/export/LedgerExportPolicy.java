@@ -65,6 +65,7 @@ public final class LedgerExportPolicy {
             new Field("gatewayLatencyMs", "gateway_latency_ms", INTEGER),
             new Field("providerLatencyMs", "provider_latency_ms", INTEGER),
             new Field("firstTokenMs", "first_token_ms", INTEGER),
+            new Field("dataSensitivity", "data_sensitivity", ENUM_NAME),
             new Field("cacheTier", "cache_tier", ENUM_NAME),
             new Field("executionCertainty", "execution_certainty", ENUM_NAME),
             new Field("retentionClass", "retention_class", ENUM_NAME));

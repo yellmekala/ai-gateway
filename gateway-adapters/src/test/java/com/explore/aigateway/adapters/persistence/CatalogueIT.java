@@ -7,6 +7,7 @@ import com.explore.aigateway.core.catalogue.ModelLifecycle;
 import com.explore.aigateway.core.pricing.PriceEntry;
 import com.explore.aigateway.core.provider.Capability;
 import com.explore.aigateway.core.provider.ProviderId;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -21,6 +22,7 @@ import java.sql.Statement;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -84,6 +86,19 @@ class CatalogueIT extends AbstractIT {
                 () -> exec("UPDATE price_entry SET input_per_1k = 0 WHERE model_key = 'openai-gpt-4o-mini'"));
         assertTrue(update.getMessage().contains("immutable"));
         assertThrows(SQLException.class, () -> exec("DELETE FROM price_entry WHERE model_key = 'stub-echo'"));
+    }
+
+    @Test
+    @DisplayName("clearance (13.2): existing models are INTERNAL, only stub-private is RESTRICTED, a bad level is refused")
+    void clearanceIsReadBack() {
+        assertEquals(DataSensitivity.INTERNAL, catalogue.findModel("stub-echo").orElseThrow().maxSensitivity());
+        assertEquals(DataSensitivity.INTERNAL, catalogue.findModel("openai-gpt-4o-mini").orElseThrow().maxSensitivity());
+        ModelDescriptor privateModel = catalogue.findModel("stub-private").orElseThrow();
+        assertEquals(DataSensitivity.RESTRICTED, privateModel.maxSensitivity());
+        assertFalse(privateModel.fallbackEligible(), "a PUBLIC call must not fail over onto the private model");
+        assertTrue(catalogue.priceInForce("stub-private", "local", Instant.now()).isPresent());
+        assertThrows(SQLException.class, () -> exec(
+                "UPDATE model_descriptor SET max_sensitivity = 'SECRET' WHERE model_key = 'stub-echo'"));
     }
 
     @Test

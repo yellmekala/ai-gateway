@@ -29,7 +29,7 @@ tr.clickable:hover { background: #f2f6ff; }
 .status { padding: 1px 6px; border-radius: 3px; background: #eef1f6; font-size: 12px; }
 .s-OK, .s-FALLBACK_OK, .p-ACTIVE { background: #e2f4e8; }
 .s-CACHE_HIT_EXACT, .s-CACHE_HIT_SEMANTIC, .s-IDEMPOTENT_REPLAY { background: #e3ecfd; }
-.s-BUDGET_BLOCKED, .s-RISK_BLOCKED { background: #fde9d9; }
+.s-BUDGET_BLOCKED, .s-RISK_BLOCKED, .s-SENSITIVITY_BLOCKED { background: #fde9d9; }
 .s-UNKNOWN_OUTCOME, .s-PARTIAL_STREAM, .s-GOVERNANCE_UNAVAILABLE { background: #fbe0e0; }
 .inline { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; padding: 0; }
 .list { list-style: none; padding: 0; }

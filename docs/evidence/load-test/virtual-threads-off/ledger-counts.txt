@@ -1,0 +1,11 @@
+     scenario      |       status        | ledger_rows 
+-------------------+---------------------+-------------
+ budget-block      | BUDGET_BLOCKED      |        6883
+ cache-hit         | CACHE_HIT_EXACT     |        9485
+ cache-hit         | OK                  |           4
+ sensitivity-block | SENSITIVITY_BLOCKED |        9031
+ streaming         | OK                  |        3730
+ stub-miss         | OK                  |        3693
+(6 rows)
+
+window: 2026-11-13 09:01:36.710317+00 .. 2026-11-13 09:03:45.972145+00

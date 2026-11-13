@@ -12,6 +12,7 @@ import org.springframework.validation.annotation.Validated;
 
 import com.explore.aigateway.core.budget.Enforcement;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -39,6 +40,7 @@ public record GatewayProperties(@NotBlank String policyVersion,
                                 @Valid @NotNull Cache cache,
                                 @Valid @NotNull Resilience resilience,
                                 @Valid @NotNull Risk risk,
+                                @Valid Sensitivity sensitivity,
                                 @Valid @NotNull RateLimit rateLimit,
                                 @Valid @NotNull Limits limits,
                                 @Valid @NotNull Egress egress,
@@ -177,6 +179,14 @@ public record GatewayProperties(@NotBlank String policyVersion,
 
         public record Thresholds(@NotNull BigDecimal annotateAt, @NotNull BigDecimal blockAt) {
         }
+    }
+
+    /**
+     * Data-sensitivity routing (13.2, ADR-20). {@code defaultMinimum} is the lowest level any request gets;
+     * {@code tenants} raises it for a tenant. A minimum only ever raises what the detectors found. Omitted means
+     * PUBLIC for everyone, so a request is RESTRICTED only if a detector says so.
+     */
+    public record Sensitivity(DataSensitivity defaultMinimum, Map<String, DataSensitivity> tenants) {
     }
 
     /** Requests per second and burst, per tenant and per replica, independent of the budget. */

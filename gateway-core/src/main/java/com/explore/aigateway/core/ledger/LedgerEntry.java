@@ -4,6 +4,7 @@ import com.explore.aigateway.core.invocation.ExecutionCertainty;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.invocation.UsageSource;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -47,7 +48,8 @@ public record LedgerEntry(UUID id,
                           UUID reservationId,
                           RetentionClass retentionClass,
                           Instant createdAt,
-                          Integer firstTokenMs) {
+                          Integer firstTokenMs,
+                          DataSensitivity dataSensitivity) {
 
     public LedgerEntry {
         Objects.requireNonNull(id, "id");
@@ -88,6 +90,22 @@ public record LedgerEntry(UUID id,
                 routingReason, fallback, promptId, promptVersion, resolvedPromptHash, policyVersion, inputTokens,
                 outputTokens, cachedInputTokens, usageSource, estimatedCostUsd, actualCostUsd, pricingVersion, region,
                 gatewayLatencyMs, providerLatencyMs, cacheTier, executionCertainty, reservationId, retentionClass,
-                createdAt, null);
+                createdAt, null, null);
+    }
+
+    /** The thirty-one-argument form, from before the sensitivity level (13.2): the level is not recorded. */
+    public LedgerEntry(UUID id, String tenantId, String subject, UUID correlationId, String idempotencyKey,
+                       TaskClass taskClass, InvocationStatus status, String modelKey, String provider,
+                       String routingReason, boolean fallback, String promptId, Integer promptVersion,
+                       String resolvedPromptHash, String policyVersion, Integer inputTokens, Integer outputTokens,
+                       Integer cachedInputTokens, UsageSource usageSource, BigDecimal estimatedCostUsd,
+                       BigDecimal actualCostUsd, String pricingVersion, String region, int gatewayLatencyMs,
+                       Integer providerLatencyMs, String cacheTier, ExecutionCertainty executionCertainty,
+                       UUID reservationId, RetentionClass retentionClass, Instant createdAt, Integer firstTokenMs) {
+        this(id, tenantId, subject, correlationId, idempotencyKey, taskClass, status, modelKey, provider,
+                routingReason, fallback, promptId, promptVersion, resolvedPromptHash, policyVersion, inputTokens,
+                outputTokens, cachedInputTokens, usageSource, estimatedCostUsd, actualCostUsd, pricingVersion, region,
+                gatewayLatencyMs, providerLatencyMs, cacheTier, executionCertainty, reservationId, retentionClass,
+                createdAt, firstTokenMs, null);
     }
 }

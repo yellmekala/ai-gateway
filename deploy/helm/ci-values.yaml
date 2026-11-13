@@ -1,0 +1,29 @@
+# Values for `helm lint` and `helm template | kubeconform` in CI (plan 13.4). Every external name is an example; the
+# Secrets and the ConfigMap they point at are not created by the chart. Exercises the optional branches too (Kafka
+# on, OpenAI mode with provider CIDRs) so kubeconform checks every template path.
+image:
+  repository: ghcr.io/example/ai-gateway
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+postgres:
+  host: gateway-db.example.internal
+  networkPeer: {cidr: 10.20.0.0/24}
+redis:
+  budget: {host: redis-budget.example.internal, port: 6379}
+  cache: {host: redis-cache.example.internal, port: 6380}
+  networkPeer: {cidr: 10.20.1.0/24}
+kafka:
+  enabled: true
+  bootstrapServers: kafka-0.example.internal:9092
+  networkPeer: {cidr: 10.20.2.0/24}
+jwt:
+  jwkSetUri: https://issuer.example.internal/.well-known/jwks.json
+provider:
+  mode: openai
+  # Documentation ranges (RFC 5737), standing in for the provider's published ranges.
+  egressCidrs: [192.0.2.0/24, 198.51.100.0/24]
+networkPolicy:
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+extraEnv:
+  GATEWAY_CONSOLE_ORIGINS: https://console.example.internal

@@ -1,0 +1,15 @@
+NAME                            READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES             SELECTOR
+deployment.apps/gw-ai-gateway   2/2     2            2           28s   gateway      ai-gateway:local   app.kubernetes.io/instance=gw,app.kubernetes.io/name=ai-gateway
+
+NAME                    TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE   SELECTOR
+service/gw-ai-gateway   ClusterIP   10.96.231.136   <none>        8080/TCP   28s   app.kubernetes.io/instance=gw,app.kubernetes.io/name=ai-gateway
+
+NAME                                       MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/gw-ai-gateway   1               N/A               1                     28s
+
+NAME                                            POD-SELECTOR                                                      AGE
+networkpolicy.networking.k8s.io/gw-ai-gateway   app.kubernetes.io/instance=gw,app.kubernetes.io/name=ai-gateway   28s
+
+NAME                           AGE
+serviceaccount/default         31s
+serviceaccount/gw-ai-gateway   28s
