@@ -1,0 +1,230 @@
+# PLATFORM_FACTS
+
+Facts read from code on 2026-11-13 at `8bf83df` (plus 4 uncommitted files under `gateway-eval` and `docs/evidence/phase14`).
+Path prefixes: `api/` = `gateway-api/src/main/java/com/explore/aigateway/api/`, `core/` = `gateway-core/src/main/java/com/explore/aigateway/core/`,
+`mig/` = `gateway-adapters/src/main/resources/db/migration/`, `yml` = `gateway-api/src/main/resources/application.yml`.
+UNVERIFIED = not confirmed in code.
+
+## 1. Endpoints
+
+Roles are JWT `roles` values; Spring adds `ROLE_`. Source: `api/security/SecurityConfig.java`. Unlisted paths: `denyAll`.
+
+| Method | Path | Roles | Source |
+|---|---|---|---|
+| POST | `/api/v1/chat` | GATEWAY_CONSUMER | `api/chat/ChatController.java` |
+| POST | `/api/v1/chat/stream` | GATEWAY_CONSUMER | `api/chat/StreamController.java` |
+| GET | `/api/v1/invocations/{invocationId}` | GATEWAY_CONSUMER, GATEWAY_OPERATOR | `api/ledger/InvocationQueryController.java` |
+| GET | `/api/v1/invocations?from&to&status&limit=50&cursor` | same | same |
+| GET | `/api/v1/usage/rollups?from&to&granularity=HOUR` | same | `api/usage/UsageController.java` |
+| GET | `/api/v1/feed` (SSE: `hello`, `call`) | same | `api/feed/FeedController.java` |
+| GET/PUT | `/api/v1/admin/budgets/{tenantId}` | GATEWAY_OPERATOR | `api/admin/OperatorController.java` |
+| DELETE | `/api/v1/admin/cache/{tenantId}` | GATEWAY_OPERATOR | same |
+| GET | `/api/v1/admin/outbox/backlog`, `/poison?limit` (1–500) | GATEWAY_OPERATOR | `api/admin/OutboxAdminController.java` |
+| POST | `/api/v1/admin/outbox/{eventId}/requeue` | GATEWAY_OPERATOR | same |
+| POST/GET/DELETE | `/api/v1/admin/ledger-exports/{tenantId}` | GATEWAY_OPERATOR | `api/export/LedgerExportController.java` |
+| POST | `/api/v1/prompts` (201 + Location) | PROMPT_OWNER, PROMPT_ADMIN | `api/prompt/PromptController.java` |
+| GET | `/api/v1/prompts`, `/{promptId}/versions`, `/{promptId}/versions/{v}`, `/{promptId}/diff?from&to` | same | same |
+| POST | `/api/v1/prompts/{promptId}/versions/{v}/promote` | same | same |
+| PUT | `/api/v1/prompts/{promptId}/eval-datasets/{datasetVersion}` (201) | same | `api/eval/EvalController.java` |
+| GET | `/api/v1/prompts/{promptId}/eval-datasets`, `/eval-datasets/{dv}`, `/versions/{v}/eval-runs`, `/eval-runs/{runId}/judge` | same | same |
+| POST | `/api/v1/prompts/{promptId}/versions/{v}/evaluate` | same | same |
+| GET | `/actuator/health/**` | public | `SecurityConfig.java` |
+| GET | `/actuator/prometheus` | public, management port only; denied on the API port | same |
+| (aggregator) GET | `/api/v1/usage/rollups`, `/api/v1/admin/dlq`, `/{id}`; POST `/{id}/request-replay`, `/request-discard`, `/approve`, `/reject` | UNVERIFIED (aggregator security not read) | `usage-aggregator/.../aggregator/api/*.java` |
+
+Prompt-role constants: `core/prompt/PromptAuthoringPolicy.java` (`PROMPT_OWNER`, `PROMPT_ADMIN`).
+
+### 1a. POST /api/v1/chat — request (`api/chat/ChatRequest.java`)
+
+Header `Idempotency-Key`: required, 8–128 chars, `[A-Za-z0-9._:-]+` (`ChatController.java`). A missing key returns 400 `MISSING_HEADER`, an invalid one 400 `INVALID_REQUEST`.
+
+| Field | Type | Required | Limits |
+|---|---|---|---|
+| `taskClass` | enum `SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING` (`core/invocation/TaskClass.java`) | yes | — |
+| `messages[]` | list | exactly one of `messages` / `prompt` | 1–50 items |
+| `messages[].role` | enum `SYSTEM, USER, ASSISTANT` (`core/invocation/MessageRole.java`) | yes | — |
+| `messages[].content` | string | yes, not blank | ≤ 32,000 |
+| `settings.temperature` | decimal | no | 0.0–2.0 |
+| `settings.topP` | decimal | no | 0.0–1.0 |
+| `settings.maxOutputTokens` | int | no | 1–32,000 |
+| `settings.stopSequences` | string[] | no | ≤ 4 items, each ≤ 64 |
+| `settings.seed` | long | no | — |
+| `prompt.promptId` | string | if `prompt` | ≤ 128 |
+| `prompt.variables` | map string→string | no | ≤ 32 keys, key ≤ 64, value ≤ 32,000 |
+
+- `settings` together with `prompt` → 400 (`isSettingsOnlyWithMessages`).
+- Unknown JSON fields → 400 `INVALID_REQUEST` (`yml` `fail-on-unknown-properties: true`; `api/error/GatewayExceptionHandler.java`).
+- Body over 262,144 bytes → 413 `REQUEST_TOO_LARGE`, checked before parsing (`api/security/RequestSizeLimitFilter.java`, `yml` `gateway.limits.max-request-bytes`).
+- A header or query parameter named `x-tenant-id`, `x-tenant`, `tenant-id`, `tenant_id`, `tenantid` or `tenant` (any case) → 400 `TENANT_OVERRIDE_REJECTED`, even with a valid token (`api/security/TenantOverrideRejectionFilter.java`).
+
+### 1b. POST /api/v1/chat — 200 response (`api/chat/ChatResponse.java`)
+
+Header `X-Correlation-Id`. Body (null fields omitted): `invocationId` (UUID), `correlationId` (UUID), `status` (InvocationStatus),
+`output` (string), `usage {inputTokens, outputTokens, source: PROVIDER_REPORTED|ESTIMATED}`, `replayOf` (UUID), `cache` (string tier), `risk` (string action).
+The response has no sensitivity level and no model key.
+
+`InvocationStatus` (`core/invocation/InvocationStatus.java`): `OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTENT_REPLAY, BUDGET_BLOCKED, RISK_BLOCKED, SENSITIVITY_BLOCKED, NOT_SENT, RETRYABLE_FAILURE, PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM, CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE`.
+On a 200, `status` is a success-type value. Blocked and failed outcomes come back as errors (1c), not in a 200 body (from `InvocationService.java`; I did not check every path).
+
+### 1c. Error shape and codes
+
+Content type `application/json`, **not problem+json** (`yml` `spring.mvc.problemdetails.enabled: false`; `api/error/ApiErrorWriter.java`).
+Body `ApiError` (`api/error/ApiError.java`): `{code, message, correlationId?, invocationId?, timestamp, details?}`. Some errors set a `Retry-After` header (`GatewayExceptionHandler.java`).
+
+Chat path codes (`api/invocation/InvocationService.java` unless noted):
+
+| HTTP | code | Ledger row? | Notes |
+|---|---|---|---|
+| 400 | `INVALID_REQUEST`, `MISSING_HEADER`, `TENANT_OVERRIDE_REJECTED` | no | handler and filters |
+| 401 | `UNAUTHENTICATED` (+ `WWW-Authenticate: Bearer`) | no | `api/security/JsonSecurityErrorHandler.java`; the reason is never given |
+| 403 | `FORBIDDEN` | no | wrong role |
+| 404 | `PROMPT_NOT_FOUND` | no | no active prompt version |
+| 409 | `IDEMPOTENCY_IN_PROGRESS` | no | same key still running |
+| 409 | `IDEMPOTENCY_UNKNOWN_OUTCOME` | earlier row id in `invocationId` | earlier call's outcome unknown; not retried |
+| 413 | `REQUEST_TOO_LARGE` | no | |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | no | same key, different body fingerprint |
+| 422 | `RISK_BLOCKED` | yes | |
+| 422 | `SENSITIVITY_BLOCKED` | yes | no reservation |
+| 429 | `RATE_LIMITED` (Retry-After) | **no** (refused before the claim) | |
+| 429 | `BUDGET_BLOCKED` (Retry-After = seconds to window reset) | yes | |
+| 429 | `TENANT_CONCURRENCY_LIMIT` (Retry-After 1) | yes, status `NOT_SENT` | |
+| 502 | `PROVIDER_CONTRACT_FAILURE` | yes | |
+| 503 | `NO_ELIGIBLE_MODEL` | yes, `PROVIDER_CONTRACT_FAILURE` | |
+| 503 | `GOVERNANCE_UNAVAILABLE` (Retry-After 5) | yes | budget control down; nothing sent |
+| 503 | `OVERLOADED` (RA 1), `MODEL_UNAVAILABLE` (RA 5), `NOT_SENT`, `RETRYABLE_FAILURE` | yes | message: safe to retry with the same key |
+| 503 | `STREAM_CAPACITY` (RA 1) | UNVERIFIED (`open.abandon()`) | stream only, `StreamController.java` |
+| 504 | `UNKNOWN_OUTCOME`, `PARTIAL_STREAM` | yes | never retried by the gateway |
+| 500 | `PROMPT_INTEGRITY_FAILURE` | no | stored checksum mismatch |
+
+**Idempotency and async:** there is no 202 status, no job state and no polling path in the chat code. A completed key replays as 200 with `status: IDEMPOTENT_REPLAY` and `replayOf`, and writes a new ledger row (`InvocationService.replay`). Claim TTL is 24h (`yml` `gateway.idempotency.claim-ttl`). To look up an outcome later, use `GET /api/v1/invocations/{id}`.
+
+### 1d. POST /api/v1/chat/stream (`api/chat/StreamController.java`)
+
+- Same request, header and pre-stream errors as `/chat`, in the JSON shape.
+- On a replayed key the response is `application/json` `ChatResponse`, not SSE.
+- Otherwise the response is `text/event-stream` with `Cache-Control: no-cache` and `X-Correlation-Id`. Events:
+  - `routed` `{correlationId, model}`
+  - `token` `{text}` (repeated)
+  - a `:keep-alive` comment every 5s (`yml` `gateway.streaming.heartbeat`)
+  - then one of `completed` `{invocationId, correlationId, status, usage?}` or `error` `{code, message, invocationId, correlationId, status, usage?}`.
+- No final event is sent after a client disconnect. Maximum duration is 75s (`yml` `gateway.streaming.max-duration`).
+- A started stream is never retried. The stream body exposes the model key in `routed`.
+
+### 1e. Other request bodies
+
+- `PUT /admin/budgets/{tenantId}` (`OperatorController.java`): `tokenLimit` Long ≥ 0, `costCeilingUsd` decimal ≥ 0 (at least one of the two), `windowSeconds` 60–2,678,400 (required), `enforcement` enum (required; `HARD_STOP` seen in `yml`; other values UNVERIFIED).
+- `POST /prompts` (`api/prompt/RegisterPromptRequest.java`): `promptId` ≤ 128, `systemPrompt` ≤ 16,000, `userTemplate` ≤ 32,000 (required), `variables[]` ≤ 32, `settings` as in 1a.
+- `POST .../promote` (`api/prompt/PromoteRequest.java`): `candidateChecksum` `[0-9a-f]{64}` (required), `expectedActiveVersion`, `evalRunId`.
+- `POST .../evaluate` (`EvalController.java`): `datasetVersion` ≥ 1, `taskClass`, `repeats` 1–5, `judge` Boolean. If the judge is disabled → 422 `JUDGE_DISABLED`.
+- `POST /admin/ledger-exports/{tenantId}`: `{from, to}` Instants. Too many rows → 422 `EXPORT_TOO_LARGE`; store down → 503 `EXPORT_STORE_UNAVAILABLE`.
+- `GET /invocations/{id}` (`api/ledger/InvocationView.java`): `invocationId, correlationId, taskClass, status, modelKey, provider, inputTokens, outputTokens, usageSource, actualCostUsd, executionCertainty, gatewayLatencyMs, createdAt`. It does not return `dataSensitivity` or `first_token_ms`.
+
+## 2. Auth (`api/security/SecurityConfig.java`, `TenantContextFactory.java`, `yml`)
+
+- Issuer: `GATEWAY_JWT_ISSUER`, default `https://issuer.local.example`. Audience: `GATEWAY_JWT_AUDIENCE`, default `ai-gateway`; one value, which must be in `aud`.
+- Algorithm: RS256 only. Key source: exactly one of `GATEWAY_JWT_JWK_SET_URI` or `GATEWAY_JWT_PUBLIC_KEY_LOCATION` (X.509 PEM). Both or neither → startup fails.
+- Validators: timestamps with 30s clock skew (`gateway.security.clock-skew`), issuer, audience, `tenant_id` present and not blank.
+- Claims: tenant = `tenant_id`; user = `sub`; roles = `roles` (string list).
+- Token lifetime: not set by the gateway. `exp` is enforced and the issuer chooses the value. No local issuer config found: UNVERIFIED.
+- Service-to-service today: the same bearer JWT (same issuer and audience), with role `GATEWAY_CONSUMER` and a `tenant_id`. There is no mTLS or API key and no separate service audience in the code.
+- **A new internal caller needs:** an RS256 token from the configured issuer with `aud` containing `ai-gateway`, a `tenant_id`, `roles: ["GATEWAY_CONSUMER"]`, a `sub`, and a valid `exp`. It must send `Authorization: Bearer`, `Content-Type: application/json` and `Idempotency-Key`, with no tenant header.
+- CORS: only for `GATEWAY_CONSOLE_ORIGINS`; no credentials; allowed headers `Authorization, Content-Type, Idempotency-Key` (`SecurityConfig.corsSource`).
+
+## 3. Tenant identifier
+
+- Source: the JWT `tenant_id` claim only (`TenantContextFactory.java`). `core/tenant/TenantContext.java` requires it to be non-blank. The token value itself has no pattern or length check.
+- Column: `tenant_id VARCHAR(64) NOT NULL` (`mig/V1__ledger_and_idempotency.sql`, `V2__...`, `V12__...`). What happens to a token tenant over 64 chars: UNVERIFIED (likely a DB error).
+- Path-parameter patterns (operator endpoints) differ: `[A-Za-z0-9._-]{1,64}` (`OperatorController.java:54`) and `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (`LedgerExportController.java:44`).
+- Cross-tenant reads: 404 `NOT_FOUND` "Resource not found."; a malformed id also gives 404 (`GatewayExceptionHandler.java`).
+- **Registering a consumer:** there is no tenant-registration endpoint. A tenant exists once a token carries it. Budget: config defaults apply (`gateway.budget.default-token-limit: 200000`, `default-cost-ceiling-usd: 5.00`, `window-seconds: 86400`, `HARD_STOP`) until an operator `PUT /admin/budgets/{tenantId}`. There are no per-tenant task-class allow-lists. Per-tenant config exists only for the semantic-cache opt-ins (`gateway.cache.semantic.opt-ins`), risk thresholds, the sensitivity minimum and rate limits (`yml`).
+
+## 4. Config flags that matter for integration (`yml`)
+
+| Name | Default | Effect |
+|---|---|---|
+| `gateway.routing.models` | `stub-echo,stub-echo-b,stub-private` | ordered model preference; first eligible wins |
+| profile `real-provider` | off | wires OpenAI and leaves the stub out (`api/config/CoreWiring.java`) |
+| profile `bedrock` | off | adds Bedrock; `GATEWAY_ROUTING_MODELS` default `bedrock-nova-micro` (`application-bedrock.yml`) |
+| `gateway.provider.max-attempts` / `retry-backoff` / `call-deadline` | 2 / 250ms / 90s | retry only for NOT_SENT/RETRYABLE_FAILURE |
+| `gateway.budget.*` | see §3 | default tenant budget |
+| `gateway.rate-limit.mode` / `requests-per-second` / `burst` | LOCAL / 20 / 40 | SHARED uses the cache Redis and falls back to local |
+| `gateway.resilience.tenant-max-concurrent` | 8 | → 429 `TENANT_CONCURRENCY_LIMIT` |
+| `gateway.sensitivity.default-minimum` / `tenants` | PUBLIC / {} | raises the level per tenant |
+| `gateway.risk.annotate-at` / `block-at` | 0.30 / 0.80 | → `risk` field / 422 |
+| `gateway.cache.semantic.opt-ins` | {} | semantic cache off |
+| `gateway.streaming.max-duration` / `heartbeat` / `buffer-chunks` | 75s / 5s / 64 | stream limits |
+| `gateway.limits.max-request-bytes` | 262144 | 413 |
+| `gateway.egress.allowed-hosts` | `api.openai.com` | provider host allow-list |
+| `gateway.outbox.relay.enabled` | false (`GATEWAY_OUTBOX_RELAY_ENABLED`) | Kafka publish off |
+| `gateway.export.enabled` | false | ledger export off |
+| `gateway.eval.judge.enabled` | false | judge off |
+| `gateway.console.allowed-origins` | empty | no CORS |
+| `spring.threads.virtual.enabled` | true | virtual threads |
+| `management.tracing.sampling.probability` | 0.1 | trace sampling |
+
+## 5. Events and topics
+
+- Topics (`gateway-adapters/.../kafka/KafkaTopics.java`): `gateway.calls.v1` (6 partitions, 7d), `gateway.budget.v1` (3, 14d), `gateway.prompt-lifecycle.v1` (1, 30d), `gateway.calls.v1.dlq` (3, 30d). No producer for `gateway.budget.v1` found in `core/outbox/OutboxEvents.java`: UNVERIFIED.
+- Record key: `tenantId`. Headers: `eventId`, `eventType`, `schemaVersion`. Producer `acks=all` (`.../kafka/KafkaEventPublisher.java`).
+- Event types (`OutboxEvents.java`): `gateway.call.recorded`, `gateway.prompt.promoted`, `gateway.prompt.rolled-back`, `gateway.prompt.promotion.refused`.
+- Envelope (`docs/contracts/gateway.calls.v1/call-recorded.json`): `eventId, eventType, schemaVersion, tenantId, occurredAt, producedAt, correlationId, payload`.
+- `call.recorded` payload (`OutboxEvents.java:49-71`): `ledgerId, status, taskClass, modelKey, provider, isFallback, promptId, promptVersion, resolvedPromptHash, policyVersion, inputTokens, outputTokens, cachedInputTokens, usageSource, estimatedCostUsd, actualCostUsd` (decimal strings), `pricingVersion, region, gatewayLatencyMs, providerLatencyMs, cacheTier, executionCertainty, dataSensitivity`.
+- Prompt-lifecycle payload keys (`OutboxEvents.java:41-42`): `promptId, fromVersion, toVersion, candidateChecksum, evalRunId, promotedBy, refusalReason, activeVersion`.
+- Delivery is at-least-once; consumers deduplicate on `eventId`.
+
+## 6. Test counts and CI
+
+From `*/target/{surefire,failsafe}-reports` (failsafe summaries dated 2026-11-13 18:00–18:05). It is UNVERIFIED that these reports came from one clean run.
+
+| Module | Unit (surefire) | Integration (failsafe) |
+|---|---|---|
+| gateway-core | 316 | — |
+| gateway-adapters | 29 | 133 (3 skipped) |
+| gateway-api | 86 | 182 (0 skipped) |
+| gateway-eval | 17 | — |
+| usage-aggregator | 16 | 16 |
+| gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 12 | Playwright: local only (UNVERIFIED count) |
+
+Totals: 464 unit + 331 integration + 12 UI. These match `docs/PHASE_TRACKER.md` "Totals at the end of Phase 14".
+CI (`gh run list`): the last green `ci` run is **43429979147** on `8bf83df` (2026-11-13T13:00Z), at `https://github.com/<owner>/ai-gateway/actions/runs/43429979147`. The previous `ci` run, **43421627674** (`e2da3d0`), **failed**; the cause was not checked.
+
+## 7. Built / not built / not run live
+
+| Item | State | Evidence |
+|---|---|---|
+| Stub, OpenAI chat and stream, ledger, idempotency, budget, caches, masking, risk, eval gate, outbox/Kafka, aggregator, console, telemetry | built, in CI | code + counts above |
+| Sensitivity routing (13.2), TTFT (13.1), shared rate limiter (13.5) | built | `core/sensitivity/*`, `mig/V10`, `mig/V11`, `core/ratelimit/RateLimiterPort.java` |
+| Bedrock adapter | built; tests against a fake endpoint; a live run is UNVERIFIED | `application-bedrock.yml`; `docs/evidence/phase11/` has no live Bedrock capture |
+| AWS (Terraform, ECS, RDS, S3) | plan only, never applied | `docs/evidence/phase11/terraform-plan.txt` |
+| Ledger export | built against MinIO; S3 live UNVERIFIED | `docs/evidence/phase11/ledger-export.md` |
+| SMTP | mail-capture container only; real SMTP not built or run | `CLAUDE.md` Phase 10 |
+| Judge (14.1) | built against the stub; live calibration evidence file is uncommitted | `docs/evidence/phase14/judge-calibration-live.txt` (untracked) |
+| SageMaker fine-tune | Terraform flag default false; script is a dry run | `CLAUDE.md` Phase 14.2 |
+
+## 8. Sensitivity as callers see it
+
+- Level from detectors (`core/sensitivity/SensitivityClassifier.java:53-59`): `PAYMENT_CARD`, `IBAN`, `US_SSN`, `IN_PAN`, `IN_AADHAAR` → RESTRICTED; `EMAIL`, `PHONE_INTERNATIONAL` → INTERNAL; any other detector type defaults to RESTRICTED (line 34); nothing detected → PUBLIC. A tenant minimum raises the level.
+- Models: `max_sensitivity` defaults to `INTERNAL` (`mig/V11__data_sensitivity.sql`); only `stub-private` is `RESTRICTED`, and it has `fallback_eligible = FALSE`. OpenAI and Bedrock rows get the default `INTERNAL`.
+- Consequences:
+  - In the default stub profile, a request with a card number is routed to `stub-private`.
+  - Under `real-provider`, the stub is not wired, so a RESTRICTED request gets **422 `SENSITIVITY_BLOCKED`** unless a real model is given `RESTRICTED` (follows from `CoreWiring.java` + V11; not run here).
+  - The 200 response carries no level; the caller sees the level only through the block, and a `/chat/stream` `routed` event names the model.
+  - Text is masked before it is sent, so `stub-private` echoes masked text (UNVERIFIED from a capture).
+
+## 9. What a client must send
+
+- Spring AI client: it cannot use the OpenAI-compatible `ChatClient` as-is, because the gateway is not OpenAI-shaped (custom body, required `Idempotency-Key`). Use `RestClient` with `POST /api/v1/chat`, `{taskClass, messages:[{role,content}], settings?}` or `{taskClass, prompt:{promptId, variables}}`, plus a bearer token. Retry only on 503 codes that say "safe to retry", reusing the same key; never retry on 504.
+- Python: `requests.post(url, json={...}, headers={"Authorization": "Bearer …", "Idempotency-Key": "<8–128 [A-Za-z0-9._:-]>"})`. For a stream, read SSE events `routed`/`token`/`completed`/`error`.
+- `examples/` contains a consumer stand-in (path from `CLAUDE.md`; not read).
+
+## 10. Docs vs code
+
+| Doc says | Code says |
+|---|---|
+| BRD FR-11 and TDD §4 step 2: concurrent same key → `409`/`202` with poll reference | 409 only; no 202 or poll path (`InvocationService.java`) |
+| BRD NFR-01, TDD §9: "service-to-service audience separation" | one audience value (`SecurityConfig.java`) |
+| TDD §9: "algorithm allow-list" | a single algorithm, RS256 |
+| BRD and TDD status rows: Phase 14 "uncommitted" | committed as `8bf83df`; CI green |
+| TDD §3.3 TaskClass list includes `EMBEDDING` | matches the code, but routing support for EMBEDDING over `/chat` is UNVERIFIED |
+| Expectations of RFC 7807 errors (common for Spring) | problem details disabled; custom `ApiError` JSON |
+| `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API does not return them |

@@ -408,7 +408,7 @@ Unscored cases are counted, never averaged in as zero, and no scored case means 
 **Cost accepted.** One extra call per case when asked for, off unless `gateway.eval.judge.enabled`. The judge sees
 the case input and the answer, so it is sent only where the candidate's own call could go. A judge that has not
 been calibrated is noise: `JudgeCalibration` (gateway-eval) compares it with a hand-scored sample before anyone
-reads its numbers. **Not done:** the live calibration on a real model (paid; waits for a go-ahead).
+reads its numbers. **Calibrated once** (2026-11-13, `openai-gpt-4o-mini`, 8 synthetic items, $0.00028470): exact agreement 0.50 and within-one 0.75 on every criterion; the injection attempt in the sample got the lowest grade. Enough to call it a usable second opinion on this rubric, not a quality figure.
 
 ## ADR-23 — Measure embeddings before fine-tuning them (ACCEPTED as harness only, 14.2)
 
@@ -576,7 +576,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "Streams are retried or failed over" | Never, once the provider has been asked. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
 | "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
-| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, model-graded scoring only as an advisory, separately stored grade that promotion never reads (ADR-22, 14.1), not calibrated against a real model yet. A passing run says a candidate satisfied a few dozen assertions at one moment |
+| "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, model-graded scoring only as an advisory, separately stored grade that promotion never reads (ADR-22, 14.1), calibrated once against 8 hand-scored synthetic items. A passing run says a candidate satisfied a few dozen assertions at one moment |
 | "Promotion is gated by evaluation" | A never-active version needs a stored run that measured its exact checksum and scored at or above the threshold. A rollback to a version that was active before does not. The threshold is a configured number, and the dataset is whatever the prompt owner wrote |
 | "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |
 | "High availability" | Three local replicas share one machine. The cloud deployment is a reference deployment; an HA claim would need multi-AZ topology, RPO/RTO, rollback procedure and regional failure behaviour. |

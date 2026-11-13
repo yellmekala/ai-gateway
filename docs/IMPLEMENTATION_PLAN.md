@@ -2,7 +2,7 @@
 
 > Items marked **PROPOSED** (3.8, 10.8, 11.9–11.12, Phase 12, Phase 13, Phase 14) were planned additions; the per-item status below and in `PHASE_TRACKER.md` says which are built.
 
-**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and committed (tag `phase11`) (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. Phase 13 (13.1–13.6) is built and committed. **Update 2026-11-13:** Phase 14 (14.1 advisory model grading, 14.2 embedding harness and fine-tune plan) is built against the stub and an offline plan, green, and uncommitted; its live judge calibration and any SageMaker job wait for an explicit go-ahead. The
+**Build status (2026-11-12):** Phases 0–10 are built, tested, committed, tagged (`phase1`–`phase10`) and pushed; CI result on GitHub not verified from this workstation (private repository, CLI not authenticated); confirm in the Actions tab. 10.8 is built against a mail-capture container (real SMTP not done). Phase 11 is built offline and committed (tag `phase11`) (no AWS apply, no live Bedrock, no real SMTP). Phase 12 is built in the separate `ops-agent` repository. Phase 13 (13.1–13.6) is built and committed. **Update 2026-11-13:** Phase 14 (14.1 advisory model grading, 14.2 embedding harness and fine-tune plan) is built against the stub and an offline plan, green, and committed (8bf83df); its live judge calibration ran the same day on a second go-ahead (8 calls, $0.00028470, guide §14.1). Any SageMaker job is blocked on a real corpus and AWS credentials. The
 per-item record, with the real test names and every deviation from this plan, is `PHASE_TRACKER.md`.
 
 Eleven phases. Every phase ends in something **runnable and demonstrable**, with the test that says
@@ -325,9 +325,10 @@ figures come from a stated load test reconciled with the ledger."
 ## Phase 14 — Advisory model grading and an embedding harness (`phase14`, PROPOSED; built against mocks)
 
 Added on the owner's go-ahead (2026-11-13), after Phase 13. Mock first: everything below runs on the stub provider,
-local containers and an offline Terraform plan. Two steps wait for a separate, explicit go-ahead and are **not
-done**: the live judge calibration (a few paid calls on the OpenAI key, inside the $0.05 cap) and any SageMaker job
-(AWS spend, and a real corpus that this repository does not have). Design: ADR-22 and ADR-23 in `SYSTEM_DESIGN.md`,
+local containers and an offline Terraform plan. The live judge calibration then ran on a separate go-ahead
+(2026-11-13: 8 paid calls, $0.00028470, guide §14.1 and `docs/evidence/phase14/judge-calibration-live.txt`). **Not
+done**: any SageMaker job (AWS spend, credentials this workstation does not have, and a real corpus that this
+repository does not have). Design: ADR-22 and ADR-23 in `SYSTEM_DESIGN.md`,
 TDD §15.14–15.15, BRD FR-24 and FR-25.
 
 | # | Increment | Done when |

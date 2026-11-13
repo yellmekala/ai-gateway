@@ -52,9 +52,13 @@ public final class JudgeCalibration {
                                      BigDecimal meanAbsoluteError) {
     }
 
+    /** One scored item: the hand scores and the judge's, integers only. Never the answer text. */
+    public record CaseAgreement(String caseKey, Map<String, Integer> human, Map<String, Integer> judge) {
+    }
+
     public record Report(String sample, int asked, int scored, BigDecimal coverage,
                          List<CriterionAgreement> criteria, Map<String, String> notScored,
-                         BigDecimal judgeCostUsd) {
+                         BigDecimal judgeCostUsd, List<CaseAgreement> cases) {
 
         public String render() {
             StringBuilder b = new StringBuilder();
@@ -66,7 +70,18 @@ public final class JudgeCalibration {
                         c.meanAbsoluteError()));
             }
             notScored.forEach((k, v) -> b.append("not scored: ").append(k).append(' ').append(v).append('\n'));
+            b.append("case                 human (f/fmt/r)  judge (f/fmt/r)\n");
+            for (CaseAgreement c : cases) {
+                b.append(String.format("%-20s %-16s %s%n", c.caseKey(), triple(c.human()), triple(c.judge())));
+            }
             return b.toString();
+        }
+
+        /** Scores in criterion-key order (faithfulness/format/relevance), integers only. */
+        private static String triple(Map<String, Integer> scores) {
+            StringBuilder t = new StringBuilder();
+            scores.keySet().stream().sorted().forEach(k -> t.append(t.isEmpty() ? "" : "/").append(scores.get(k)));
+            return t.toString();
         }
     }
 
@@ -106,8 +121,12 @@ public final class JudgeCalibration {
             criteria.add(new CriterionAgreement(key, ratio(exact, scored.size()), ratio(withinOne, scored.size()),
                     ratio(absError, scored.size())));
         }
+        List<CaseAgreement> cases = new ArrayList<>();
+        for (Map.Entry<Item, Map<String, Integer>> e : scored) {
+            cases.add(new CaseAgreement(e.getKey().caseKey(), e.getKey().human(), e.getValue()));
+        }
         return new Report(sample.name() + "@v" + sample.version(), sample.items().size(), scored.size(),
-                ratio(scored.size(), sample.items().size()), criteria, notScored, cost);
+                ratio(scored.size(), sample.items().size()), criteria, notScored, cost, cases);
     }
 
     private static BigDecimal ratio(int n, int d) {

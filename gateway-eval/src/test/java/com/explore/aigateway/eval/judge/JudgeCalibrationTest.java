@@ -100,6 +100,8 @@ class JudgeCalibrationTest {
     @EnabledIfEnvironmentVariable(named = "GATEWAY_TOKEN", matches = ".+")
     void liveCalibrationThroughTheGateway() throws IOException {
         JudgeCalibration.Sample s = JudgeCalibration.Sample.load(SAMPLE);
+        // A fresh run id every time: re-using a run's keys would be replayed (IDEMPOTENT_REPLAY), and a replay
+        // carries no output because the gateway never stores text, so it could not be scored.
         String prefix = "calib-" + UUID.randomUUID().toString().substring(0, 8) + "-";
         JudgeCalibration.Report r = JudgeCalibration.run(s, R,
                 new GatewayChatJudge(System.getenv("GATEWAY_URL"), System.getenv("GATEWAY_TOKEN")), prefix);

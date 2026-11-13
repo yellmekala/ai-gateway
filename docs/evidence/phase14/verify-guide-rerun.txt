@@ -1,0 +1,72 @@
+== Phase 1
+PASS  1.1 chat 200
+PASS  1.1 status OK
+PASS  1.1 one ledger row
+PASS  1.1 no text in ledger
+PASS  1.2 replay 200
+PASS  1.2 replay status
+PASS  1.2 conflict 422
+PASS  1.2 conflict code
+PASS  1.2 missing key 400
+PASS  1.2 missing key code
+PASS  1.3 no token 401
+PASS  1.3 tenantId in body 400
+PASS  1.3 owner read 200
+PASS  1.3 cross-tenant 404
+PASS  1.4 liveness
+PASS  1.4 readiness
+== Phase 2 (and the Phase 6 gate)
+PASS  2.1 register 201
+PASS  2.1 table name used by the guide
+PASS  2.1 immutability trigger
+PASS  2.2 owner system prompt 403
+PASS  2.2 code
+PASS  2.2 expression 400
+PASS  2.2 code
+PASS  2.3 wrong checksum 409
+PASS  2.3 code
+PASS  2.3 right checksum, no evaluation (Phase 6) 409
+PASS  2.3 code
+PASS  6 dataset 201
+PASS  6 evaluate 200
+PASS  6 allowed
+PASS  2.3 promote with run 200
+PASS  2.3 action
+PASS  2.3 prompt call 200
+PASS  2.3 ledger carries prompt version
+PASS  2.3 outbox event types
+== Phase 3 (stub failure modes)
+PASS  3.1 unknown outcome 504
+PASS  3.1 ledger UNKNOWN_OUTCOME
+PASS  3.1 contract failure 502
+PASS  3.1 retryable exhausted 503
+== Phase 4
+PASS  4.1 miss 200
+PASS  4.1 miss status
+PASS  4.1 hit status
+PASS  4.1 different setting is a miss
+PASS  4.2 set budget 200
+PASS  4.2 budget block 429
+PASS  4.2 code
+PASS  4.9 purge 200
+PASS  4.9 after purge is a miss
+== Phase 5
+PASS  5.1 masked call 200
+PASS  5.1 audit types
+PASS  5.3 blocked 422
+PASS  5.3 code
+== Phase 7
+PASS  7.1 routed event
+PASS  7.1 token events
+PASS  7.1 completed event
+PASS  7.1 five tokens
+PASS  7.1 one OK row
+PASS  7.3 disconnect is PARTIAL_STREAM
+PASS  7.3 exactly one row
+PASS  7.4 usage labelled ESTIMATED
+PASS  7.3 reservation settled
+PASS  7.3 key held
+PASS  7.1 refusal is JSON 422 before the stream
+PASS  7.1 refusal code
+
+TOTAL: 64 passed, 0 failed

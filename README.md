@@ -41,7 +41,7 @@ flowchart LR
 9. A React console, metrics, traces, dashboards and alert rules read the same ledger; the live feed is a hint, never the record.
 10. Reference manifests (Helm, verified on kind), Terraform (planned, never applied from here) and a measured load test on the stub.
 
-**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13 (13.1–13.6) built and committed. Phase 14 is built against mocks and uncommitted: advisory model grading (14.1) and an embedding retrieval harness with a SageMaker fine-tune plan, harness only (14.2). Not yet done: the live judge calibration (14.1) and any fine-tune (14.2), live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
+**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13 (13.1–13.6) built and committed. Phase 14 is built and committed: advisory model grading (14.1, calibrated once live on 8 hand-scored items) and an embedding retrieval harness with a SageMaker fine-tune plan, harness only (14.2). Not yet done: any fine-tune (14.2, no real corpus), live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
 
 ### Design decisions to ask me about
 

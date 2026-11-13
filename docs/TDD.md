@@ -578,7 +578,7 @@ like the budget). **As built:** `RedisTokenBucketLimiterIT` runs three limiter i
 **15.13 README restructure (13.6).** Ten-line summary, then "design decisions to ask me about", each linking
 to its ADR and its test. Done last so it can quote the measured figures from 15.10.
 
-**15.14 Model-graded scoring, advisory (14.1, FR-24, ADR-22). Built against the stub.** Core package
+**15.14 Model-graded scoring, advisory (14.1, FR-24, ADR-22). Built against the stub; calibrated once live (guide §14.1).** Core package
 `eval.judge`: `Rubric` (id, version, weighted criteria, integer 1–5; `ANSWER_QUALITY_V1` = relevance 2,
 faithfulness 2, format 1), `JudgePrompt` (fixed system text from the rubric; input and answer fenced as data in the
 user message), `JudgeReplyParser` (exactly one `SCORES k=n ...` line naming every criterion once, in range; anything

@@ -65,6 +65,7 @@ wrong statement.
 | 52 | 14 | test | The same IT expected ledger status `SUCCESS` for a judge call | The success status is `OK` (`InvocationStatus`) | Corrected the expectation | `JudgeScoringIT` | first run |
 | 53 | 14 | test | The release-blocking refusal test expected `422 PROMOTION_EVAL_FAILED` | Promotion refuses a failing run with `409 PROMOTION_EVAL_NOT_PERMITTED` (Phase 6) | Corrected the expectation, to the code `EvalGateIT` already pins | `JudgeScoringIT.highJudgeScoreDoesNotClearAFailingRun` | reading `EvalGateIT` |
 | 54 | 14 | docs | The first end-to-end capture labelled the advisory score "50" | Arithmetic in the label, not in the code: (80 + 0) / 2 = 40; the response said 40 | Label fixed, capture re-run | `docs/evidence/phase14/judge-e2e.txt` | reading the capture |
+| 55 | 14 | tooling | A `GATEWAY_CALIB_RUN` flag meant to re-render a calibration from its idempotency keys gave 8 `JUDGE_UNPARSEABLE` | An idempotent replay has no `output`: the gateway never stores text (Phase 1 rule), so a replay cannot be scored | Flag removed before commit; the report now prints per-case hand and judge scores (integers only) so a run needs no re-render. The re-run that followed was served by the exact cache at $0 | `JudgeCalibrationTest` (per-case lines); ledger: 8 `IDEMPOTENT_REPLAY`, 16 `CACHE_HIT_EXACT`, 8 `OK` | live calibration |
 
 Known and not fixed:
 - Phase 14.1: judge calls are ordinary message calls, so an identical (input, answer) pair can be answered from the exact
@@ -73,7 +74,7 @@ Known and not fixed:
   zero for it. The ledger row is the cost source; the record's `judge_cost_usd` is a convenience sum.
 - Phase 14.1: `GatewayChatJudge` (calibration) reports cost as zero; the calibration report names the ledger key prefix
   where the real cost is.
-- Phase 14.1: no real judge has been calibrated. Every judge figure so far is from the stub's scripted replies.
+- Phase 14.1: the judge has been calibrated once, on 8 synthetic items (`docs/evidence/phase14/judge-calibration-live.txt`): a usability check on this rubric, not a quality figure. Judge calls with identical prompts at temperature 0 are served by the exact cache, so a repeat calibration on the same gateway measures the cache, not the model, unless the cache is purged first.
 - Phase 14.2: no embedding model has been measured; the harness figures in `docs/evidence/phase14/` are from stand-ins.
 - Phase 13.2: a digit run in free text that passes Luhn is treated as a card number whatever it is (a UUID, an order number). With sensitivity routing that means such a request is RESTRICTED and goes only to a cleared model, or is refused. Callers should keep identifiers that are long digit strings out of prompts. BUGS #50.
 - Phase 13: `PayloadLeakageIT.nothingLeaks` failed twice in full builds (a "4111" in a `security_audit` row) and passed alone and on a rerun. It searches the JSON of random UUIDs and microsecond timestamps; a chance match is plausible but not proven. The failure message now names the matching row. `ConcurrencyIsolationIT.overflowFailsOver` and `OpenAiStreamingIT.idleWatchdog` also failed once each under load and passed alone (wall-clock assertions).
