@@ -12,7 +12,7 @@ import java.util.function.LongSupplier;
  * Per replica, so with N replicas a tenant can reach about N times its rate. A shared limiter would
  * need Redis in the request path; that trade is recorded in the design, not hidden.
  */
-public final class TenantRateLimiter {
+public final class TenantRateLimiter implements RateLimiterPort {
 
     public record Limit(double permitsPerSecond, int burst) {
 
@@ -47,6 +47,7 @@ public final class TenantRateLimiter {
         this.nanoClock = nanoClock;
     }
 
+    @Override
     public Decision tryAcquire(String tenantId) {
         Limit limit = perTenant.getOrDefault(tenantId, defaults);
         long now = nanoClock.getAsLong();

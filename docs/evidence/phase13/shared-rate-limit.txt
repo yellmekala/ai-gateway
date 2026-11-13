@@ -1,0 +1,20 @@
+# 1. three replicas, shared mode, limit burst 10 and 0.01/s per tenant. 30 requests, round-robin across 8181/8182/8183
+     10 200
+     20 429
+# fallback counter on each replica (0 = Redis answered every decision)
+replica 1: gateway_ratelimit_fallback_total 0.0
+replica 2: gateway_ratelimit_fallback_total 0.0
+replica 3: gateway_ratelimit_fallback_total 0.0
+# 2. Redis (cache) stopped: each replica falls back to its own bucket, so the same tenant gets up to 10 per replica
+     30 200
+      6 429
+(200 = answered, 429 = refused by the local bucket; the gateway kept serving with its cache Redis down)
+replica 1: gateway_ratelimit_fallback_total 12.0
+replica 2: gateway_ratelimit_fallback_total 12.0
+replica 3: gateway_ratelimit_fallback_total 12.0
+done
+# 3. added latency of the shared bucket: one replica each, 400 sequential cache-miss stub calls, same machine, curl total time (includes connection setup)
+LOCAL  (run 1): n=400 mean=58.03 ms p50=53.09 ms p95=84.71 ms p99=115.84 ms
+SHARED (run 1): n=400 mean=58.17 ms p50=55.03 ms p95=78.99 ms p99=101.10 ms
+LOCAL  (run 2): n=400 mean=50.06 ms p50=48.68 ms p95=69.32 ms p99=77.29 ms
+SHARED (run 2): n=400 mean=52.29 ms p50=49.77 ms p95=68.47 ms p99=138.51 ms

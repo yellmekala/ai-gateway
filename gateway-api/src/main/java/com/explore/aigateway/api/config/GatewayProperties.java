@@ -189,9 +189,15 @@ public record GatewayProperties(@NotBlank String policyVersion,
     public record Sensitivity(DataSensitivity defaultMinimum, Map<String, DataSensitivity> tenants) {
     }
 
-    /** Requests per second and burst, per tenant and per replica, independent of the budget. */
+    /**
+     * Requests per second and burst, per tenant, independent of the budget. {@code mode} {@code LOCAL} (the default)
+     * keeps the bucket per replica; {@code SHARED} keeps it in the cache Redis so replicas share it, falling back to
+     * the local bucket when Redis does not answer (13.5, ADR-21).
+     */
     public record RateLimit(@DecimalMin("0.01") double requestsPerSecond, @Min(1) int burst,
-                            Map<String, Limit> tenants) {
+                            Map<String, Limit> tenants, Mode mode) {
+
+        public enum Mode { LOCAL, SHARED }
 
         public record Limit(@DecimalMin("0.01") double requestsPerSecond, @Min(1) int burst) {
         }

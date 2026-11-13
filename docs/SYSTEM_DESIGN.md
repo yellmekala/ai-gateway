@@ -360,7 +360,7 @@ filters on, not a new column. A cleared model that fails before sending, leaving
 also refused as `SENSITIVITY_BLOCKED`. Evidence: `RestrictedNeverReachesPublicModelIT` (release-blocking) counts
 calls at each public model's circuit breaker and finds none. See TDD §15.9 "As built".
 
-## ADR-21 — A shared rate limiter falls back to the local bucket (PROPOSED)
+## ADR-21 — A shared rate limiter falls back to the local bucket
 
 **Decision.** Rate limiting moves behind a core port. The per-replica bucket stays the default. An optional
 Redis token bucket shares a tenant's rate across replicas; when Redis is unavailable it falls back to the local
@@ -372,6 +372,15 @@ fail-closed rule (ADR-3).
 
 **Cost accepted.** During a Redis outage the old N-times behaviour returns. One extra round trip per request,
 measured in the load test (Phase 13.3) before the option is recommended.
+
+**As built (13.5).** `RateLimiterPort` in core; `TenantRateLimiter` implements it and stays the default
+(`gateway.rate-limit.mode: LOCAL`). `SHARED` selects `RedisTokenBucketLimiter`: one Lua script on the cache Redis
+(not the budget Redis, which is kept for the fail-closed side), keyed `ratelimit:{tenant}`, using the Redis server
+clock. Any Redis failure is answered by the local bucket and counted in `gateway.ratelimit.fallback` (no label).
+Evidence: `RedisTokenBucketLimiterIT` (three replicas, one Redis: 60 attempts against a burst of 10 admit 10; Redis
+unreachable: the local burst holds and 15 of 15 fallbacks are counted), and a capture with three real gateway
+processes (30 requests, 10 admitted; cache Redis stopped, each replica then admitted its own 10). Measured added
+latency: not distinguishable from run-to-run noise on one machine (`docs/evidence/phase13/shared-rate-limit.txt`).
 
 ---
 ## Phase 5 build notes
@@ -508,7 +517,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "DLP" | Pattern-based detection and masking of structured identifiers. Free-form disclosure and novel formats pass through. |
 | "Masking protects personal data" | It masks structured identifiers that pass a checksum or a strict format. Names, addresses and free-form disclosure pass through, and so do obfuscated forms (pinned in `PatternDetectorTest`). Responses are not masked. The idempotency fingerprint is a hash of the unmasked request, kept to detect a reused key; a hash of a low-entropy request can be guessed |
 | "Egress is locked down" | Base URLs are fixed, https only, on an allow-list, resolved to public addresses at startup, never redirected, with TLS hostname verification on. A name that changes its answer between the startup check and a later connect is closed by network controls (egress proxy, security groups) in the reference deployment, not by this code |
-| "Rate limiting protects the provider quota" | A token bucket per tenant per replica. With N replicas a tenant can reach about N times its rate. A shared limiter would put Redis in the request path |
+| "Rate limiting protects the provider quota" | A token bucket per tenant, per replica by default. With N replicas a tenant can reach about N times its rate. The optional shared mode (ADR-21) holds the rate across replicas with one Redis round trip per request, and falls back to the per-replica bucket (so back to about N times) while Redis is unavailable |
 | "Debug capture is safe" | Only the gate is built. Nothing captures yet. The process refuses to start with capture on unless the environment is approved, data is synthetic, a key is present, retention is at most 24 hours and access auditing is on |
 | "Prompt injection protection" | Risk signalling producing allow/annotate/block. Tool execution is out of scope, so containment cannot be claimed from it. |
 | "Streaming usage is exact" | The provider's own numbers when it reports them (OpenAI reports usage in the last chunk only). When it does not, an estimate of the text the gateway received, labelled `ESTIMATED`. The provider may have generated and billed more than was received before a cancel took effect. |

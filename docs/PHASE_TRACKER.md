@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-13, Phase 13.1 to 13.4 built (uncommitted) on top of Phase 11 (committed, tag `phase11`) and Phase 12. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
+Last updated: 2026-11-13, Phase 13.1 to 13.6 built (13.1–13.4 committed; 13.5, 13.6 uncommitted) on top of Phase 11 (committed, tag `phase11`) and Phase 12. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
 Previous update: 2026-11-11, end of Phase 10. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
@@ -545,8 +545,8 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 | 13.2 | Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ✅ built, uncommitted: V11 (`max_sensitivity`, `data_sensitivity`, model `stub-private`), router clearance filter incl. failover, level in exact and semantic cache identity, RESTRICTED skips the semantic cache, HTTP 422, event field `dataSensitivity`, metric label `sensitivity`, console status. Tests: `SensitivityClassifierTest`, `SensitivityRoutingTest`, `SensitivityCacheKeyTest` 2, `SensitivityRoutingIT` 9, **`RestrictedNeverReachesPublicModelIT` 6 (release-blocking)**, `LedgerCompletenessTest` +1. Capture `docs/evidence/phase13/sensitivity-routing.md`. BUGS #48–#49. Deviations in TDD §15.9 "As built" |
 | 13.3 | Gatling load test on the stub, figures reconciled with ledger counts, virtual threads on and off | plan 13.3 | ✅ built, uncommitted: `perf/` (Gatling 3.16.0, `-Pperf`, `perf/run.sh`, `perf/summarize.py`), 5 scenarios, 60 connections, 2 runs (36,003 and 32,826 requests, 0 failed, Gatling counts equal ledger rows per scenario); `docs/evidence/LOAD_TEST.md` and raw reports in `docs/evidence/load-test/`. One run each, shared host: no claim that virtual threads are better or worse. BUGS #50 |
 | 13.4 | Helm chart with probes, HPA, PDB and NetworkPolicy, verified on `kind` | plan 13.4 | ✅ built, uncommitted: `deploy/helm/ai-gateway`, `deploy/helm/kind/verify.sh`; CI job `helm` (`helm lint --strict`, `kubeconform -strict`); on kind v0.33.0 (Kubernetes 1.37): 2/2 ready in 28 s, one call through a port-forward wrote one row, a rolling restart under load: 127 calls, 127 `200`, 127 ledger rows, an unlabelled caller refused. Evidence `docs/evidence/phase13/kind/`. Reference manifests, not HA |
-| 13.5 | **PROPOSED** Shared Redis rate limiter as an option behind a core port; failure mode decided in its ADR | plan 13.5 | ⬜ optional |
-| 13.6 | **PROPOSED** README restructure: a summary plus "design decisions to ask me about" | plan 13.6 | ⬜ last, once the figures exist |
+| 13.5 | Shared Redis rate limiter as an option behind a core port; failure mode decided in its ADR | plan 13.5, ADR-21, TDD §15.12 | ✅ built, uncommitted: `RateLimiterPort`, `RedisTokenBucketLimiter` (Lua, Redis clock, cache Redis), `gateway.rate-limit.mode`; `RedisTokenBucketLimiterIT` 3 of 3, `RateLimitIT` and `LedgerCompletenessTest` still green; three real replicas on one Redis admitted 10 of 30 against a burst of 10; Redis stopped: local buckets, 12 fallbacks per replica counted; added latency not distinguishable from noise. Evidence `docs/evidence/phase13/shared-rate-limit.txt` |
+| 13.6 | README restructure: a ten-line summary and "design decisions to ask me about" | plan 13.6, TDD §15.13 | ✅ built, uncommitted: seven decisions, each with its ADR and release-blocking or named test; the long status text moved here ("Status narrative") |
 
 **Considered and not scheduled for this repository:** Google ADK (agents are out of scope here; only if a target role asks),
 SageMaker embedding fine-tuning (no corpus; retrieval is not this system's concern, ADR-1), a reranker (same reason),
@@ -571,3 +571,54 @@ paraphrase that lacks the expected word, the same result as the Phase 3 run (`LI
 not a judge. `HnswRecallEvalIT` was not re-run (Phase 4 measurement, paid embeddings, nothing in Phase 8 touches it).
 Extra spend: about $0.00004 for `LiveRunIT` plus 3 tiny metadata calls (not separately measured). Cumulative still about $0.0053 of the $0.05 cap.
 Full status for Phase 8: **631 run, 3 skipped in the key-less build; those 3 and the opt-in `LiveRunIT` pass with a key.**
+
+
+## Status narrative (moved from the README, 13.6)
+
+**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing), 13.2 (data-sensitivity routing), 13.3 (load test) and 13.4 (Kubernetes reference manifests) built and uncommitted.** Phase 0 verified the build skeleton, ArchUnit
+rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
+projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
+usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
+partitioned append-only ledger with partition maintenance, idempotency claims (409 / 422 / replay),
+`POST /api/v1/chat` behind JWT + RBAC with tenant taken only from the token, tenant-scoped reads
+(cross-tenant 404), one error shape, and separate liveness and readiness probes. Phase 2 adds the
+prompt registry: immutable checksummed versions (enforced by a database trigger), one active
+version per tenant per prompt (partial unique index), substitution-only templates with
+schema-checked variables, a system prompt that only a prompt admin can change, promotion as one
+locked transaction, and an outbox event written in the same transaction as every ledger row.
+Phase 3 adds the first real provider (OpenAI, behind the `real-provider` profile), a capability
+catalogue with versioned, immutable prices, a `BigDecimal` cost engine, usage provenance
+(`PROVIDER_REPORTED` or `ESTIMATED`, with the pricing version on the row), and failure
+classification that retries only calls which provably never ran. A timeout after the request was
+sent is recorded as `UNKNOWN_OUTCOME` with no actual cost and is never re-sent; a release-blocking
+test proves one send for one call. From Phase 8 a relay publishes the outbox to Kafka (see "What events do not cover" below). Phase 4 adds the controls around the call. A budget in Postgres is authoritative
+(`FOR UPDATE`, then commit, then a synchronous projection to Redis, which is a recoverable dual write,
+not one transaction across two stores); if the projection fails, the provider is never called. An
+exact cache (in-process, then encrypted in Redis) fails open; the budget fails closed. A reconciler
+resolves reservations that a dead process left behind, holding rather than releasing any that may
+have reached the provider. Per-model circuit breakers and bulkheads, a per-tenant concurrency cap and
+failover that never follows an unknown outcome come with it. An opt-in semantic cache on pgvector,
+refused in code for classification, extraction and reasoning and never consulted for a registry prompt,
+has its tenant filter inside the vector query. The HNSW parameters were chosen from a measured sweep, and
+the same document measures why the cache is opt-in: on templated requests the nearest stored request was a
+different question for 489 of 500 queries (`docs/HNSW_SWEEP.md`, on a synthetic corpus). Phase 5 screens every request before it can reach a cache or a
+provider: structured identifiers (card numbers by Luhn, IBANs, emails and a few national ids) are masked and
+recorded as type and count only, injection-style text is scored and allowed, flagged or refused per tenant, and
+a release-blocking test searches every log line, metric tag and evidence table for the payload. Provider
+destinations are fixed and checked, an oversized body is refused before it is parsed, each tenant has its own
+rate limit, and the process will not start if debug capture is enabled without its controls. The detectors have
+blind spots, pinned by tests (`PatternDetectorTest`). Phase 6 puts an evaluation gate in front of prompt promotion: a
+version that has never been active can only be promoted with an evaluation run that exists for the tenant, measured
+that exact version and checksum, and scored at or above a configured threshold. A deliberately degraded candidate is
+refused with its failing cases listed. What that does and does not establish is under "What evaluation does not
+cover" below. Phase 7 adds `POST /api/v1/chat/stream`: the same governed path delivered as server-sent events,
+with a bounded buffer that ends a stream the client cannot keep up with, cancellation that closes the provider
+connection, and one ledger row for however the stream ends. A client that disconnects mid-stream does not un-spend
+what the provider produced: the row is `PARTIAL_STREAM`, the reservation is settled, and the usage is the provider's
+if it reported any and an estimate labelled `ESTIMATED` if not. What that does and does not establish is under
+"What streaming does not cover" below. Phase 8 publishes the outbox to Kafka through a relay and keeps rollups in a second deployable, `usage-aggregator`, idempotent by event id, with a dead-letter queue whose replay and discard take two people. Phase 9 adds `gateway-console`, a React operator console that is a client of the protected API and nothing more: usage from the rollups, a ledger explorer bounded by the server (31 days, 200 rows, keyset cursor, tenant from the token), budget and prompt administration through the audited endpoints, and a live feed that is only a hint. Redis pub/sub over SSE loses what it publishes while a tab is away, so the console reads the ledger after every reconnect, and a Playwright golden path proves the missed calls come back from the ledger. What that does and does not establish is under "What the console does not cover" below. Phase 10 makes it observable without widening what it reveals: metrics counted from the committed ledger row with four bounded labels (provider, model, status, task class; never a tenant, and never cost, which is not a double), a trace per call whose attempt spans show retry and failover in order and carry `gen_ai.*` attributes but no text, ECS JSON logs with the trace id on every line, a Grafana dashboard, twelve alert rules each with an owning team and a runbook section (`docs/RUNBOOK.md`), and Alertmanager mail to a local capture container. `demo/up.sh` starts the stack in profiles; `demo/run_faults.sh` stops Redis, the broker and a gateway, checks each alert fires and its mail arrives, and puts everything back. The thresholds are sized to the demonstration, not tuned against traffic. The seeded price is the provider's list price, not a measured figure. The opt-in live run (3.8) is recorded in
+`docs/LIVE_RUN_REPORT.md`; `docs/FEATURE_TESTING_GUIDE.md` shows how to exercise each built feature
+by hand, with real captured responses. Items
+marked PROPOSED (see below) are planned additions, not approved scope.
+
+This README will be updated as phases land. Until a phase is tagged, treat its capabilities as

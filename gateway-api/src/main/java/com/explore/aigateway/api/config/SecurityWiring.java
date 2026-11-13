@@ -48,16 +48,41 @@ public class SecurityWiring {
                 s.defaultMinimum() == null ? DataSensitivity.PUBLIC : s.defaultMinimum(), s.tenants()));
     }
 
+    /** The per-replica bucket. Always present: it is the default limiter and the fallback of the shared one. */
     @Bean
-    TenantRateLimiter tenantRateLimiter(GatewayProperties properties) {
-        GatewayProperties.RateLimit rl = properties.rateLimit();
+    TenantRateLimiter localRateLimiter(GatewayProperties properties) {
+        return new TenantRateLimiter(defaultLimit(properties), perTenantLimits(properties), System::nanoTime);
+    }
+
+    @Bean
+    @org.springframework.context.annotation.Primary
+    com.explore.aigateway.core.ratelimit.RateLimiterPort rateLimiter(GatewayProperties properties,
+            TenantRateLimiter local,
+            @org.springframework.beans.factory.annotation.Qualifier("cacheRedis")
+            org.springframework.beans.factory.ObjectProvider<com.explore.aigateway.adapters.redis.RedisConnector> cacheRedis,
+            io.micrometer.core.instrument.MeterRegistry meters) {
+        if (properties.rateLimit().mode() != GatewayProperties.RateLimit.Mode.SHARED) {
+            return local;
+        }
+        io.micrometer.core.instrument.Counter fallbacks = io.micrometer.core.instrument.Counter
+                .builder("gateway.ratelimit.fallback")
+                .description("Rate-limit decisions made by the local bucket because the shared one did not answer")
+                .register(meters);
+        return new com.explore.aigateway.adapters.redis.RedisTokenBucketLimiter(cacheRedis.getObject(),
+                defaultLimit(properties), perTenantLimits(properties), local, fallbacks::increment);
+    }
+
+    private static TenantRateLimiter.Limit defaultLimit(GatewayProperties properties) {
+        return new TenantRateLimiter.Limit(properties.rateLimit().requestsPerSecond(), properties.rateLimit().burst());
+    }
+
+    private static Map<String, TenantRateLimiter.Limit> perTenantLimits(GatewayProperties properties) {
         Map<String, TenantRateLimiter.Limit> perTenant = new HashMap<>();
-        if (rl.tenants() != null) {
-            rl.tenants().forEach((tenant, l) ->
+        if (properties.rateLimit().tenants() != null) {
+            properties.rateLimit().tenants().forEach((tenant, l) ->
                     perTenant.put(tenant, new TenantRateLimiter.Limit(l.requestsPerSecond(), l.burst())));
         }
-        return new TenantRateLimiter(new TenantRateLimiter.Limit(rl.requestsPerSecond(), rl.burst()), perTenant,
-                System::nanoTime);
+        return perTenant;
     }
 
     @Bean

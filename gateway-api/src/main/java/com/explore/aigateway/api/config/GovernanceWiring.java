@@ -12,7 +12,6 @@ import com.explore.aigateway.api.invocation.Governance;
 import com.explore.aigateway.api.resilience.ModelGuards;
 import com.explore.aigateway.adapters.egress.EgressPolicy;
 import com.explore.aigateway.core.audit.AuditStore;
-import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
 import com.explore.aigateway.core.security.RequestScreen;
 import com.explore.aigateway.core.sensitivity.SensitivityClassifier;
 import com.explore.aigateway.core.security.SecurityAuditStore;
@@ -149,7 +148,7 @@ public class GovernanceWiring {
     Governance governance(BudgetGate gate, BudgetStore store, ResponseCache cache, SemanticCache semanticCache,
                           EmbeddingProvider embeddings, SemanticCachePolicy policy, TenantConcurrencyLimiter limiter,
                           ModelGuards guards, GatewayProperties p, RequestScreen screen,
-                          TenantRateLimiter rateLimiter, SecurityAuditStore securityAudit,
+                          com.explore.aigateway.core.ratelimit.RateLimiterPort rateLimiter, SecurityAuditStore securityAudit,
                           SensitivityClassifier sensitivity) {
         return new Governance(gate, store, cache, semanticCache, embeddings, policy, p.cache().semantic().ttl(),
                 limiter, guards, p.provider().callDeadline(), screen, rateLimiter, securityAudit, p.streaming(),

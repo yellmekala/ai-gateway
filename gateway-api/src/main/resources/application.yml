@@ -108,7 +108,10 @@ gateway:
     default-minimum: PUBLIC
     tenants: {}
   rate-limit:
-    # Per tenant, per replica, separate from the budget. A burst, then a steady rate.
+    # Per tenant, separate from the budget. A burst, then a steady rate. mode LOCAL: per replica (default).
+    # mode SHARED: one bucket in the cache Redis shared by all replicas; falls back to the local bucket if Redis
+    # does not answer, and counts it in gateway.ratelimit.fallback (ADR-21).
+    mode: LOCAL
     requests-per-second: 20
     burst: 40
     tenants: {}

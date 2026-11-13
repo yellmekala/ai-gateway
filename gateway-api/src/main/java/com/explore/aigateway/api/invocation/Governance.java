@@ -9,7 +9,6 @@ import com.explore.aigateway.core.cache.ResponseCache;
 import com.explore.aigateway.core.cache.SemanticCache;
 import com.explore.aigateway.core.cache.SemanticCachePolicy;
 import com.explore.aigateway.core.concurrency.TenantConcurrencyLimiter;
-import com.explore.aigateway.core.ratelimit.TenantRateLimiter;
 import com.explore.aigateway.core.security.RequestScreen;
 import com.explore.aigateway.core.sensitivity.SensitivityClassifier;
 import com.explore.aigateway.core.security.SecurityAuditStore;
@@ -32,7 +31,7 @@ public record Governance(BudgetGate budget,
                          ModelGuards guards,
                          Duration callDeadline,
                          RequestScreen screen,
-                         TenantRateLimiter rateLimiter,
+                         com.explore.aigateway.core.ratelimit.RateLimiterPort rateLimiter,
                          SecurityAuditStore securityAudit,
                          GatewayProperties.Streaming streaming,
                          SensitivityClassifier sensitivity) {

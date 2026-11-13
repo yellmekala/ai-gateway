@@ -419,7 +419,7 @@ ADR-11 Postgres authoritative · ADR-12 post-send timeouts never retried · ADR-
 are mechanism, not boundary · ADR-14 readiness separate from liveness · ADR-15 leaks documented ·
 **ADR-16 no cross-store atomic transaction** · **ADR-17 core owns ports and policy, adapters live
 outside**. **ADR-18 operational agents are external consumers (proposed)** · **ADR-19 ledger metadata export (proposed)** · **ADR-20 data-sensitivity routing refuses rather than
-downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (proposed)**.
+downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (built)**.
 
 ---
 
@@ -573,7 +573,7 @@ allow-list, secrets only by `secretKeyRef`. Datastores are external values. CI: 
 `TenantRateLimiter` becomes the default local adapter. A Redis adapter runs a Lua token bucket (one script,
 one round trip) on a tenant-namespaced key. Unavailable store → fall back to the local bucket and count the
 fallback (the ADR-21 proposal; rate limiting protects capacity, it is not money, so it does not fail closed
-like the budget). `SharedRateLimitIT` runs three instances on one Redis.
+like the budget). **As built:** `RedisTokenBucketLimiterIT` runs three limiter instances (own connection and local bucket each) on one Redis; the Lua script uses the Redis clock; the cache Redis carries it; the counter is `gateway.ratelimit.fallback`. Selected by `gateway.rate-limit.mode: SHARED`.
 
 **15.13 README restructure (13.6).** Ten-line summary, then "design decisions to ask me about", each linking
 to its ADR and its test. Done last so it can quote the measured figures from 15.10.

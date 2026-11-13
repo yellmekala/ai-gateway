@@ -2082,3 +2082,24 @@ The incident-triage agent lives in `D:\Dev\ops-agent` (ADR-18). Its evidence: `d
   system before each start.
 - **Phase 10, a flaky rule test.** One promtool run expected a count of 2 and saw 1: the recording rules were in their own group,
   evaluated independently of the alerts that read them. They now sit first in the group that reads them.
+
+### 13.5 Shared rate limiter (real capture)
+
+`gateway.rate-limit.mode: SHARED` (default `LOCAL`) keeps a tenant's bucket in the cache Redis, so replicas share it (ADR-21). Three real gateway processes on one Redis, limit burst 10 at 0.01 per second, 30 requests round-robin across the three. Full capture: `docs/evidence/phase13/shared-rate-limit.txt`.
+
+```
+1. shared mode, 3 replicas:        10 x 200, 20 x 429      (per-replica buckets would have admitted 30)
+   gateway_ratelimit_fallback_total 0.0 on each replica
+2. cache Redis stopped, 36 requests across the replicas:   30 x 200, 6 x 429
+   gateway_ratelimit_fallback_total 12.0 on each replica    (each replica fell back to its own bucket of 10)
+3. added latency, 400 sequential cache-miss stub calls on one replica, local vs shared, two runs each:
+   LOCAL  mean 58.03 / 50.06 ms   SHARED mean 58.17 / 52.29 ms
+```
+
+**Honest scope.** While Redis is unavailable the old per-replica behaviour returns (about N times the rate), by design: rate limiting protects capacity and spends no money, so it does not fail closed like the budget. Redis stays out of the picture unless `SHARED` is chosen. The latency figure is a sequential `curl` loop on one laptop, so it shows the added Redis round trip is smaller than run-to-run noise (about 2 ms); it is not a throughput result and was not added to `LOAD_TEST.md`.
+
+**Interview takeaway.** "I put the limiter behind a port and kept the per-replica bucket as the default. The shared one is a single Lua script on the cache Redis, on Redis's own clock. I decided the failure mode before writing it: fall back to the local bucket and count it, because a limiter that refuses everything when Redis is down turns a cache outage into a full outage. The budget makes the opposite choice, because it guards money."
+
+`RedisTokenBucketLimiterIT` (3): total across three replicas within the limit, refusal with Retry-After and tenant isolation, and fallback with the local burst enforced and every fallback counted.
+
+**Spend.** None. **Not re-checked:** `verify_guide.sh` was not re-run.
