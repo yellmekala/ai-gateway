@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-13, Phase 13.1 to 13.6 built (13.1–13.4 committed; 13.5, 13.6 uncommitted) on top of Phase 11 (committed, tag `phase11`) and Phase 12. Phase 11 is uncommitted; commit status last checked against `origin/main` (`bad2dbd`) and tags `phase1`–`phase10`; CI not verified from this workstation.
+Last updated: 2026-11-13. Phases 1–11 and 13.1–13.6 built and committed (13.5–13.6 in `7217a0b`); Phase 12 built and committed in its own repository (`D:\Dev\ops-agent`, head `588f29e`).
 Previous update: 2026-11-11, end of Phase 10. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
@@ -28,7 +28,7 @@ from the real one, the real one is listed.
 | 9 Console, ledger explorer, live feed | `phase9` ✔ pushed (`48a8084`) | 6/6, with recorded deviations | green; console job: typecheck, 12 Vitest, build | ✅ §9.1–9.8, real provider, Playwright golden path | ✅ |
 | 10 Observability and profiles | `phase10` ✔ pushed (`bad2dbd`) | 7/7 + 10.8, with recorded deviations | green; telemetry job: promtool, amtool, compose | ✅ §10.1–10.7, stub, `run_faults.sh` exit 0 | ✅ |
 | 11 Cloud, Bedrock, export, consumer | `phase11` (to tag) | 7 items built offline, with recorded deviations | green; 717 run, 3 skipped | ✅ §11.1–11.5, offline | ✅ pending your commit |
-| 12 `ops-agent` (separate repo, `D:\Dev\ops-agent`) | none yet | built, 17 tests + 1 live run | green | ✅ §12 in this tracker; live and recorded-webhook run | ✅ pending its first commit |
+| 12 `ops-agent` (separate repo, `D:\Dev\ops-agent`) | committed in its own repo (`588f29e`) | built, 17 tests + 1 live run | green | ✅ §12 in this tracker; live and recorded-webhook run | ✅ committed |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -415,7 +415,7 @@ never applied. The one paid call in this phase is the `ops-agent` live run (Phas
 
 ---
 
-## Phase 12 — `ops-agent` (separate repository, `D:\Dev\ops-agent`, not committed)
+## Phase 12 — `ops-agent` (separate repository, `D:\Dev\ops-agent`, committed)
 
 Alertmanager webhook, a LangChain4j agent with four read-only audited tools, email to the alert's owner. ADR-18: no agent code in this repository.
 
@@ -539,7 +539,7 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 | 11.9 | **PROPOSED** OpenAI vs Bedrock on the same `gateway-eval` set: property pass rate, measured latency and cost | plan 11.9, TDD §15.3, BRD FR-14 | ✅ harness built; live figures not run |
 | 11.10–11.11 | **PROPOSED** Terraform, GitHub OIDC (no stored keys), deploy, record, destroy | plan 11.10–11.11, TDD §15.4 | ✅ plan only, not applied |
 | 11.12 | **PROPOSED** Ledger metadata export to object storage, text-free, tenant-prefixed (MinIO first) | plan 11.12, ADR-19, TDD §15.5, BRD FR-15 | ✅ built, s3mock instead of MinIO |
-| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ✅ built in `D:\\Dev\\ops-agent`, not committed |
+| Phase 12 | **PROPOSED** `ops-agent`, a separate repository: Alertmanager webhook, a LangChain4j agent with read-only audited tools, email | plan Phase 12, ADR-18, TDD §15.6, BRD FR-16 | ✅ built in `D:\\Dev\\ops-agent`, committed (`588f29e`) |
 | — | **Queue order:** Phase 11 commit → 13.1 → 13.2 → 13.3 → 13.4 → 13.5 → 13.6. Credential-gated steps do not block. One item green before the next | plan Phase 13, "Implementation order" | ⬜ |
 | 13.1 | **PROPOSED** Time to first token and stream duration timers (labels `model` and `outcome` only), `first_token_ms` on the ledger, Grafana panel | plan 13.1 | ✅ built, uncommitted: timers `gateway_stream_first_token` and `gateway_stream_duration` (labels `model`, `outcome`), `first_token_ms` (V10), span event `first_token`, Grafana panel; `StreamTimingIT` 3, `MetricCardinalityTest` +1; real capture in `docs/evidence/phase13/stream-timing.md`; no figure published (13.3). Found and fixed BUGS #45–#47 |
 | 13.2 | Routing by data sensitivity: `DataSensitivity`, `SensitivityClassifier`, catalogue `max_sensitivity`, failover filtered by the same rule, new status `SENSITIVITY_BLOCKED` | plan 13.2, ADR-20, TDD §15.9, BRD FR-20 | ✅ built, uncommitted: V11 (`max_sensitivity`, `data_sensitivity`, model `stub-private`), router clearance filter incl. failover, level in exact and semantic cache identity, RESTRICTED skips the semantic cache, HTTP 422, event field `dataSensitivity`, metric label `sensitivity`, console status. Tests: `SensitivityClassifierTest`, `SensitivityRoutingTest`, `SensitivityCacheKeyTest` 2, `SensitivityRoutingIT` 9, **`RestrictedNeverReachesPublicModelIT` 6 (release-blocking)**, `LedgerCompletenessTest` +1. Capture `docs/evidence/phase13/sensitivity-routing.md`. BUGS #48–#49. Deviations in TDD §15.9 "As built" |
