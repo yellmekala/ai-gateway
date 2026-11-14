@@ -58,7 +58,9 @@ class OutboxTransactionalIT extends AbstractApiIT {
         assertEquals(reply.text("correlationId"), event.get("correlation_id"));
         assertEquals("gateway.calls.v1", event.get("topic"));
         assertEquals("gateway.call.recorded", event.get("event_type"));
-        assertEquals(null, event.get("published_at"), "the relay is off in this context, so the row waits in Postgres");
+        // published_at is deliberately not asserted. KafkaRelayIT runs earlier with the relay on, and Spring caches
+        // that context, so its relay can publish this row before the query runs (CI run 43444853256). That the
+        // relay is off in the default context is asserted by OutboxAdminIT (relayEnabled=false).
         assertFalse(((String) event.get("payload")).contains(marker), "no prompt text in the event");
         assertFalse(((String) event.get("payload")).contains("summarise"));
     }
