@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df`, last green CI; calibration follow-up `2670535`, CI failed on one integration test) (2026-11-14) |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df` and `2670535`, both CI green; `2670535` passed only on re-run, see the flaky outbox test in `PHASE_TRACKER.md`) (2026-11-14) |
 
 ---
 

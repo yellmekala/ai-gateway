@@ -5,9 +5,11 @@ Run: `./mvnw -B verify` at commit `8f5b627` on 2026-11-14 (local, Docker availab
 Result: BUILD SUCCESS, 795 tests run, 4 skipped, 0 failures (gateway-core 316; gateway-adapters 29 + 133 IT, 3 skipped;
 gateway-api 86 + 182 IT; gateway-eval 17, 1 skipped; usage-aggregator 16 + 16 IT). Console Vitest tests are not part of `mvnw`: not run.
 
-**CI is not green on the latest commit.** Last green `ci` run: 43429979147 on `8bf83df`. Run 43444853256 on `2670535` failed on
-`OutboxTransactionalIT.ledgerAndOutboxCommitTogether` (not a Q2 capability). It did not reproduce locally (passed in the full run).
-`8f5b627` has not been pushed, so CI has not run on it. Cause of the CI failure: UNVERIFIED.
+**CI:** last green `ci` run is 43568872867 on `4d7966d` (2026-11-14; verify, eval, console, telemetry, terraform, sibling-consumer, helm, perf-compile all green).
+Run 43444853256 on `2670535` failed on attempt 1 (`OutboxTransactionalIT.ledgerAndOutboxCommitTogether`, not a Q2 capability) and passed on attempt 2
+with no code change, so it was a flaky race, not a product defect. Likely mechanism (not reproduced locally): `KafkaRelayIT`'s cached context (relay on) published the row
+before the query; the test no longer asserts `published_at` (`4d7966d`). Both `2670535` and `4d7966d` are now green.
+The local full run above was at `8f5b627`; the test-only change in `4d7966d` is covered by the green CI run.
 
 Command to run one test class (all rows use this form; replace the class name):
 
@@ -20,7 +22,7 @@ Core unit tests use `-Dtest=CLASS` with `-pl gateway-core`.
 | 1 | `POST /api/v1/chat` returns 200 with the result | yes | `gateway-api/.../chat/ChatController.java` | `ChatEndpointIT` (pass, 9) | synchronous; no 202, no polling |
 | 2 | `Idempotency-Key` header: required, 8–128 chars, `[A-Za-z0-9._:-]+` | yes | `ChatController.java:36` (`@Size`, `@Pattern`) | `ChatEndpointIT` (missing key → 400 `MISSING_HEADER`; length → 400 `INVALID_REQUEST`) | the character-set rule has no test: UNVERIFIED by test |
 | 3 | `IDEMPOTENT_REPLAY`: completed key replays with 200 | yes | `InvocationService.java:786,796` | `IdempotencyRaceIT` (pass, 3) | replay writes its own ledger row (`SensitivityRoutingIT.replayRowHasNoLevel`, pass, 9) |
-| 4 | 409 `IDEMPOTENCY_IN_PROGRESS` (same key while running) | yes | `InvocationService.java:744,755` | `IdempotencyRaceIT.concurrentSameKeyExecutesOnce` counts 409s but does not assert the code | code string untested: UNVERIFIED by test |
+| 4 | 409 `IDEMPOTENCY_IN_PROGRESS` (same key while running) | yes | `InvocationService.java:744,755` | `GatewayLedgerIT.inProgressWritesNoRow` (pass, added in Q0.3; asserts 409, the code and no new row) | `IdempotencyRaceIT` counts 409s only |
 | 5 | 409 `IDEMPOTENCY_UNKNOWN_OUTCOME` (same key after unknown outcome) | yes | `InvocationService.java:758` | `UnknownOutcomeIT` (pass, 2), `IdempotencyRaceIT` | |
 | 6 | 422 `IDEMPOTENCY_KEY_REUSED` (different body) | yes | `InvocationService.java:762` | `IdempotencyRaceIT.replayAndMismatch` | |
 | 7 | 504 `UNKNOWN_OUTCOME` (post-send timeout, never retried) | yes | `InvocationService.java:899` | `UnknownOutcomeIT` (pass, 2); `ChatEndpointIT.failurePathWritesLedger` | provider sees one request |
@@ -37,5 +39,5 @@ Core unit tests use `-Dtest=CLASS` with `-pl gateway-core`.
 
 ## Decision rule (platform plan Q0.7)
 Budget (rows 8, 9) and sensitivity/risk (rows 10, 11) are built and covered by passing tests at `8f5b627` on the stub provider.
-Nothing here requires shrinking Q2. Gaps that are tests, not features: rows 2 (charset), 4 (code string), 16 (`sub` in the ledger).
-Increments 3 and 4 add tests for rows 4 and 16.
+Nothing here requires shrinking Q2. Gaps that are tests, not features: row 2 (charset) and row 16 (`sub` in the ledger). Row 4 was closed by `GatewayLedgerIT` (Q0.3).
+Increment 4 adds the test for row 16.

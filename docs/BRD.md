@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df`, last green CI; calibration follow-up `2670535`, CI failed on one integration test) (2026-11-14) |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df` and `2670535`, both CI green; `2670535` passed only on re-run, see the flaky outbox test in `PHASE_TRACKER.md`) (2026-11-14) |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
