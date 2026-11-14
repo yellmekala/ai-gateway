@@ -140,9 +140,9 @@ constraint violation on insert, which the service translates:
 
 | Existing state | Fingerprint | Response |
 |---|---|---|
-| `IN_PROGRESS` | matches | `409 Conflict` (or `202` with a poll reference) |
+| `IN_PROGRESS` | matches | `409 IDEMPOTENCY_IN_PROGRESS` (no `202`, no polling) |
 | `COMPLETED` | matches | Replay the stored outcome, status `IDEMPOTENT_REPLAY` |
-| `UNKNOWN_OUTCOME` | matches | `409` with the unknown state surfaced — the caller decides |
+| `UNKNOWN_OUTCOME` | matches | `409 IDEMPOTENCY_UNKNOWN_OUTCOME` — the caller decides |
 | any | **differs** | `422` — key reuse with a different body is a client bug, never silently accepted |
 
 Stale `IN_PROGRESS` rows past `expires_at` are reclaimed by the reconciler, which also resolves the

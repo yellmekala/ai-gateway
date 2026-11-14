@@ -192,7 +192,7 @@ Read this before quoting anything from this repository.
 | DLP | Pattern-based detection and masking of structured identifiers. Free-form disclosure passes through |
 | Prompt injection prevention | Risk signalling. Containment comes from the model having no tools and no authority here |
 | Atomic budget reservation | Recoverable dual write — Postgres authoritative, Redis projected, reconciler repairs (ADR-16) |
-| Exactly-once event delivery | At-least-once; consumers deduplicate by event id |
+| Each event delivered once | At-least-once; consumers deduplicate by event id |
 | Output quality evaluation | Deterministic property assertions with pinned settings, gating promotion. No baseline comparison, no drift handling, no human labelling — a future phase, see "What evaluation does not cover" |
 | Invoice-level cost accuracy | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance |
 | High availability | Three local replicas share one machine. The ECS deployment is a reference deployment |

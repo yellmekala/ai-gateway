@@ -15,7 +15,7 @@ Companion docs: [FLOWS.md](FLOWS.md) ยง8, [SCHEMA_DESIGN.md](SCHEMA_DESIGN.md) ย
 | Delivery | **At-least-once** | Every consumer must be idempotent by `eventId` |
 | Ordering | Per partition only, keyed by `tenantId` | No cross-tenant ordering. Do not assume global sequence |
 | Duplication | Expected, not exceptional | Relay may publish and fail before marking; the row is retried |
-| Exactly-once | **Never claimed** | Any design requiring it is wrong for this system |
+| Single delivery | **Never claimed** | Any design that needs each event delivered once only is wrong for this system |
 | Loss | Prevented by the outbox, not by the broker | An unpublished row stays in Postgres until published |
 | Payload | Identifiers and numbers only | No prompt text, no response text, no masked values, ever |
 

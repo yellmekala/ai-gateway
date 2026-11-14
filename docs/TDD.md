@@ -6,7 +6,7 @@
 | Document | TDD — version 3 (canonical) |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 built against mocks, uncommitted (2026-11-13) |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df`, last green CI; calibration follow-up `2670535`, CI failed on one integration test) (2026-11-14) |
 
 ---
 
@@ -151,8 +151,8 @@ ones most systems omit, and they are what distinguishes this design in a technic
 
 | Step | Component | Behaviour |
 |---|---|---|
-| 1 | API + security | Validate JWT (issuer, audience, expiry, clock skew, algorithm allow-list). Derive tenant and roles. Reject any tenant override. Validate idempotency key. |
-| 2 | Idempotency | Claim the key as `IN_PROGRESS`. Concurrent same key → `409` (or `202` with poll reference). Completed key → replay stored outcome, status `IDEMPOTENT_REPLAY`. |
+| 1 | API + security | Validate JWT (issuer, audience, expiry, clock skew; RS256 only). Derive tenant and roles. Reject any tenant override. Validate idempotency key. |
+| 2 | Idempotency | Claim the key as `IN_PROGRESS`. Concurrent same key → `409 IDEMPOTENCY_IN_PROGRESS`; no `202`, no polling. Completed key → replay stored outcome, status `IDEMPOTENT_REPLAY`. |
 | 3 | Policy preparation | Resolve immutable prompt version; validate template variables; render deterministically; classify injection risk; apply masking; compute the resolved-prompt checksum. |
 | 4 | Budget **eligibility** | Read-only availability check. Insufficient → `BUDGET_BLOCKED`, no reservation written. |
 | 5 | Cache | Exact cache by full policy identity; semantic only for approved task classes. Hit → ledger row, no reservation ever taken. |
@@ -264,7 +264,7 @@ unsafe content; retry only where pre-send safe or the provider supports idempote
 
 | Concern | Control |
 |---|---|
-| Authentication | JWT resource server — issuer, audience, expiry, clock skew, algorithm allow-list, JWK refresh and rotation, service-to-service audience separation |
+| Authentication | JWT resource server — issuer, audience (`aud` must contain the configured value), expiry, clock skew 30 s, RS256 only, JWK set URI (refreshed by the decoder) or a fixed public key. One audience for users and services; no service-to-service audience separation |
 | Authorisation | RBAC on every admin endpoint, with an authorization test per role |
 | Identity | `TenantContext` only. A tenant header is never trusted, including from internal callers |
 | Isolation | Tenant in every repository signature, cache key, budget key, event payload and operator filter; inside every vector query. Cross-tenant → `404` |

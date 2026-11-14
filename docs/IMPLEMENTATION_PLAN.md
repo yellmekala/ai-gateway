@@ -69,7 +69,7 @@ Stub provider only. No spend, no external dependency, fast loop.
 | 1.3 | Stub adapter implementing the full port including `classify()` | `StubAdapterTest` |
 | 1.4 | `POST /api/v1/chat` behind JWT + RBAC | `ChatEndpointIT` |
 | 1.5 | Tenant-scoped repositories; cross-tenant → 404 | `TenantIsolationIT` **(blocking)** |
-| 1.6 | `idempotency_record` with `IN_PROGRESS`/`COMPLETED`/`UNKNOWN_OUTCOME`; concurrent key → 409/202 | `IdempotencyRaceIT` **(blocking)** |
+| 1.6 | `idempotency_record` with `IN_PROGRESS`/`COMPLETED`/`UNKNOWN_OUTCOME`; concurrent key → 409 | `IdempotencyRaceIT` **(blocking)** |
 | 1.7 | Ledger row on every terminal status | `LedgerCompletenessTest` **(blocking)** |
 | 1.8 | One error shape; liveness and readiness **separate** | `ErrorShapeTest`, `ProbeSeparationTest` |
 

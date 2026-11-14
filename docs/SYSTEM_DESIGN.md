@@ -575,7 +575,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | "A disconnect is detected immediately" | It is noticed on the next failed write or keep-alive. A write into a socket buffer can still succeed after the client has gone. |
 | "Streams are retried or failed over" | Never, once the provider has been asked. |
 | "Atomic budget reservation" | Recoverable dual write. Postgres authoritative, Redis projected, reconciler repairs (ADR-16). |
-| "Exactly-once event delivery" | At-least-once relay; consumers deduplicate by event id. |
+| "Each event is delivered once" | At-least-once relay; consumers deduplicate by event id. |
 | "Evaluation" implying quality judgement | Deterministic property assertions with pinned settings, gating promotion. No frozen baseline comparison, no drift handling, no human labelling, model-graded scoring only as an advisory, separately stored grade that promotion never reads (ADR-22, 14.1), calibrated once against 8 hand-scored synthetic items. A passing run says a candidate satisfied a few dozen assertions at one moment |
 | "Promotion is gated by evaluation" | A never-active version needs a stored run that measured its exact checksum and scored at or above the threshold. A rollback to a version that was active before does not. The threshold is a configured number, and the dataset is whatever the prompt owner wrote |
 | "Invoice-level cost accuracy" | Provider-reported usage where available, `ESTIMATED` where not, with pricing provenance retained. No billing-export reconciliation. |

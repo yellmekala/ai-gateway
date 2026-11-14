@@ -73,9 +73,9 @@ ArchUnit-enforced rules:
 
 ```mermaid
 flowchart LR
-    req[Request + Bearer JWT] --> f1[JWT validation<br/>issuer · audience · expiry · skew<br/>algorithm allow-list · JWK rotation]
+    req[Request + Bearer JWT] --> f1[JWT validation<br/>issuer · audience · expiry · skew<br/>RS256 only · JWK set URI or public key]
     f1 --> f2[RBAC<br/>@PreAuthorize per role]
-    f2 --> f3[Idempotency claim<br/>IN_PROGRESS · 409/202 on race]
+    f2 --> f3[Idempotency claim<br/>IN_PROGRESS · 409 on race]
     f3 --> f4[Correlation + MDC]
     f4 --> ctrl[Controller]
     ctrl --> svc[Service reads identity ONLY from TenantContext]
@@ -94,7 +94,7 @@ negative test is release-blocking.
 ```mermaid
 flowchart TD
     req[Request + Idempotency-Key] --> i{Idempotency claim}
-    i -- concurrent --> c409[409 / 202]
+    i -- concurrent --> c409[409]
     i -- completed --> led[Ledger row: IDEMPOTENT_REPLAY]
     i -- claimed --> risk{Injection risk}
     risk -- block --> led

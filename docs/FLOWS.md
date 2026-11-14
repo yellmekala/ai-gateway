@@ -163,7 +163,7 @@ sequenceDiagram
         A->>PG: INSERT (K) → unique violation
         A->>PG: SELECT existing row
         alt state IN_PROGRESS, fingerprint matches
-            A-->>C2: 409 (or 202 + poll ref)
+            A-->>C2: 409 IDEMPOTENCY_IN_PROGRESS
         else state COMPLETED, fingerprint matches
             A->>PG: INSERT ledger (IDEMPOTENT_REPLAY)
             A-->>C2: 200 stored outcome

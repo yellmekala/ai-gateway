@@ -6,7 +6,7 @@
 | Document | BRD — version 3 (canonical) |
 | Supersedes | All earlier BRD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §3 |
 | Companion docs | `TDD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
-| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 built against mocks, uncommitted (2026-11-13) |
+| Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df`, last green CI; calibration follow-up `2670535`, CI failed on one integration test) (2026-11-14) |
 | Data classification | Synthetic data only. No client names, hostnames or internal identifiers anywhere in this repository. |
 
 **What this is.** A Java-native AI control plane with deliberate boundaries, measurable governance,
@@ -36,7 +36,7 @@ one system of record.
 |---|---|---|
 | Governed model access | Every invocation carries tenant, policy, prompt version, model, outcome and usage evidence | Replacing the consuming application's business policy |
 | Cost control | No concurrent request bypasses configured token or monetary budgets | Provider invoice reconciliation without a billing export |
-| Provider resilience | Routing selects an eligible model and fails over **only** where execution is known safe to retry | Exactly-once inference across external providers |
+| Provider resilience | Routing selects an eligible model and fails over **only** where execution is known safe to retry | A guarantee of exactly one provider request when a timeout lands after the request was sent (the outcome is recorded as unknown, never retried) |
 | Prompt delivery discipline | Only evaluated, immutable prompt content is eligible for promotion | A general-purpose LLM quality platform |
 | Portfolio credibility | Every phase has tests, a runnable demo, and explainable failure modes | Running a production topology on one laptop |
 
@@ -76,7 +76,7 @@ principle — that is the difference between a platform and a distributed monoli
 | FR-08 | Security screening | Pattern masking and injection risk classification are **signals and policies**, not claims of prevention. |
 | FR-09 | Streaming lifecycle | Capture start, completion, cancellation, partial stream and provider failure. Settle usage when reported; label the usage `ESTIMATED` honestly when not. Built in Phase 7. |
 | FR-10 | Operational interface | Health, readiness, metrics and protected operator queries, with no prompt or response payload leakage. |
-| FR-11 | Idempotency | Every mutating request carries a client key. Concurrent same-key requests never execute twice — they wait, or receive `409`/`202`. |
+| FR-11 | Idempotency | Every mutating request carries a client key. Concurrent same-key requests never execute twice. Chat is synchronous: the first request gets `200`; a same-key request while it runs, or after an unknown outcome, gets `409`; a completed key replays with status `IDEMPOTENT_REPLAY`. There is no `202` and no polling. |
 | FR-12 | **PROPOSED** Live-model evaluation run | A fixed question set runs against the real provider; a hand-scored sample is recorded; every cost and latency figure comes from this repository's ledger. |
 | FR-13 | Alert delivery (proposed, built in Phase 10 with mail capture) | Alert rules deliver email through Alertmanager; each forced scenario produces one message naming the rule and its owner. |
 | FR-14 | **PROPOSED** Cross-provider comparison | The same evaluation set runs through OpenAI and Bedrock; results are deterministic property pass rate, measured latency and measured cost. No quality claim. |
@@ -96,7 +96,7 @@ principle — that is the difference between a platform and a distributed monoli
 
 | ID | Area | Requirement |
 |---|---|---|
-| NFR-01 | Security | JWT validated for issuer, audience, expiry, clock skew and algorithm allow-list; JWK rotation handled; service-to-service audience separation; RBAC on every admin endpoint with authorization tests per role |
+| NFR-01 | Security | JWT validated for issuer, audience (the `aud` claim must contain the one configured value), expiry and clock skew; RS256 only; key from a JWK set URI (keys refreshed by the decoder) or a fixed public key; services and users share one audience (no service-to-service audience separation); RBAC on every admin endpoint with authorization tests per role |
 | NFR-02 | Isolation | Tenant mandatory in every persistence query, cache key, budget key, event payload and operator filter. Cross-tenant access returns `404`, never `403` |
 | NFR-03 | Reliability | Bounded provider timeouts, circuit breaker per provider-model, bulkheads with explicit queue limits and timeout budgets, connection-pool ceilings, defined overload response |
 | NFR-04 | Governance availability | Governance state is correctness-critical. When it cannot be enforced, calls are rejected with `GOVERNANCE_UNAVAILABLE`. Non-governance infrastructure (cache, aggregation, console) may degrade freely |
@@ -131,7 +131,7 @@ environment. "Local only" is not a control.
 | Budget fails closed | A control that degrades to permissive is not a control | Explicit `GOVERNANCE_UNAVAILABLE` response; HA Redis in production; durable records reconciled |
 | Postgres authoritative, Redis projected | Redis is not durable by configuration everywhere; a control whose state can vanish is not auditable | Reconciler repairs the projection; provider call blocked until projection succeeds |
 | Reserve immediately before the provider call | Avoids reserve/release churn and races on free cache hits | Budget **eligibility** still checked before cache; only the reservation moves later |
-| Outbox before Kafka | A durable transaction boundary matters before asynchronous scale-out | Never claim exactly-once delivery; consumers deduplicate by event id |
+| Outbox before Kafka | A durable transaction boundary matters before asynchronous scale-out | Claim only at-least-once delivery with consumer deduplication by event id |
 | Pattern masking, not DLP | Useful, with known limits | Test false positives and negatives; state the limit in the README |
 | Semantic cache opt-in | Similarity does not establish response interchangeability | Approved task classes only, tenant isolation inside the query, short TTL, recorded similarity metadata |
 | Refuse rather than downgrade (FR-20, built) | Sending restricted data to a less trusted model to keep a call alive is a disclosure, not a recovery | Availability for `RESTRICTED` traffic depends on the cleared models only; the refusal is visible in the ledger and on the dashboard |

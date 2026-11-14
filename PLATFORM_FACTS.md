@@ -219,12 +219,14 @@ CI (`gh run list`): the last green `ci` run is **43429979147** on `8bf83df` (202
 
 ## 10. Docs vs code
 
-| Doc says | Code says |
-|---|---|
-| BRD FR-11 and TDD §4 step 2: concurrent same key → `409`/`202` with poll reference | 409 only; no 202 or poll path (`InvocationService.java`) |
-| BRD NFR-01, TDD §9: "service-to-service audience separation" | one audience value (`SecurityConfig.java`) |
-| TDD §9: "algorithm allow-list" | a single algorithm, RS256 |
-| BRD and TDD status rows: Phase 14 "uncommitted" | committed as `8bf83df`; CI green |
-| TDD §3.3 TaskClass list includes `EMBEDDING` | matches the code, but routing support for EMBEDDING over `/chat` is UNVERIFIED |
-| Expectations of RFC 7807 errors (common for Spring) | problem details disabled; custom `ApiError` JSON |
-| `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API does not return them |
+Rows 1–4 were corrected in the docs in increment Q0.2 (2026-11-14); the code did not change.
+
+| Doc said | Code says | Docs now |
+|---|---|---|
+| BRD FR-11, TDD §4 step 2, SCHEMA_DESIGN, FLOWS, ARCHITECTURE, IMPLEMENTATION_PLAN 1.6: concurrent same key → `409`/`202` with poll reference | 409 only; no 202 or poll path (`InvocationService.java`) | fixed |
+| BRD NFR-01, TDD §9: "service-to-service audience separation" | one audience value; `aud` must *contain* it, so extra audiences are allowed (`SecurityConfig.java:139`) | fixed |
+| TDD §4/§9, BRD NFR-01, ARCHITECTURE: "algorithm allow-list" | a single algorithm, RS256 (`SecurityConfig.java:161,166`) | fixed |
+| BRD, TDD, PHASE_TRACKER status rows: Phase 13/14 "uncommitted" | committed `699f272`, `2913d46`, `8bf83df`, `2670535` (git log) | fixed |
+| TDD §3.3 TaskClass list includes `EMBEDDING` | matches the code; routing support for EMBEDDING over `/chat` is UNVERIFIED | open |
+| Expectations of RFC 7807 errors (common for Spring) | problem details disabled; custom `ApiError` JSON | no doc claims 7807 |
+| `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API does not return them | open |

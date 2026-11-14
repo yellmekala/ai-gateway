@@ -3,7 +3,7 @@
 Status of every plan item: what was built, how, which test proves it, and whether it has been
 exercised by hand (`FEATURE_TESTING_GUIDE.md`). **Updated at the end of every phase.**
 
-Last updated: 2026-11-13, end of Phase 14. Phases 1–11 and 13.1–13.6 built and committed (13.5–13.6 in `2913d46`); Phase 14 built against mocks, green, uncommitted; Phase 12 built and committed in its own repository (`D:\Dev\ops-agent`, head `588f29e`).
+Last updated: 2026-11-13, end of Phase 14. Phases 1–11 and 13.1–13.6 built and committed (13.5–13.6 in `2913d46`); Phase 14 committed (`8bf83df`, CI green; calibration `2670535`, CI failed on `OutboxTransactionalIT.ledgerAndOutboxCommitTogether`); Phase 12 built and committed in its own repository (`D:\Dev\ops-agent`, head `588f29e`).
 Previous update: 2026-11-13, Phase 12 and 13.5–13.6 committed. Test counts are from the last full
 `./mvnw -B -ntp clean install` on that date.
 
@@ -30,7 +30,7 @@ from the real one, the real one is listed.
 | 11 Cloud, Bedrock, export, consumer | committed (`7f866ed`) | 7 items built offline, with recorded deviations | green; 717 run, 3 skipped | ✅ §11.1–11.5, offline | ✅ |
 | 12 `ops-agent` (separate repo, `D:\Dev\ops-agent`) | committed in its own repo (`588f29e`) | built, 17 tests + 1 live run | green | ✅ §12 in this tracker; live and recorded-webhook run | ✅ committed |
 | 13 Interview-impact hardening | committed (`699f272`, `2913d46`) | 6/6, with recorded deviations | green | ✅ §13.1–13.5 | ✅ |
-| 14 Advisory judge, embedding harness | 8bf83df (+ calibration uncommitted) | 2/2 built against mocks; live judge calibration done; fine-tune not run | green; 795 run, 4 skipped | ✅ §14.1–14.2, stub and offline plan | ✅ pending your commit |
+| 14 Advisory judge, embedding harness | committed (`8bf83df`, `2670535`) | 2/2 built against mocks; live judge calibration done; fine-tune not run | green; 795 run, 4 skipped | ✅ §14.1–14.2, stub and offline plan | ✅ (`2670535` CI red, see header) |
 
 **Phase gate (plan, top):** build clean · focused tests pass · demo runs · one failure mode
 deliberately exercised · explainable for three minutes without notes. That last one is yours: the
@@ -435,7 +435,7 @@ Alertmanager webhook, a LangChain4j agent with four read-only audited tools, ema
 ---
 
 
-## Phase 14 — Advisory model grading and embedding harness (built against mocks, uncommitted)
+## Phase 14 — Advisory model grading and embedding harness (built against mocks, committed `8bf83df`, `2670535`)
 
 Owner go-ahead 2026-11-13. Stub provider, local containers and an offline Terraform plan; then, on a second go-ahead the same day, one live judge calibration on `openai-gpt-4o-mini`. **Spend: $0.00028470** (8 calls, by the ledger).
 
@@ -604,7 +604,7 @@ Full status for Phase 8: **631 run, 3 skipped in the key-less build; those 3 and
 
 ## Status narrative (moved from the README, 13.6)
 
-**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing), 13.2 (data-sensitivity routing), 13.3 (load test) and 13.4 (Kubernetes reference manifests) built and uncommitted.** Phase 0 verified the build skeleton, ArchUnit
+**Phases 1–10 built, committed and tagged; Phase 11 built offline (Bedrock adapter, ledger export, Terraform plan, container images), committed and tagged; Phase 12 (`ops-agent`) built in its own repository; Phase 13 proposed, 13.1 (stream timing), 13.2 (data-sensitivity routing), 13.3 (load test) and 13.4 (Kubernetes reference manifests) built and committed (`699f272`).** Phase 0 verified the build skeleton, ArchUnit
 rules for a framework-free core, Testcontainers wiring, `FOR UPDATE` concurrency, Redis Lua
 projection behavior, JTokkit encodings, Spring AI advisor shapes, Resilience4j ordering and OpenAI
 usage metadata. Phase 1 adds the normalized contracts and ports, a deterministic stub provider, the
