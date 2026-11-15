@@ -186,7 +186,7 @@ From `*/target/{surefire,failsafe}-reports` (failsafe summaries dated 2026-11-13
 | gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 12 | Playwright: local only (UNVERIFIED count) |
 
 Totals: 464 unit + 331 integration + 12 UI. These match `docs/PHASE_TRACKER.md` "Totals at the end of Phase 14".
-CI (`gh run list`, 2026-11-15): the last green `ci` run is **43671142174** on `4c6b5c8`, at `https://github.com/<owner>/ai-gateway/actions/runs/43568872867`. Run **43444853256** (`2670535`) failed on attempt 1 (`OutboxTransactionalIT`, a race) and passed on attempt 2 with no code change. Run **43421627674** (`e2da3d0`) is `failure`, attempt 1, cause not checked.
+CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4a22b19`, at `https://github.com/<owner>/ai-gateway/actions/runs/43708910928`; the run before it, **43671142174** on `4c6b5c8`, also passed. Run **43444853256** (`2670535`) failed on attempt 1 (`OutboxTransactionalIT`, a race) and passed on attempt 2 with no code change. Run **43421627674** (`e2da3d0`) is `failure`, attempt 1, cause not checked.
 
 ## 7. Built / not built / not run live
 
