@@ -140,8 +140,11 @@ public class SecurityConfig {
                 aud -> aud != null && aud.contains(security.audience()));
         OAuth2TokenValidator<Jwt> tenantPresent = new JwtClaimValidator<String>(TenantContextFactory.TENANT_CLAIM,
                 tenant -> tenant != null && !tenant.isBlank());
+        // JwtTimestampValidator checks exp only when it is present; a token without exp would never expire.
+        OAuth2TokenValidator<Jwt> expiryPresent = new JwtClaimValidator<Object>("exp", exp -> exp != null);
 
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                expiryPresent,
                 new JwtTimestampValidator(security.clockSkew()),
                 new JwtIssuerValidator(security.issuer()),
                 audience,

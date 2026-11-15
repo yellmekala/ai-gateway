@@ -30,7 +30,7 @@ Design: hexagonal. `gateway-core` uses no frameworks (ArchUnit enforces this). M
 
 ## Integration contract (for callers)
 - Endpoints: POST /api/v1/chat, POST /api/v1/chat/stream (SSE events: routed → token* → completed | error), GET /api/v1/invocations/{id}.
-- Auth: JWT RS256 only. Audience `ai-gateway`. Claims `tenant_id`, `sub`, `roles`. Clock skew 30s. Signing key comes from either a JWK set URI or a public key file (exactly one).
+- Auth: JWT RS256 only. Audience `ai-gateway`. Claims `tenant_id`, `sub`, `roles`, `exp` (required). Clock skew 30s. Signing key comes from either a JWK set URI or a public key file (exactly one).
 - Roles: GATEWAY_CONSUMER (chat), GATEWAY_OPERATOR, PROMPT_OWNER, PROMPT_ADMIN.
 - Service-to-service calls use the same token shape (role GATEWAY_CONSUMER). There is no separate service audience.
 - Tenant comes from the token only. Cross-tenant reads return 404. No tenant registration: the default budget applies until an operator sets one.

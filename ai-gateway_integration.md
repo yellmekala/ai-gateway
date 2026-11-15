@@ -34,7 +34,7 @@ Not testable over HTTP: 503 `NO_ELIGIBLE_MODEL`. The 256 KiB body cap keeps any 
 
 ## 2. Service-account tokens from a shared realm (S-3)
 
-Test: `gateway-api/src/test/java/com/explore/aigateway/api/security/ServiceTokenIT.java` (6 cases).
+Test: `gateway-api/src/test/java/com/explore/aigateway/api/security/ServiceTokenIT.java` (7 cases).
 Doc: `docs/integration/SERVICE_TOKEN_READINESS.md` (config, claims read, realm mapper checklist, open points).
 
 How it works: the test starts a local HTTP server that publishes a JWK set and points the gateway at it with
@@ -50,10 +50,11 @@ property cannot be overridden by a subclass). Tokens carry a realm-style issuer,
 | `audienceMustContainTheGateway` | `aud ["eka-api"]`; then `["eka-api","ai-gateway"]` | 401 `UNAUTHENTICATED`, no ledger row; 200 |
 | `rolesMustBeATopLevelClaim` | roles only under `realm_access.roles` | 403 `FORBIDDEN` |
 | `unknownSigningKey` | signed by a key the JWK set does not publish | 401 |
+| `missingExpiryIsRejected` | no `exp` claim | 401 `UNAUTHENTICATED`, no ledger row |
 
-Result 2026-11-15: 6 run, 0 failures, 0 errors (working tree on top of `cdddbac`).
+Result 2026-11-15: 7 run, 0 failures, 0 errors (6 at `89db71d`; the seventh added with the `exp`-required change).
 
-Findings for the platform: a token with no `exp` is accepted (validator checks only present claims); `aud` is a
+Findings for the platform: a token with no `exp` was accepted until the `exp`-required validator landed (2026-11-15); `aud` is a
 "contains" check, so a multi-audience token is accepted by every listed service; roles must be a top-level claim.
 
 ## 3. By-hand check with a realm-shaped token (optional)

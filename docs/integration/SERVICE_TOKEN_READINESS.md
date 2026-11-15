@@ -23,7 +23,7 @@ default signature algorithm to RS256 for this client.
 |---|---|---|---|
 | `iss` | yes | equality with the configured issuer | `SecurityConfig.java:146` |
 | `aud` | yes | must contain the configured audience; list or single string both work | `SecurityConfig.java:139` |
-| `exp`, `nbf` | validated if present | expiry with 30 s skew. **A token with no `exp` is accepted** (probed locally; `JwtTimestampValidator` only checks claims that exist) | `SecurityConfig.java:145` |
+| `exp` | yes | required (a token without it is 401), then checked with 30 s skew. `nbf` is checked if present | `SecurityConfig.java:142-146` |
 | `tenant_id` | yes | the tenant for every read, write, budget and cache key; written to `invocation_ledger.tenant_id` | `TenantContextFactory.java:22,34`; `SecurityConfig.java:141` |
 | `sub` | yes in practice | written to `invocation_ledger.subject` (`VARCHAR(128) NOT NULL`); `TenantContext` rejects a blank subject | `TenantContextFactory.java:34`; `TenantContext.java` |
 | `roles` | yes, **top level** | a JSON array of strings; each becomes `ROLE_<name>`. `/chat` needs `GATEWAY_CONSUMER` | `TenantContextFactory.java:23,43-46`; `SecurityConfig.java:69-71` |
@@ -57,13 +57,14 @@ and `realm_access`, plus the claims the gateway reads.
 | `audienceMustContainTheGateway` | `aud: ["eka-api"]` → 401 `UNAUTHENTICATED`, no ledger row; `aud: ["eka-api","ai-gateway"]` → 200 |
 | `rolesMustBeATopLevelClaim` | roles only under `realm_access.roles` → 403 `FORBIDDEN` |
 | `unknownSigningKey` | signed by a key the JWK set does not publish → 401 |
+| `missingExpiryIsRejected` | no `exp` claim → 401 `UNAUTHENTICATED`, no ledger row |
 
 Run: `./mvnw -B -pl gateway-api -am verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=ServiceTokenIT -Dfailsafe.failIfNoSpecifiedTests=false`
-Result 2026-11-15, local, stub provider: 6 tests, 0 failures.
+Result 2026-11-15, local, stub provider: 7 tests, 0 failures.
 
 ## Open points for the platform
 
-- **No `exp` is accepted.** If the realm ever issues a token without `exp` it would be valid for ever. Realm defaults always set it; a gateway-side "exp required" validator would be a small change (not made here; out of this increment's scope).
+- `exp` is required since 2026-11-15 (an `exp`-present validator in front of the timestamp validator). Before that a token without `exp` was accepted; found by probing during this increment.
 - `aud` **contains**, not equals: a token minted for several services is accepted by all of them. Per-service audiences do not isolate callers on their own; the realm's client scopes must.
 - One audience for users and services; there is no separate service audience (BRD NFR-01 as corrected in Q0.2).
 - Tenant is fixed per client by a mapper. A service that must call as several tenants needs one client per tenant.

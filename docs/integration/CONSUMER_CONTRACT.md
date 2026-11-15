@@ -20,7 +20,7 @@ Headers:
 
 | Header | Required | Rule | Source |
 |---|---|---|---|
-| `Authorization: Bearer <jwt>` | yes | RS256; `iss`, `aud` contains `ai-gateway`, `tenant_id`, `sub`, top-level `roles` containing `GATEWAY_CONSUMER`. See `SERVICE_TOKEN_READINESS.md` | `SecurityConfig.java` |
+| `Authorization: Bearer <jwt>` | yes | RS256; `iss`, `exp`, `aud` contains `ai-gateway`, `tenant_id`, `sub`, top-level `roles` containing `GATEWAY_CONSUMER`. See `SERVICE_TOKEN_READINESS.md` | `SecurityConfig.java` |
 | `Idempotency-Key` | yes | 8 to 128 chars of `[A-Za-z0-9._:-]`; unique per logical call per tenant | `ChatController.java:36` |
 | `X-Tenant-Id` or any tenant header or query parameter | must not be sent | 400 `TENANT_OVERRIDE_REJECTED`; tenant comes from the token only | `TenantOverrideRejectionFilter.java` |
 

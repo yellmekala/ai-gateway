@@ -141,6 +141,20 @@ class ServiceTokenIT extends AbstractApiIT {
         assertEquals(401, chat(token, "s3-" + UUID.randomUUID(), chatBody("hello")).status());
     }
 
+    @Test
+    @DisplayName("a token without exp is 401: it would otherwise never expire")
+    void missingExpiryIsRejected() {
+        String tenant = "tenant-s3-noexp-" + UUID.randomUUID();
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer(ISSUER).subject(SERVICE_SUBJECT).issuedAt(Instant.now())
+                .claim("tenant_id", tenant).claim("aud", List.of("ai-gateway"))
+                .claim("roles", List.of("GATEWAY_CONSUMER")).build();
+        Reply reply = chat(sign(REALM_KEY, claims), "s3-" + UUID.randomUUID(), chatBody("hello"));
+        assertEquals(401, reply.status());
+        assertEquals("UNAUTHENTICATED", reply.text("code"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM invocation_ledger WHERE tenant_id = ?",
+                Integer.class, tenant));
+    }
+
     /** realmStyleRoles=false puts the roles under realm_access.roles only; true also writes the top-level claim. */
     private static String token(String tenant, List<String> audience, List<String> roles, boolean topLevelRoles) {
         java.util.Map<String, Object> claims = new java.util.HashMap<>();
@@ -161,15 +175,19 @@ class ServiceTokenIT extends AbstractApiIT {
     }
 
     private static String sign(KeyPair keys, Map<String, Object> claims) {
-        RSAKey jwk = new RSAKey.Builder((RSAPublicKey) keys.getPublic())
-                .privateKey((RSAPrivateKey) keys.getPrivate()).keyID(KID).build();
-        NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(jwk)));
         Instant now = Instant.now();
         JwtClaimsSet.Builder builder = JwtClaimsSet.builder().issuer(ISSUER).subject(SERVICE_SUBJECT)
                 .issuedAt(now).expiresAt(now.plusSeconds(300));
         claims.forEach(builder::claim);
+        return sign(keys, builder.build());
+    }
+
+    private static String sign(KeyPair keys, JwtClaimsSet claims) {
+        RSAKey jwk = new RSAKey.Builder((RSAPublicKey) keys.getPublic())
+                .privateKey((RSAPrivateKey) keys.getPrivate()).keyID(KID).build();
+        NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(jwk)));
         return encoder.encode(JwtEncoderParameters.from(
-                JwsHeader.with(SignatureAlgorithm.RS256).keyId(KID).build(), builder.build())).getTokenValue();
+                JwsHeader.with(SignatureAlgorithm.RS256).keyId(KID).build(), claims)).getTokenValue();
     }
 
     private static KeyPair generate() {
