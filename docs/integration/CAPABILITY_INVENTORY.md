@@ -5,7 +5,7 @@ Run: `./mvnw -B verify` at commit `8f5b627` on 2026-11-14 (local, Docker availab
 Result: BUILD SUCCESS, 795 tests run, 4 skipped, 0 failures (gateway-core 316; gateway-adapters 29 + 133 IT, 3 skipped;
 gateway-api 86 + 182 IT; gateway-eval 17, 1 skipped; usage-aggregator 16 + 16 IT). Console Vitest tests are not part of `mvnw`: not run.
 
-**CI:** last green `ci` run is 43568872867 on `4d7966d` (2026-11-14; verify, eval, console, telemetry, terraform, sibling-consumer, helm, perf-compile all green).
+**CI:** last green `ci` run is 43671142174 on `4c6b5c8` (2026-11-15; verify, eval, console, telemetry, terraform, sibling-consumer, helm, perf-compile all green).
 Run 43444853256 on `2670535` failed on attempt 1 (`OutboxTransactionalIT.ledgerAndOutboxCommitTogether`, not a Q2 capability) and passed on attempt 2
 with no code change, so it was a flaky race, not a product defect. Likely mechanism (not reproduced locally): `KafkaRelayIT`'s cached context (relay on) published the row
 before the query; the test no longer asserts `published_at` (`4d7966d`). Both `2670535` and `4d7966d` are now green.

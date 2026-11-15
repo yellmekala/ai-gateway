@@ -25,7 +25,7 @@ Design: hexagonal. `gateway-core` uses no frameworks (ArchUnit enforces this). M
 | 14 | Advisory LLM judge (ADR-22, calibrated live on 8 items), embedding retrieval harness + SageMaker plan (ADR-23) | built; fine-tune not run |
 
 ## CI
-- Last green `ci` run: 43568872867 on 4d7966d (2026-11-14). 2670535 (run 43444853256) failed on attempt 1 (flaky OutboxTransactionalIT race) and passed on re-run; 4d7966d removes the racy assertion.
+- Last green `ci` run: 43671142174 on 4c6b5c8 (2026-11-15). 2670535 (run 43444853256) failed on attempt 1 (flaky OutboxTransactionalIT race) and passed on re-run; 4d7966d removes the racy assertion.
 - Tests: about 795 run, 4 skipped (tracker, Phase 14 row). Real Postgres and Redis via Testcontainers; no mocked data layer.
 
 ## Integration contract (for callers)

@@ -101,6 +101,6 @@ tenant **header or query parameter** is 400 `TENANT_OVERRIDE_REJECTED`. Both are
 - `OutboxTransactionalIT` no longer asserts `published_at IS NULL` (commit `4d7966d`): the relay context cached by
   `KafkaRelayIT` can publish the row in the same JVM. Caused one flaky CI failure (run 43444853256, passed on re-run).
 - `docs/integration/CAPABILITY_INVENTORY.md`: 17 Q2 capabilities with source, test class and pass counts; last
-  full local run 795 run, 4 skipped, 0 failures at `8f5b627`; last green CI run 43568872867 on `4d7966d`.
+  full local run 795 run, 4 skipped, 0 failures at `8f5b627`; last green CI run 43671142174 on `4c6b5c8` (2026-11-15, includes all five increments).
 - Full local `./mvnw -B verify` on 2026-11-15 with increments 3, 4 and 5 in the tree (on top of `89db71d`): 814 run,
   0 failures, 0 errors, 4 skipped, 5 min 11 s.
