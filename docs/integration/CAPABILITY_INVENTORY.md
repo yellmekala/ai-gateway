@@ -34,10 +34,9 @@ Core unit tests use `-Dtest=CLASS` with `-pl gateway-core`.
 | 13 | Token: `aud` must contain `ai-gateway` | yes | `SecurityConfig.java:139`; config `application.yml:39` | `ChatEndpointIT.tokenValidation` (wrong audience → 401) | extra audiences allowed |
 | 14 | Token: `tenant_id` claim required; tenant only from token | yes | `TenantContextFactory.java:22,34` | `ChatEndpointIT.tokenValidation` (missing tenant → 401); `ChatEndpointIT` tenant header/body rejected (400) | |
 | 15 | Token: role `GATEWAY_CONSUMER` (claim `roles`) | yes | `SecurityConfig.java:50,66`; `TenantContextFactory.java:23` | `ChatEndpointIT.wrongRole` (403 `FORBIDDEN`) | |
-| 16 | Token: `sub` | yes (read and stored) | `TenantContextFactory.java:34`; ledger column `subject` (`V1__ledger_and_idempotency.sql:7`) | no test asserts the ledger `subject` for chat: UNVERIFIED by test | |
+| 16 | Token: `sub` | yes (read and stored) | `TenantContextFactory.java:34`; ledger column `subject` (`V1__ledger_and_idempotency.sql:7`) | `ServiceTokenIT.accepted` (pass, 6): ledger `subject` equals the token `sub`, `tenant_id` equals the claim | closed in increment 4 (S-3) |
 | 17 | Token: RS256, issuer, expiry, clock skew 30 s | yes | `SecurityConfig.java:139-166`; `application.yml:38-42` | `ChatEndpointIT.tokenValidation` (issuer, expiry, forged → 401) | skew boundary untested |
 
 ## Decision rule (platform plan Q0.7)
 Budget (rows 8, 9) and sensitivity/risk (rows 10, 11) are built and covered by passing tests at `8f5b627` on the stub provider.
-Nothing here requires shrinking Q2. Gaps that are tests, not features: row 2 (charset) and row 16 (`sub` in the ledger). Row 4 was closed by `GatewayLedgerIT` (Q0.3).
-Increment 4 adds the test for row 16.
+Nothing here requires shrinking Q2. Gaps that are tests, not features: row 2 (charset). Row 4 was closed by `GatewayLedgerIT` (Q0.3); row 16 by `ServiceTokenIT` (S-3, increment 4).
