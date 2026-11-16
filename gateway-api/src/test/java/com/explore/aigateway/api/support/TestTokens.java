@@ -65,6 +65,8 @@ public final class TestTokens {
         private String audience = AUDIENCE;
         private Instant expiresAt = Instant.now().plusSeconds(600);
         private KeyPair keys = TRUSTED;
+        private boolean withSubject = true;
+        private final java.util.Map<String, Object> extraClaims = new java.util.LinkedHashMap<>();
 
         public Builder tenant(String v) { tenant = v; return this; }
         public Builder subject(String v) { subject = v; return this; }
@@ -73,6 +75,9 @@ public final class TestTokens {
         public Builder audience(String v) { audience = v; return this; }
         public Builder expiresAt(Instant v) { expiresAt = v; return this; }
         public Builder forged() { keys = UNTRUSTED; return this; }
+        public Builder noSubject() { withSubject = false; return this; }
+        /** Any claim, any JSON type; written after the standard ones so it can override them (hardening tests). */
+        public Builder claim(String name, Object value) { extraClaims.put(name, value); return this; }
 
         public String sign() {
             RSAKey jwk = new RSAKey.Builder((RSAPublicKey) keys.getPublic())
@@ -83,13 +88,16 @@ public final class TestTokens {
             JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                     .issuer(issuer)
                     .audience(List.of(audience))
-                    .subject(subject)
                     .issuedAt(expiresAt.minusSeconds(600))
                     .expiresAt(expiresAt)
                     .claim("roles", roles);
+            if (withSubject) {
+                claims.subject(subject);
+            }
             if (tenant != null) {
                 claims.claim("tenant_id", tenant);
             }
+            extraClaims.forEach(claims::claim);
             return encoder.encode(JwtEncoderParameters.from(
                     JwsHeader.with(SignatureAlgorithm.RS256).build(), claims.build())).getTokenValue();
         }

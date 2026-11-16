@@ -138,8 +138,8 @@ public class SecurityConfig {
 
         OAuth2TokenValidator<Jwt> audience = new JwtClaimValidator<List<String>>("aud",
                 aud -> aud != null && aud.contains(security.audience()));
-        OAuth2TokenValidator<Jwt> tenantPresent = new JwtClaimValidator<String>(TenantContextFactory.TENANT_CLAIM,
-                tenant -> tenant != null && !tenant.isBlank());
+        // Presence, type and size of tenant_id, sub and roles in one place (security review: a numeric tenant was a 500).
+        OAuth2TokenValidator<Jwt> tenantPresent = new ClaimShapeValidator();
         // JwtTimestampValidator checks exp only when it is present; a token without exp would never expire.
         OAuth2TokenValidator<Jwt> expiryPresent = new JwtClaimValidator<Object>("exp", exp -> exp != null);
 

@@ -81,6 +81,20 @@ public record ChatRequest(@NotNull TaskClass taskClass,
                            @Size(max = 4) List<@NotBlank @Size(max = 64) String> stopSequences,
                            Long seed) {
 
+        private static final com.explore.aigateway.core.security.PatternDetector DETECTOR =
+                new com.explore.aigateway.core.security.PatternDetector();
+
+        /**
+         * Stop sequences go to the provider as sent and are not masked, so one that carries a structured identifier
+         * is refused (security review). The value is never echoed.
+         */
+        @AssertTrue(message = "must not contain a structured identifier")
+        @JsonIgnore
+        public boolean isStopSequencesFreeOfIdentifiers() {
+            return stopSequences == null || stopSequences.stream()
+                    .allMatch(s -> s == null || DETECTOR.detect(com.explore.aigateway.core.security.Masker.normalize(s)).isEmpty());
+        }
+
         public GenerationSettings toSettings() {
             return new GenerationSettings(temperature, topP, maxOutputTokens, stopSequences, seed);
         }

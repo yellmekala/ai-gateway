@@ -42,6 +42,9 @@ class PatternDetectorTest {
             "card 4111111111111111 declined | PAYMENT_CARD",
             "card 4111 1111 1111 1111 declined | PAYMENT_CARD",
             "card 4111-1111-1111-1111 declined | PAYMENT_CARD",
+            "card 4111.1111.1111.1111 declined | PAYMENT_CARD",
+            "card ４１１１１１１１１１１１１１１１ fullwidth | PAYMENT_CARD",
+            "card 4111​1111​1111​1111 zero-width | PAYMENT_CARD",
             "amex 378282246310005 declined | PAYMENT_CARD",
             "pay to GB82 WEST 1234 5698 7654 32 today | IBAN",
             "pay to GB82WEST12345698765432 today | IBAN",
@@ -90,7 +93,6 @@ class PatternDetectorTest {
     @ParameterizedTest(name = "known miss: {0}")
     @ValueSource(strings = {
             "card in words: four one one one one one one one one one one one one one one one",
-            "card with dots 4111.1111.1111.1111",
             "card split 4111 1111 / 1111 1111",
             "national phone (415) 555-0100",
             "bare nine digit ssn 123456789",

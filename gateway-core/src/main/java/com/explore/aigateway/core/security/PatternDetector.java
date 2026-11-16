@@ -27,7 +27,7 @@ public final class PatternDetector {
 
     private static final Pattern EMAIL = Pattern.compile(
             "[A-Za-z0-9._%+\\-]{1,64}@[A-Za-z0-9\\-]{1,63}(?:\\.[A-Za-z0-9\\-]{1,63}){0,8}\\.[A-Za-z]{2,24}");
-    private static final Pattern CARD = Pattern.compile("(?<!\\d)(?:\\d[ \\-]?){12,18}\\d(?!\\d)");
+    private static final Pattern CARD = Pattern.compile("(?<!\\d)(?:\\d[ .\\-]?){12,18}\\d(?!\\d)");
     private static final Pattern IBAN = Pattern.compile(
             "(?<![A-Za-z0-9])[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])");
     private static final Pattern SSN = Pattern.compile("(?<![\\d-])(\\d{3})-(\\d{2})-(\\d{4})(?![\\d-])");
@@ -74,7 +74,7 @@ public final class PatternDetector {
     }
 
     static boolean validCard(String raw) {
-        String digits = raw.replaceAll("[ \\-]", "");
+        String digits = raw.replaceAll("[ .\\-]", "");
         // A run of one repeated digit (all zeros passes Luhn) is a placeholder, not a card.
         return digits.length() >= 13 && digits.length() <= 19 && digits.chars().distinct().count() > 1
                 && luhn(digits);

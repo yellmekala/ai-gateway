@@ -32,10 +32,31 @@ public final class Masker {
         return "[MASKED:" + type.name() + "]";
     }
 
+    /**
+     * Compatibility form (NFKC folds fullwidth digits and letters to ASCII) with invisible format characters
+     * (zero-width space, joiners, soft hyphen) removed. Security review: both hid a card number from the detectors.
+     */
+    public static String normalize(String text) {
+        String folded = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC);
+        return folded.replaceAll("\\p{Cf}", "");
+    }
+
+    /**
+     * Detection runs on the text as sent and, if that finds nothing, on its normalized form. When only the
+     * normalized form matches, the normalized text is the one masked and forwarded; clean text is never rewritten.
+     */
     public Masked mask(String text) {
         List<PatternDetector.Match> matches = detector.detect(text);
         if (matches.isEmpty()) {
-            return new Masked(text, Map.of());
+            String normalized = normalize(text);
+            if (normalized.equals(text)) {
+                return new Masked(text, Map.of());
+            }
+            matches = detector.detect(normalized);
+            if (matches.isEmpty()) {
+                return new Masked(text, Map.of());
+            }
+            text = normalized;
         }
         Map<DetectorType, Integer> counts = new EnumMap<>(DetectorType.class);
         StringBuilder out = new StringBuilder(text.length());
