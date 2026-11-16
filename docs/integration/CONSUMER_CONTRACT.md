@@ -77,7 +77,7 @@ when a ledger row exists for the call, and on `IDEMPOTENCY_UNKNOWN_OUTCOME` it i
 | 422 | `IDEMPOTENCY_KEY_REUSED` | no | | same key, different body: a caller bug | `InvocationService.java:762` |
 | 422 | `RISK_BLOCKED` | yes | | content refused; do not retry unchanged | `InvocationService.java:690` |
 | 422 | `SENSITIVITY_BLOCKED` | yes | | no model cleared for the data level; do not retry | `InvocationService.java:680` |
-| 429 | `RATE_LIMITED` | no | | slow down | `InvocationService.java:243` |
+| 429 | `RATE_LIMITED` | no | from the limiter | nothing was processed; wait the `Retry-After` interval | `InvocationService.java:243` |
 | 429 | `TENANT_CONCURRENCY_LIMIT` | yes (`NOT_SENT`) | 1 | one retry allowed after the delay | `InvocationService.java:361` |
 | 429 | `BUDGET_BLOCKED` | yes | seconds to window reset (≥ 1) | **never retry within the deadline**; the budget will not change | `InvocationService.java:700` |
 | 500 | `PROMPT_INTEGRITY_FAILURE` | | | report; do not retry | `InvocationService.java:728` |

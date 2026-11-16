@@ -5,6 +5,7 @@ import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.ledger.LedgerEntry;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
@@ -25,11 +26,13 @@ public record InvocationView(UUID invocationId,
                              BigDecimal actualCostUsd,
                              ExecutionCertainty executionCertainty,
                              int gatewayLatencyMs,
-                             Instant createdAt) {
+                             Instant createdAt,
+                             Integer firstTokenMs,
+                             DataSensitivity dataSensitivity) {
 
     static InvocationView from(LedgerEntry e) {
         return new InvocationView(e.id(), e.correlationId(), e.taskClass(), e.status(), e.modelKey(), e.provider(),
                 e.inputTokens(), e.outputTokens(), e.usageSource(), e.actualCostUsd(), e.executionCertainty(),
-                e.gatewayLatencyMs(), e.createdAt());
+                e.gatewayLatencyMs(), e.createdAt(), e.firstTokenMs(), e.dataSensitivity());
     }
 }
