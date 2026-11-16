@@ -118,7 +118,7 @@ record Cost(BigDecimal amountUsd, String pricingVersion) {}
 | `budget_window_usage` | **Authoritative availability** per `(tenantId, window)` | `limit`, `settled`, `active_reservations`, `version`. Row-locked on reservation |
 | `budget_reservation` | Reservation lifecycle | `RESERVED → SETTLED \| RELEASED \| UNKNOWN_OUTCOME → EXPIRED \| SETTLED`. Carries estimate, actual, expiry, idempotency key, outcome reference |
 | `invocation_ledger` | Minimised immutable evidence | Checksums, model/prompt/policy versions, routing decision, status, timing, usage, cost, pricing version, region, retention class. **No payload.** Partitioned by month, indexed `(tenant_id, created_at)` |
-| `idempotency_record` | Request deduplication | `IN_PROGRESS \| COMPLETED \| UNKNOWN_OUTCOME`, request fingerprint, response reference, expiry. Unique on `(tenant_id, idempotency_key)` |
+| `idempotency_record` | Request deduplication | `IN_PROGRESS \| COMPLETED \| UNKNOWN_OUTCOME`, request fingerprint, response reference, expiry. Unique on `(tenant_id, idempotency_key)`; the fingerprint is also bound to the token subject |
 | `prompt_template` | Immutable versioned prompts | Checksum over system prompt + user template + generation settings. Partial unique index enforces one `ACTIVE` per `(tenant, promptId)` |
 | `eval_case` / `eval_run` | Promotion evidence | Run records candidate checksum, pinned settings, pass/fail, threshold, `promotionAllowed` |
 | `security_audit` | Detection events | Detector type, match count, risk score, action. **Never the matched value** |

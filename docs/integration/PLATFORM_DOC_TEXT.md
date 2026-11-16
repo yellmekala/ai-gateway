@@ -7,6 +7,7 @@ Source of every statement: reconcile-ai and ai-gateway code and tests as of 2026
 The key is `recon:<jobId>:<step>:<attempt>`. `<step>` is the workflow step, today `investigate`. `<attempt>` is 1.
 The key is the same on the one transport retry. After an unknown outcome the break cannot be re-investigated until a
 person other than the starter records a reference, and the new job then gets a new `jobId` and so a new key.
+The key is unique per tenant and replayable only by the subject that sent it.
 
 ## 2. Caller rules as built (Q2.2)
 

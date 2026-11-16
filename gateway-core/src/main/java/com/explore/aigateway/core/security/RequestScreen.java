@@ -55,14 +55,77 @@ public final class RequestScreen {
         }
 
         Map<DetectorType, Integer> counts = new EnumMap<>(DetectorType.class);
+        List<String> contents = maskAcrossMessages(messages, counts);
         List<Message> masked = new ArrayList<>(messages.size());
-        for (Message m : messages) {
-            Masker.Masked result = masker.mask(m.content());
+        for (int i = 0; i < messages.size(); i++) {
+            Message m = messages.get(i);
+            Masker.Masked result = masker.mask(contents.get(i));
             masked.add(new Message(m.role(), result.text()));
             result.counts().forEach((type, n) -> counts.merge(type, n, Integer::sum));
         }
         counts.forEach((type, n) -> audit.add(new SecurityAuditEntry(UUID.randomUUID(), tenantId, subject,
                 correlationId, type.name(), n, null, SecurityAuditEntry.MASK, now)));
         return new Result(List.copyOf(masked), action, risk.score(), counts, audit);
+    }
+
+    /**
+     * Security review: an identifier split across two messages ("4111 1111" then "1111 1111") passed the
+     * per-message detectors. The messages are joined with one space and detected again; a match that spans a
+     * message boundary is counted once and each fragment is replaced by the type token in its own message.
+     * Matches inside a single message are left to the per-message pass, so nothing is counted twice.
+     */
+    private List<String> maskAcrossMessages(List<Message> messages, Map<DetectorType, Integer> counts) {
+        List<String> contents = new ArrayList<>(messages.stream().map(Message::content).toList());
+        if (messages.size() < 2) {
+            return contents;
+        }
+        int[] starts = new int[contents.size()];
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < contents.size(); i++) {
+            if (i > 0) {
+                joined.append(' ');
+            }
+            starts[i] = joined.length();
+            joined.append(contents.get(i));
+        }
+        // Per message, the ranges to replace, applied from the end so earlier offsets stay valid.
+        List<List<int[]>> cuts = new ArrayList<>();
+        contents.forEach(c -> cuts.add(new ArrayList<>()));
+        for (PatternDetector.Match m : masker.detect(joined.toString())) {
+            int first = messageAt(starts, m.start());
+            int last = messageAt(starts, m.end() - 1);
+            if (first == last) {
+                continue;
+            }
+            counts.merge(m.type(), 1, Integer::sum);
+            for (int i = first; i <= last; i++) {
+                int from = Math.max(m.start(), starts[i]) - starts[i];
+                int to = Math.min(m.end(), starts[i] + contents.get(i).length()) - starts[i];
+                if (from < to) {
+                    cuts.get(i).add(new int[]{from, to, m.type().ordinal()});
+                }
+            }
+        }
+        DetectorType[] types = DetectorType.values();
+        for (int i = 0; i < contents.size(); i++) {
+            List<int[]> ranges = cuts.get(i);
+            ranges.sort((a, b) -> Integer.compare(b[0], a[0]));
+            StringBuilder text = new StringBuilder(contents.get(i));
+            for (int[] r : ranges) {
+                text.replace(r[0], r[1], Masker.token(types[r[2]]));
+            }
+            contents.set(i, text.toString());
+        }
+        return contents;
+    }
+
+    private static int messageAt(int[] starts, int offset) {
+        int index = 0;
+        for (int i = 0; i < starts.length; i++) {
+            if (starts[i] <= offset) {
+                index = i;
+            }
+        }
+        return index;
     }
 }

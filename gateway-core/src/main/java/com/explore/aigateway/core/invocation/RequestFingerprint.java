@@ -45,6 +45,14 @@ public final class RequestFingerprint {
         return digest.hex();
     }
 
+    /**
+     * Binds a request fingerprint to the token subject that sent it. Keys stay unique per tenant, but only the
+     * subject that claimed a key can replay it; anyone else gets a fingerprint mismatch.
+     */
+    public static String forCaller(String subject, String requestFingerprint) {
+        return new CanonicalDigest().field("caller").field(subject).field(requestFingerprint).hex();
+    }
+
     /** Shared with the prompt checksum so both treat 0.70 and 0.7 as the same temperature. */
     public static void writeSettings(CanonicalDigest digest, GenerationSettings settings) {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;

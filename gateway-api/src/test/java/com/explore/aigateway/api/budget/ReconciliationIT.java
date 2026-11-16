@@ -62,8 +62,9 @@ class ReconciliationIT extends AbstractApiIT {
         // What a request had done when the process died: claimed the key, passed the gate. The claim
         // carries the fingerprint the real request body produces, so the resubmission below is the same
         // request and reaches the unknown-outcome check rather than the reused-key check.
-        String fingerprint = RequestFingerprint.of(TaskClass.SUMMARY,
-                List.of(new Message(MessageRole.USER, "anything")), GenerationSettings.DEFAULTS);
+        // Bound to the subject of TestTokens.consumer(tenant), which sends the resubmission.
+        String fingerprint = RequestFingerprint.forCaller("user-" + tenant, RequestFingerprint.of(TaskClass.SUMMARY,
+                List.of(new Message(MessageRole.USER, "anything")), GenerationSettings.DEFAULTS));
         idempotency.tryInsert(tenant, key, fingerprint, now, now.plus(Duration.ofHours(24)));
         Reservation r = assertInstanceOf(BudgetGate.Admission.Admitted.class,
                 gate.admit(tenant, key, "stub-echo", 4200, new BigDecimal("0.00000000"), now)).reservation();

@@ -28,6 +28,11 @@ public final class Masker {
         }
     }
 
+    /** The detector's matches on the text as given (offsets and types only). */
+    public List<PatternDetector.Match> detect(String text) {
+        return detector.detect(text);
+    }
+
     public static String token(DetectorType type) {
         return "[MASKED:" + type.name() + "]";
     }

@@ -89,7 +89,7 @@ the payload becomes a data-protection liability, so the row holds checksums and 
 | Send | Response | Why |
 |---|---|---|
 | Same key, same body | **200** `"status":"IDEMPOTENT_REPLAY"`, `"replayOf":"3d2d36d3-…"` | Original result returned; the provider is not called again; a new row with cost 0 |
-| Same key, different body | **422** `IDEMPOTENCY_KEY_REUSED` | The key is bound to a request hash |
+| Same key, different body | **422** `IDEMPOTENCY_KEY_REUSED` | The key is bound to a request hash and to the token subject: the same key and body from another subject in the same tenant also gets 422 `IDEMPOTENCY_KEY_REUSED` |
 | No `Idempotency-Key` header | **400** `MISSING_HEADER` | Mandatory on a call that costs money |
 
 ```bash
@@ -529,8 +529,8 @@ The audit rows hold type and count only. The cache key, the semantic embedding a
 built from the masked text (`[MASKED:PAYMENT_CARD]` and so on); `LedgerCompletenessTest.maskingPrecedesCacheAndProvider`
 proves the stub provider saw the token and never the number.
 
-**Blind spots, stated:** names, addresses, obfuscated forms and free-form disclosure pass through, and responses
-are not masked. They are pinned as known misses in `PatternDetectorTest` (41), alongside the true-positive and
+**Blind spots, stated:** names, addresses, a card written in words, other obfuscation and free-form disclosure pass through, and responses
+are not masked. Dotted cards, fullwidth digits, zero-width characters and an identifier split across two messages are detected (see `ai-gateway_integration.md` section 13). They are pinned as known misses in `PatternDetectorTest` (41), alongside the true-positive and
 false-positive corpus.
 
 **Proved by:** `PatternDetectorTest` (41), `SecurityAuditIT` (8), `LedgerCompletenessTest` (33).

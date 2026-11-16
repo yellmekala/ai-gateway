@@ -144,4 +144,28 @@ class RiskPolicyTest {
                     "unexpected free-text component: " + component.getName());
         }
     }
+
+    @Test
+    @DisplayName("a card split across two messages is counted once and each fragment is masked in its own message")
+    void splitCardAcrossMessagesIsMasked() {
+        RequestScreen screen = new RequestScreen(new Masker(new PatternDetector()), CLASSIFIER, POLICY);
+        RequestScreen.Result r = screen.screen("tenant-a", "u1", UUID.randomUUID(), List.of(
+                new Message(MessageRole.USER, "first half 4111 1111"),
+                new Message(MessageRole.USER, "1111 1111 second half"),
+                new Message(MessageRole.USER, "untouched")), Instant.EPOCH);
+        assertEquals(java.util.Map.of(DetectorType.PAYMENT_CARD, 1), r.maskCounts());
+        assertEquals("first half [MASKED:PAYMENT_CARD]", r.messages().get(0).content());
+        assertEquals("[MASKED:PAYMENT_CARD] second half", r.messages().get(1).content());
+        assertEquals("untouched", r.messages().get(2).content());
+    }
+
+    @Test
+    @DisplayName("a card inside one message is counted once, not again by the cross-message pass")
+    void singleMessageCardIsNotCountedTwice() {
+        RequestScreen screen = new RequestScreen(new Masker(new PatternDetector()), CLASSIFIER, POLICY);
+        RequestScreen.Result r = screen.screen("tenant-a", "u1", UUID.randomUUID(), List.of(
+                new Message(MessageRole.USER, "card 4111 1111 1111 1111"),
+                new Message(MessageRole.USER, "thanks")), Instant.EPOCH);
+        assertEquals(java.util.Map.of(DetectorType.PAYMENT_CARD, 1), r.maskCounts());
+    }
 }

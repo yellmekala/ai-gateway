@@ -58,6 +58,7 @@ class MetricCardinalityIT extends AbstractApiIT {
     void seriesCountIsIndependentOfTenants() {
         run("tenant-card-warm-" + UUID.randomUUID().toString().substring(0, 8), "warm up " + UUID.randomUUID());
         int warm = meters.getMeters().size();
+        java.util.Set<Meter.Id> warmIds = new java.util.HashSet<>(meters.getMeters().stream().map(Meter::getId).toList());
 
         List<String> identifiers = new ArrayList<>();
         for (int i = 0; i < TENANTS; i++) {
@@ -66,7 +67,8 @@ class MetricCardinalityIT extends AbstractApiIT {
         }
 
         assertEquals(warm, meters.getMeters().size(),
-                "the registry grew while only the tenants changed");
+                () -> "the registry grew while only the tenants changed; new: " + meters.getMeters().stream()
+                        .map(Meter::getId).filter(id -> !warmIds.contains(id)).toList());
 
         for (Meter m : meters.getMeters()) {
             StringBuilder id = new StringBuilder(m.getId().getName());

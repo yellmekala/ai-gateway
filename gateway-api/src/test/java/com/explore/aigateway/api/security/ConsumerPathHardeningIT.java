@@ -175,15 +175,20 @@ class ConsumerPathHardeningIT extends AbstractApiIT {
     }
 
     @Test
-    @DisplayName("within one tenant, another subject sending the same key and body gets the replay (documented: keys are tenant-scoped, not subject-scoped)")
-    void replayIsTenantScopedNotSubjectScoped() {
+    @DisplayName("within one tenant, another subject sending the same key and body gets 422, not the first user's replay")
+    void replayIsBoundToTheSubject() {
         String tenant = tenant();
         String key = key();
-        Reply first = chat(TestTokens.token(tenant, "user-one", List.of("GATEWAY_CONSUMER")), key, chatBody("shared"));
+        String userOne = TestTokens.token(tenant, "user-one", List.of("GATEWAY_CONSUMER"));
+        Reply first = chat(userOne, key, chatBody("shared"));
         Reply second = chat(TestTokens.token(tenant, "user-two", List.of("GATEWAY_CONSUMER")), key, chatBody("shared"));
         assertEquals("OK", first.text("status"));
-        assertEquals("IDEMPOTENT_REPLAY", second.text("status"));
-        assertEquals(first.text("invocationId"), second.text("replayOf"));
+        assertEquals(422, second.status());
+        assertEquals("IDEMPOTENCY_KEY_REUSED", second.text("code"));
+        assertFalse(second.body().toString().contains(first.text("invocationId")), "no pointer to the other user's call");
+
+        Reply again = chat(userOne, key, chatBody("shared"));
+        assertEquals("IDEMPOTENT_REPLAY", again.text("status"), "the owner still replays");
     }
 
     // ---- data-sensitivity bypass --------------------------------------------------------------------------------
@@ -216,14 +221,15 @@ class ConsumerPathHardeningIT extends AbstractApiIT {
     }
 
     @Test
-    @DisplayName("pinned limit: a card split across two messages is not detected (README scope statement)")
-    void cardSplitAcrossMessagesIsADocumentedMiss() {
+    @DisplayName("a card split across two messages is RESTRICTED and both fragments are masked")
+    void cardSplitAcrossMessagesIsDetected() {
         String token = TestTokens.consumer(tenant());
         Reply reply = chat(token, key(), Map.of("taskClass", "SUMMARY", "messages", List.of(
                 Map.of("role", "USER", "content", "first half 4111 1111"),
-                Map.of("role", "USER", "content", "second half 1111 1111"))));
+                Map.of("role", "USER", "content", "1111 1111 is the rest"))));
         assertEquals(200, reply.status());
         Reply view = get("/api/v1/invocations/" + reply.text("invocationId"), token);
-        assertEquals("PUBLIC", view.text("dataSensitivity"), "if this starts matching, update the README scope statement");
+        assertEquals("RESTRICTED", view.text("dataSensitivity"));
+        assertFalse(reply.body().toString().contains("4111"), "the stub echoes nothing of the fragments");
     }
 }

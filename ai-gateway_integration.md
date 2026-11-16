@@ -325,3 +325,14 @@ mvn -q verify -Dtest=skip -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=Gate
 
 reconcile-ai full run: 119 unit and 140 integration tests, 0 failures. Gateway side uses a scripted stand-in for HTTP;
 the refusals are proven on the real gateway by its own ITs. Q2.7 live run: not run, no key available (UNVERIFIED).
+
+## 13. Security review of the consumer path
+
+Four changes, each covered by `ConsumerPathHardeningIT` (10 cases), `RiskPolicyTest` (split-card cases) and `PatternDetectorTest`:
+
+1. Detection: dotted cards (`4111.1111.1111.1111`); fullwidth digits and zero-width or other format characters (text is NFKC-normalized and `Cf` characters removed when the plain pass finds nothing); an identifier split across two messages (messages joined with one space and detected again; each fragment masked with its type token; counted once).
+2. Stop sequences in request settings that contain a structured identifier are refused with 400 `INVALID_REQUEST`; the value is not echoed, because settings are not masked.
+3. JWT identity claims are validated: `tenant_id` a string of 1 to 64, `sub` a string of 1 to 128, `roles` absent or a list of strings. Otherwise 401 (a numeric `tenant_id` used to give 500).
+4. The idempotency fingerprint is bound to the token subject. The same key and body from another subject in the same tenant gets 422 `IDEMPOTENCY_KEY_REUSED` with no pointer to the other call; the owner still replays. Keys stay unique per tenant.
+
+Remaining limits: a card written in words, other obfuscation, and no detection in names or addresses. Responses are not masked.

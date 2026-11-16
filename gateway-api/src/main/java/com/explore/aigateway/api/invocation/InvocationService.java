@@ -246,10 +246,12 @@ public class InvocationService {
         }
         ResolvedPrompt resolved = command.prompt() == null ? null : resolvePrompt(tenant, command.prompt());
         PromptRef promptRef = PromptRef.of(resolved);
-        String fingerprint = command.prompt() == null
+        // Bound to the caller's subject: the same key and body from another user of the tenant is a key reuse (422),
+        // never a replay of that user's call (security review).
+        String fingerprint = RequestFingerprint.forCaller(tenant.subject(), command.prompt() == null
                 ? RequestFingerprint.of(command.taskClass(), command.messages(), command.settings())
                 : RequestFingerprint.ofPrompt(command.taskClass(), command.prompt().promptId(),
-                command.prompt().variables());
+                command.prompt().variables()));
 
         Optional<ClaimOutcome> conflict = claim(tenant, idempotencyKey, fingerprint, started);
         if (conflict.isPresent()) {
