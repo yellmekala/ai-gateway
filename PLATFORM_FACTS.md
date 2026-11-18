@@ -147,8 +147,8 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 
 ## 3. Tenant identifier
 
-- Source: the JWT `tenant_id` claim only (`TenantContextFactory.java`). `core/tenant/TenantContext.java` requires it to be non-blank. The token value itself has no pattern or length check.
-- Column: `tenant_id VARCHAR(64) NOT NULL` (`mig/V1__ledger_and_idempotency.sql`, `V2__...`, `V12__...`). What happens to a token tenant over 64 chars: UNVERIFIED (likely a DB error).
+- Source: the JWT `tenant_id` claim only (`TenantContextFactory.java`). `core/tenant/TenantContext.java` requires it to be non-blank. `api/security/ClaimShapeValidator.java` also requires a string of 1 to 64 characters (no character pattern).
+- Column: `tenant_id VARCHAR(64) NOT NULL` (`mig/V1__ledger_and_idempotency.sql`, `V2__...`, `V12__...`). A token tenant over 64 chars: VERIFIED 2026-11-19, rejected 401 `invalid_token` before any handler, value not echoed, no ledger row; never truncated or hashed (`ConsumerPathHardeningIT`, `ClaimShapeValidatorTest`: 64 accepted, 65 rejected).
 - Path-parameter patterns (operator endpoints) differ: `[A-Za-z0-9._-]{1,64}` (`OperatorController.java:54`) and `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (`LedgerExportController.java:44`).
 - Cross-tenant reads: 404 `NOT_FOUND` "Resource not found."; a malformed id also gives 404 (`GatewayExceptionHandler.java`).
 - **Registering a consumer:** there is no tenant-registration endpoint. A tenant exists once a token carries it. Budget: config defaults apply (`gateway.budget.default-token-limit: 200000`, `default-cost-ceiling-usd: 5.00`, `window-seconds: 86400`, `HARD_STOP`) until an operator `PUT /admin/budgets/{tenantId}`. There are no per-tenant task-class allow-lists. Per-tenant config exists only for the semantic-cache opt-ins (`gateway.cache.semantic.opt-ins`), risk thresholds, the sensitivity minimum and rate limits (`yml`).
