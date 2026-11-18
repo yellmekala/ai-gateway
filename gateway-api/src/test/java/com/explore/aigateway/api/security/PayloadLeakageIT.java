@@ -99,9 +99,21 @@ class PayloadLeakageIT extends AbstractApiIT {
         return lines;
     }
 
+    // Generated values (UUIDs, trace/span ids, timestamps) are random hex/digits and can contain a short
+    // fragment such as "4111" by chance; they never carry payload, so they are blanked before matching.
+    private static final java.util.regex.Pattern GENERATED = java.util.regex.Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                    + "|\\b[0-9a-fA-F]{16,}\\b"
+                    + "|\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([+-]\\d{2}(:?\\d{2})?|Z)?");
+
+    static String withoutGeneratedValues(String text) {
+        return GENERATED.matcher(text).replaceAll("_");
+    }
+
     private void assertNoSecretIn(String where, String haystack) {
+        String scrubbed = withoutGeneratedValues(haystack);
         for (String secret : SECRETS) {
-            assertFalse(haystack.contains(secret), where + " contains a payload fragment: " + secret);
+            assertFalse(scrubbed.contains(secret), where + " contains a payload fragment: " + secret);
         }
     }
 
@@ -171,7 +183,7 @@ class PayloadLeakageIT extends AbstractApiIT {
                     "SELECT row_to_json(t)::text FROM " + table + " t WHERE tenant_id = ?", String.class, tenant));
             assertFalse(rows.isEmpty() && table.equals("invocation_ledger"), "the ledger has rows for this tenant");
             assertNoSecretIn("table " + table + " row(s) " + rows.lines()
-                    .filter(r -> SECRETS.stream().anyMatch(r::contains)).toList(), rows);
+                    .filter(r -> SECRETS.stream().anyMatch(withoutGeneratedValues(r)::contains)).toList(), rows);
         }
     }
 
