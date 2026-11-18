@@ -57,7 +57,7 @@ Design: hexagonal. `gateway-core` uses no frameworks (ArchUnit enforces this). M
 
 ## Known limits (honest scope)
 - Only `stub-private` is cleared for RESTRICTED data. With the real-provider profile, requests containing card numbers, IBANs or national ids get 422 SENSITIVITY_BLOCKED (worked out from config, not run).
-- On a successful call, callers never see the sensitivity level or time to first token, although the ledger stores both.
+- D1.1.5 (2026-11-18): callers now see both. `dataSensitivity` is on the `/chat` 200 body, the stream `completed`/`error` events and `SENSITIVITY_BLOCKED` `details`; `firstTokenMs` is on stream final events only (absent on `/chat` and when no token was produced). An `IDEMPOTENT_REPLAY` response carries no level because its own row is not classified. Additive in `chat-response.v1.json`; tested in `ResponseFieldsIT`, `ConsumerContractIT`, `LedgerCompletenessTest`.
 - Not run live: AWS (Terraform plan only), Bedrock calls, SageMaker fine-tune, real SMTP (alerts go to a mail-capture container).
 - The Helm chart is reference manifests verified on kind. It is a reference deployment, not production HA.
 - Docs vs code: the 202 polling path, service-to-service audience separation and algorithm allow-list were removed from the docs in Q0.2 (2026-11-14); none exist in code. The `aud` check is "contains `ai-gateway`", so extra audiences are allowed.

@@ -60,8 +60,8 @@ Header `Idempotency-Key`: required, 8–128 chars, `[A-Za-z0-9._:-]+` (`ChatCont
 ### 1b. POST /api/v1/chat — 200 response (`api/chat/ChatResponse.java`)
 
 Header `X-Correlation-Id`. Body (null fields omitted): `invocationId` (UUID), `correlationId` (UUID), `status` (InvocationStatus),
-`output` (string), `usage {inputTokens, outputTokens, source: PROVIDER_REPORTED|ESTIMATED}`, `replayOf` (UUID), `cache` (string tier), `risk` (string action).
-The response has no sensitivity level and no model key.
+`output` (string), `usage {inputTokens, outputTokens, source: PROVIDER_REPORTED|ESTIMATED}`, `replayOf` (UUID), `cache` (string tier), `risk` (string action), `dataSensitivity` (`PUBLIC|INTERNAL|RESTRICTED`, the level on the call's ledger row; absent for `IDEMPOTENT_REPLAY`, whose row is not classified), `firstTokenMs` (the row's `first_token_ms`; streams only, so never present on `POST /chat`). Both are additive and optional in `chat-response.v1.json` (same v1).
+The response has no model key.
 
 `InvocationStatus` (`core/invocation/InvocationStatus.java`): `OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTENT_REPLAY, BUDGET_BLOCKED, RISK_BLOCKED, SENSITIVITY_BLOCKED, NOT_SENT, RETRYABLE_FAILURE, PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM, CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE`.
 On a 200, `status` is a success-type value. Blocked and failed outcomes come back as errors (1c), not in a 200 body (from `InvocationService.java`; I did not check every path).
@@ -106,7 +106,7 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
   - `routed` `{correlationId, model}`
   - `token` `{text}` (repeated)
   - a `:keep-alive` comment every 5s (`yml` `gateway.streaming.heartbeat`)
-  - then one of `completed` `{invocationId, correlationId, status, usage?}` or `error` `{code, message, invocationId, correlationId, status, usage?}`.
+  - then one of `completed` `{invocationId, correlationId, status, usage?, dataSensitivity, firstTokenMs?}` or `error` `{code, message, invocationId, correlationId, status, usage?, dataSensitivity, firstTokenMs?}`. `firstTokenMs` equals the row's `first_token_ms` and is absent when the stream produced no token; `dataSensitivity` equals the row's `data_sensitivity` (`StreamController.java`, tested in `ResponseFieldsIT`).
 - No final event is sent after a client disconnect. Maximum duration is 75s (`yml` `gateway.streaming.max-duration`).
 - A started stream is never retried. The stream body exposes the model key in `routed`.
 
@@ -117,7 +117,7 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 - `POST .../promote` (`api/prompt/PromoteRequest.java`): `candidateChecksum` `[0-9a-f]{64}` (required), `expectedActiveVersion`, `evalRunId`.
 - `POST .../evaluate` (`EvalController.java`): `datasetVersion` ≥ 1, `taskClass`, `repeats` 1–5, `judge` Boolean. If the judge is disabled → 422 `JUDGE_DISABLED`.
 - `POST /admin/ledger-exports/{tenantId}`: `{from, to}` Instants. Too many rows → 422 `EXPORT_TOO_LARGE`; store down → 503 `EXPORT_STORE_UNAVAILABLE`.
-- `GET /invocations/{id}` (`api/ledger/InvocationView.java`): `invocationId, correlationId, taskClass, status, modelKey, provider, inputTokens, outputTokens, usageSource, actualCostUsd, executionCertainty, gatewayLatencyMs, createdAt`. It does not return `dataSensitivity` or `first_token_ms`.
+- `GET /invocations/{id}` (`api/ledger/InvocationView.java`): `invocationId, correlationId, taskClass, status, modelKey, provider, inputTokens, outputTokens, usageSource, actualCostUsd, executionCertainty, gatewayLatencyMs, createdAt`. Also `firstTokenMs` and `dataSensitivity` (omitted when null).
 
 ## 2. Auth (`api/security/SecurityConfig.java`, `TenantContextFactory.java`, `yml`)
 
@@ -229,4 +229,4 @@ Rows 1–4 were corrected in the docs in increment Q0.2 (2026-11-14); the code d
 | BRD, TDD, PHASE_TRACKER status rows: Phase 13/14 "uncommitted" | committed `699f272`, `2913d46`, `8bf83df`, `2670535` (git log) | fixed |
 | TDD §3.3 TaskClass list includes `EMBEDDING` | matches the code; routing support for EMBEDDING over `/chat` is UNVERIFIED | open |
 | Expectations of RFC 7807 errors (common for Spring) | problem details disabled; custom `ApiError` JSON | no doc claims 7807 |
-| `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API does not return them | open |
+| `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API and (D1.1.5) the chat response and stream final event return them | fixed |

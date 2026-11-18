@@ -9,6 +9,7 @@ import com.explore.aigateway.api.invocation.InvocationService.StreamOutcome;
 import com.explore.aigateway.api.invocation.StreamSink;
 import com.explore.aigateway.api.security.TenantContextFactory;
 import com.explore.aigateway.core.invocation.InvocationStatus;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -43,8 +44,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <pre>
  *   routed     {correlationId, model}
  *   token      {text}                          (zero or more; the only event that carries output)
- *   completed  {invocationId, status, usage}   (the ledger row is already written)
- *   error      {code, message, invocationId, status, usage}
+ *   completed  {invocationId, status, usage, dataSensitivity, firstTokenMs}   (the ledger row is already written;
+ *              firstTokenMs is absent when no token was produced)
+ *   error      {code, message, invocationId, status, usage, dataSensitivity, firstTokenMs}
  * </pre>
  * A line starting with a colon is a keep-alive comment. A client that has disconnected receives neither
  * {@code completed} nor {@code error}; the ledger row is written all the same.
@@ -119,12 +121,13 @@ public class StreamController {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Completed(UUID invocationId, UUID correlationId, InvocationStatus status, ChatResponse.Usage usage) {
+    record Completed(UUID invocationId, UUID correlationId, InvocationStatus status, ChatResponse.Usage usage,
+                     DataSensitivity dataSensitivity, Integer firstTokenMs) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Failed(String code, String message, UUID invocationId, UUID correlationId, InvocationStatus status,
-                  ChatResponse.Usage usage) {
+                  ChatResponse.Usage usage, DataSensitivity dataSensitivity, Integer firstTokenMs) {
     }
 
     /** Writes events to the emitter. A failed write is the signal that the client is gone. */
@@ -173,12 +176,14 @@ public class StreamController {
             try {
                 if (outcome.error() == null) {
                     emitter.send(SseEmitter.event().name("completed").data(
-                            new Completed(outcome.ledgerId(), outcome.correlationId(), outcome.status(), usage),
+                            new Completed(outcome.ledgerId(), outcome.correlationId(), outcome.status(), usage,
+                                    outcome.dataSensitivity(), outcome.firstTokenMs()),
                             MediaType.APPLICATION_JSON));
                 } else {
                     emitter.send(SseEmitter.event().name("error").data(
                             new Failed(outcome.error().code(), outcome.error().message(), outcome.ledgerId(),
-                                    outcome.correlationId(), outcome.status(), usage), MediaType.APPLICATION_JSON));
+                                    outcome.correlationId(), outcome.status(), usage,
+                                    outcome.dataSensitivity(), outcome.firstTokenMs()), MediaType.APPLICATION_JSON));
                 }
             } catch (IOException clientLeftAtTheEnd) {
                 // The row is written and the settlement is done; only the courtesy of the last event is lost.

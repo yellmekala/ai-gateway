@@ -106,6 +106,8 @@ class ConsumerContractIT extends AbstractApiIT {
         assertNotNull(header(first, "X-Correlation-Id"), "success carries X-Correlation-Id");
         assertEquals(first.text("correlationId"), header(first, "X-Correlation-Id"));
         assertNull(first.body().get("replayOf"));
+        assertNotNull(first.text("dataSensitivity"), "D1.1.5: the level is returned");
+        assertNull(first.body().get("firstTokenMs"), "D1.1.5: no first-token time on a non-stream call");
 
         Reply replay = okChat(token, key, body);
         assertEquals("IDEMPOTENT_REPLAY", replay.text("status"));
@@ -202,6 +204,19 @@ class ConsumerContractIT extends AbstractApiIT {
         Map<String, Object> override = new HashMap<>(chatBody("hi"));
         override.put("tenantId", "tenant-other");
         errorChat(TestTokens.consumer(tenant), key, override, 400, "INVALID_REQUEST");
+    }
+
+    @Test
+    @DisplayName("D1.1.5: the response schema accepts the new optional fields and rejects out-of-range values")
+    void responseSchemaAdditiveFields() {
+        String base = "\"invocationId\":\"11111111-1111-1111-1111-111111111111\",\"correlationId\":"
+                + "\"22222222-2222-2222-2222-222222222222\",\"status\":\"OK\"";
+        valid(RESPONSE, JSON.valueToTree(java.util.Map.of("invocationId", "11111111-1111-1111-1111-111111111111",
+                "correlationId", "22222222-2222-2222-2222-222222222222", "status", "OK")));
+        assertTrue(RESPONSE.validate("{" + base + ",\"dataSensitivity\":\"RESTRICTED\",\"firstTokenMs\":12}",
+                InputFormat.JSON).isEmpty());
+        invalid(RESPONSE, "{" + base + ",\"dataSensitivity\":\"SECRET\"}");
+        invalid(RESPONSE, "{" + base + ",\"firstTokenMs\":-1}");
     }
 
     @Test

@@ -51,8 +51,12 @@ Header `X-Correlation-Id` equals the body's `correlationId` (`ChatController.jav
 | `replayOf` | uuid | only with `IDEMPOTENT_REPLAY`: the original `invocationId` | `ConsumerContractIT.successAndReplay` |
 | `cache` | enum | `L1`, `L2`, `SEMANTIC`, `DEGRADED` when the cache took part | `CacheTier.java` |
 | `risk` | string | risk action applied when something was flagged (for example `ANNOTATE`) | `RiskAction.java` |
+| `dataSensitivity` | enum | `PUBLIC`, `INTERNAL`, `RESTRICTED`: the level on this call's ledger row. Optional, additive in v1. Absent for `IDEMPOTENT_REPLAY` (its own row is not classified) | `ResponseFieldsIT` |
+| `firstTokenMs` | integer | the row's `first_token_ms`. Streams only (the `completed` and `error` events of `/chat/stream`); never present on `POST /chat`, where the ledger value is null. Optional, additive in v1 | `ResponseFieldsIT` |
 
-Not returned on success: data-sensitivity level, time to first token, cost, model used. They are in the ledger only.
+Not returned on success: cost, model used. They are in the ledger only. A consumer that validates with the v1 schema and `additionalProperties: false` must take the updated v1 file.
+
+`SENSITIVITY_BLOCKED` (422) carries `details: {"dataSensitivity": "<level>"}`, the level the ledger row records, never what was detected.
 
 A same-key, same-body request after completion returns the stored result with `status: IDEMPOTENT_REPLAY` and
 `replayOf`. There is no 202 and no polling.

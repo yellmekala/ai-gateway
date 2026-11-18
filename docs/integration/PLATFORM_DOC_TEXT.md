@@ -30,7 +30,7 @@ takes an identifier reference of 3 to 64 characters and clears the flag. It writ
 
 The job row and job JSON carry `gatewayInvocationId` on every outcome that returned one. One spend row names the model
 `ai-gateway` with the gateway's token counts. `GET /api/v1/invocations/{id}` on the gateway now also returns
-`dataSensitivity` and `firstTokenMs` (absent for non-stream rows).
+`dataSensitivity` and `firstTokenMs` (absent for non-stream rows). Since D1.1.5 the chat response and stream final events return them too.
 
 ## 5. Test names to record in the evidence register
 

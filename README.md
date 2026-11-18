@@ -178,7 +178,7 @@ raise the level, never lower it. The ledger and events record the level, never a
 test forces the cleared model's breaker open and proves the public model receives nothing.
 
 **Time to first token.** Measured on the monotonic clock from provider send to the first content chunk, recorded
-once from the stream's single terminal, labelled by model and outcome only, and kept on the ledger row.
+once from the stream's single terminal, labelled by model and outcome only, and kept on the ledger row and returned to the caller in the stream's final event as `firstTokenMs`. `dataSensitivity` is returned on every response whose row is classified, and on `SENSITIVITY_BLOCKED` errors; `POST /chat` has no first-token time.
 
 **Load test and Kubernetes.** Gatling on the stub provider gives the first latency figures, checked against ledger
 row counts and run with virtual threads on and off. A Helm chart maps the existing liveness and readiness probes,

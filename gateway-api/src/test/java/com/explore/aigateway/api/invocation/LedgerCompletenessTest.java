@@ -65,6 +65,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -380,6 +381,31 @@ class LedgerCompletenessTest {
     }
 
 
+
+    @Test
+    @DisplayName("D1.1.5: the result carries the level the row carries; a plain call has no first-token time")
+    void resultCarriesTheRowsSensitivity() {
+        Fixture f = new Fixture();
+        InvocationResult r = f.service.invoke(TENANT, "key-rs", command("hello there"));
+
+        LedgerEntry row = f.ledger.rows.get(0);
+        assertNotNull(r.dataSensitivity());
+        assertEquals(row.dataSensitivity(), r.dataSensitivity());
+        assertEquals(null, r.firstTokenMs());
+        assertEquals(row.firstTokenMs(), r.firstTokenMs());
+    }
+
+    @Test
+    @DisplayName("D1.1.5: the SENSITIVITY_BLOCKED error names the level the row records, and nothing else about the match")
+    void blockedErrorDetailsCarryTheRowsLevel() {
+        Fixture f = new Fixture();
+        GatewayException e = assertThrows(GatewayException.class, () -> f.service.invoke(TENANT, "key-sbd",
+                command("Summarise the dispute on card 4111 1111 1111 1111 for the customer")));
+
+        assertEquals(Map.of("dataSensitivity", f.ledger.rows.get(0).dataSensitivity().name()),
+                e.toApiError().details());
+        assertFalse(String.valueOf(e.toApiError()).contains("4111"));
+    }
 
     @Test
     @DisplayName("SENSITIVITY_BLOCKED: no model is cleared, one row with the level, no reservation, no provider, key released")

@@ -2,6 +2,7 @@ package com.explore.aigateway.api.invocation;
 
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.UsageReport;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 
 import java.util.UUID;
 
@@ -13,6 +14,8 @@ import java.util.UUID;
  * replay confirms the original call and its usage rather than resending its words.
  * {@code cacheTier} is L1, L2 or SEMANTIC on a hit, DEGRADED when the cache failed open, else null.
  * {@code riskAction} is ANNOTATE when the request was flagged by injection screening and let through, else null.
+ * {@code dataSensitivity} is the level the row carries (null for an idempotent replay, whose row is not classified).
+ * {@code firstTokenMs} is the row's first-token time: always null here, because only streams record one.
  */
 public record InvocationResult(UUID invocationId,
                                UUID correlationId,
@@ -21,7 +24,9 @@ public record InvocationResult(UUID invocationId,
                                UsageReport usage,
                                UUID replayOf,
                                String cacheTier,
-                               String riskAction) {
+                               String riskAction,
+                               DataSensitivity dataSensitivity,
+                               Integer firstTokenMs) {
 
     @Override
     public String toString() {

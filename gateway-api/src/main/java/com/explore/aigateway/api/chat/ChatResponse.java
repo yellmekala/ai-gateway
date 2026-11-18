@@ -2,6 +2,7 @@ package com.explore.aigateway.api.chat;
 
 import com.explore.aigateway.api.invocation.InvocationResult;
 import com.explore.aigateway.core.invocation.InvocationStatus;
+import com.explore.aigateway.core.sensitivity.DataSensitivity;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.UUID;
@@ -14,7 +15,9 @@ public record ChatResponse(UUID invocationId,
                            Usage usage,
                            UUID replayOf,
                            String cache,
-                           String risk) {
+                           String risk,
+                           DataSensitivity dataSensitivity,
+                           Integer firstTokenMs) {
 
     public record Usage(int inputTokens, int outputTokens, String source) {
     }
@@ -23,7 +26,7 @@ public record ChatResponse(UUID invocationId,
         Usage usage = r.usage() == null ? null
                 : new Usage(r.usage().inputTokens(), r.usage().outputTokens(), r.usage().source().name());
         return new ChatResponse(r.invocationId(), r.correlationId(), r.status(), r.output(), usage, r.replayOf(),
-                r.cacheTier(), r.riskAction());
+                r.cacheTier(), r.riskAction(), r.dataSensitivity(), r.firstTokenMs());
     }
 
     @Override

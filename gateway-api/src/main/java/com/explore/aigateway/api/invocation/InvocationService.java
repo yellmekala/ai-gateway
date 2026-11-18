@@ -418,7 +418,7 @@ public class InvocationService {
                         ok.lastAttemptMs());
                 remember(call, usedRequest, used, result.output(), fallback ? null : cacheKey, fallback ? null : probe);
                 return new InvocationResult(ledgerId, call.correlationId(), status, result.output(), usage.asReport(),
-                        null, cacheTier, call.security().riskAction);
+                        null, cacheTier, call.security().riskAction, call.security().sensitivity, null);
             }
             case ProviderExecutor.Outcome.Failed failed -> {
                 FailureClassification c = failed.classification();
@@ -433,7 +433,7 @@ public class InvocationService {
                             reservation, failed.lastAttemptMs());
                     log.warn("Invocation {} refused: no model cleared for {} data could send ({})",
                             call.correlationId(), level, c.reason());
-                    throw sensitivityBlockedResponse(call.correlationId(), blockedId);
+                    throw sensitivityBlockedResponse(call.correlationId(), blockedId, level);
                 }
                 UUID ledgerId = finish(call, c.status(), c.certainty(), usedRoute, usage, cacheTier, reservation,
                         failed.lastAttemptMs());
@@ -522,7 +522,8 @@ public class InvocationService {
 
     /** The terminal fact of a stream: the one ledger row's id, its status, and what to tell the client. */
     public record StreamOutcome(UUID ledgerId, UUID correlationId, InvocationStatus status, UsageReport usage,
-                                com.explore.aigateway.core.stream.StreamEnd end, StreamError error) {
+                                com.explore.aigateway.core.stream.StreamEnd end, StreamError error,
+                                DataSensitivity dataSensitivity, Integer firstTokenMs) {
     }
 
     /** One admitted stream: a reservation is held and a tenant permit is out. Run it, or abandon it, exactly once. */
@@ -572,7 +573,8 @@ public class InvocationService {
                 log.info("Invocation {} stream ended {} ({}) after {} chunk(s) on {}", held.call().correlationId(),
                         decision.status(), result.terminal().end(), result.chunks(), modelKey());
                 return new StreamOutcome(ledgerId, held.call().correlationId(), decision.status(), usage.asReport(),
-                        result.terminal().end(), error(result.terminal(), decision, held.call().correlationId()));
+                        result.terminal().end(), error(result.terminal(), decision, held.call().correlationId()),
+                        held.call().security().sensitivity, result.firstTokenMillis());
             } catch (RuntimeException e) {
                 span.failed(e);
                 throw e;
@@ -665,7 +667,7 @@ public class InvocationService {
                 new Route(response.modelKey(), route.provider(), "cache " + tier.name().toLowerCase(), false),
                 UsageAttribution.notChargedAt(unspent.pricingVersion(), unspent.region()), tier.name(), null, null);
         return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name(),
-                call.security().riskAction);
+                call.security().riskAction, call.security().sensitivity, null);
     }
 
     /** Refused at routing: no model is cleared for the level. No reservation exists yet and none is taken. */
@@ -675,13 +677,15 @@ public class InvocationService {
         // Model keys and the level only, never the text or what was detected.
         log.warn("Invocation {} refused: no model cleared for {} data ({})", call.correlationId(),
                 call.security().sensitivity, reasons);
-        return sensitivityBlockedResponse(call.correlationId(), ledgerId);
+        return sensitivityBlockedResponse(call.correlationId(), ledgerId, call.security().sensitivity);
     }
 
-    private static GatewayException sensitivityBlockedResponse(UUID correlationId, UUID ledgerId) {
+    private static GatewayException sensitivityBlockedResponse(UUID correlationId, UUID ledgerId,
+                                                              DataSensitivity level) {
         return new GatewayException(HttpStatus.UNPROCESSABLE_ENTITY, "SENSITIVITY_BLOCKED",
                 "No available model is cleared for the sensitivity of this request. Nothing was sent to a model "
-                        + "that is not cleared for it.", correlationId, ledgerId);
+                        + "that is not cleared for it.", correlationId, ledgerId)
+                .withDetails(level == null ? null : java.util.Map.of("dataSensitivity", level.name()));
     }
 
     private GatewayException riskBlocked(Call call, RequestScreen.Result screened) {
@@ -796,7 +800,7 @@ public class InvocationService {
         });
         span.row(row);
         return new InvocationResult(ledgerId, correlationId, InvocationStatus.IDEMPOTENT_REPLAY, null,
-                originalUsage, original.ledgerId(), null, null);
+                originalUsage, original.ledgerId(), null, null, null, null);
     }
 
     private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
