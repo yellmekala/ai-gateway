@@ -8,14 +8,14 @@ Last full run: **2026-11-18**, `./mvnw -B -ntp verify`, BUILD SUCCESS, on one Wi
 
 | Module | Unit (surefire) | Integration (failsafe) |
 |---|---|---|
-| gateway-core | 320 | none |
+| gateway-core | 330 | none |
 | gateway-adapters | 29 | 133 (3 skipped: need a key) |
-| gateway-api | 89 | 221 |
-| gateway-eval | 17 (1 skipped: live) | none |
+| gateway-api | 89 | 237 |
+| gateway-eval | 18 (1 skipped: live) | none |
 | usage-aggregator | 16 | 16 |
-| gateway-console (Vitest) | 12 | Playwright golden path: 4 specs |
+| gateway-console (Vitest) | 18 | Playwright: 7 specs (golden path 4, SSO sign-in 3) |
 
-Totals: 471 unit and 370 integration run, 4 skipped, 0 failed. The `verify_guide.sh` re-run on the same day: 64 passed,
+Totals: 482 unit and 386 integration run, 4 skipped, 0 failed (D1.2.3 and D1.2.4 included). The `verify_guide.sh` re-run on the same day: 64 passed,
 0 failed (`docs/evidence/phase14/verify-guide-rerun-2026-11-18.txt`).
 
 ## Run types
@@ -26,7 +26,7 @@ Totals: 471 unit and 370 integration run, 4 skipped, 0 failed. The `verify_guide
 - **Local stack**: `scripts/dev-token.sh` plus a running jar, for `verify_guide.sh` and the Playwright run.
 - **Console**: `cd gateway-console && npm ci && npm run typecheck && npm test && npm run build` (CI job `console`).
 - **Golden path in CI**: CI job `e2e` starts Postgres, two Redis instances and the jar on the stub provider, then runs
-  `npm run e2e` (4 serial Playwright specs). No key.
+  `npm run e2e` (7 serial Playwright specs). No key.
 
 Run one integration class: `./mvnw -B -ntp -pl gateway-api -am verify -Dit.test=<Class> -Dtest=NoSuchTest
 -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false`. Run one unit class: `-Dtest=<Class>`
@@ -51,6 +51,9 @@ with the same `failIfNoSpecifiedTests` flag.
 | [T13](#t13-ledger-export-and-judge) | Ledger export, advisory judge | `ExportIT`, `JudgeScoringIT` |
 | [T14](#t14-console-and-golden-path) | Console and Playwright golden path | Vitest, `golden-path.spec.ts` |
 | [T15](#t15-architecture-rules) | Architecture rules | `CoreIsFrameworkFreeTest`, `AggregatorIsIndependentTest` |
+| [T16](#t16-security-auditor-and-console-sign-in-d123) | Security auditor role, console OIDC login (D1.2.3) | `AuditorAccessIT`, `ConsoleOidcLoginIT`, `oidc.test.ts`, `oidc-login.spec.ts` |
+| [T17](#t17-review-queue-d124) | Human review queue (D1.2.4) | `ReviewQueueIT`, `ReviewPolicyTest` |
+| [T18](#t18-drift-against-a-frozen-baseline-d124) | Drift alerts and frozen baseline (D1.2.4) | `EvalDriftIT`, `DriftCheckTest`, `DriftBaselineFileTest`, promtool |
 
 ## T1 One call, one ledger row, idempotency
 
@@ -192,12 +195,12 @@ unsafe ids. The advisory judge never changes a gate result and is isolated from 
 
 ## T14 Console and golden path
 
-**Proves.** Typecheck, 12 Vitest unit tests and the production build (CI `console`). The Playwright golden path (CI `e2e`):
+**Proves.** Typecheck, 18 Vitest unit tests and the production build (CI `console`). The Playwright golden path (CI `e2e`):
 prompt register, dataset, evaluate and promote through the console; calls visible in usage and the ledger explorer; a budget
 round-trip; the live feed hint, a disconnect, missed calls and a reconnect that fills the gap from the ledger.
 **Run.** Start the gateway on the stub (manual guide, section 0, plus the Redis URLs and
 `GATEWAY_CONSOLE_ORIGINS=http://localhost:5173`), then `cd gateway-console && E2E_TENANT=tenant-console-$(date +%s) npm run e2e`.
-**Expected (2026-11-18, stub).** `4 passed (21.0s)`.
+**Expected (2026-11-18, stub).** `7 passed (26.8s)` (4 golden path, 3 SSO sign-in from T16).
 **Failure modes.** CORS origin not set (feed blocked); a signing key the gateway does not trust (401 everywhere); on Windows,
 host ports in the excluded range fail to bind (use ports above 30000).
 **Talking points.** "The golden path found a real server bug: a closed tab kept a feed slot until the next heartbeat."
@@ -209,6 +212,78 @@ repository rules hold (`RepositoryRulesTest`).
 **Run.** Part of the default build (ArchUnit).
 **Expected.** Green. **Failure modes.** A new import in core fails the build and names the class.
 **Talking points.** "Boundaries are tests, not conventions."
+
+## T16 Security auditor and console sign-in (D1.2.3)
+
+**Proves.** `SECURITY_AUDITOR` reads its own tenant's ledger metadata, audit events and policy decisions
+(`/api/v1/audit/**`) and the review queue, sees no prompt or matched text, and can write nothing: chat, budgets, cache
+purge, export, prompts and review decisions are 403. Consumer, operator, prompt and reviewer roles get 403 on every
+auditor-only read; no token is 401; another tenant's row is 404; windows over 31 days or limits over 500 are 400.
+Console sign-in through the identity provider: authorization code with PKCE S256 for the public client
+`gateway-console`. `ConsoleOidcLoginIT` starts Keycloak 26.3 (the platform's version) in Testcontainers, applies
+`deploy/keycloak/gateway-console-partial-import.json` to a fresh `platform` realm with passwords generated for the run,
+drives the login form over HTTP, and calls a gateway that trusts only the Keycloak key set: the auditor's token is
+accepted for auditor reads and refused for writes; an operator's and a reviewer's are refused on auditor reads; a wrong
+verifier, a missing challenge and an unregistered redirect URI are all refused by Keycloak. The Playwright spec
+`oidc-login.spec.ts` runs the console's side against a scripted provider (it checks the S256 challenge against the
+verifier and that a code works once) and a real gateway: auditor screens with no write buttons, a reviewer labelling an
+item, and a forged callback refused.
+**Run.** `-Dit.test=AuditorAccessIT+ConsoleOidcLoginIT`; `cd gateway-console && npm test` (`oidc.test.ts`, 6 tests);
+the Playwright specs as in T14. Against the platform Keycloak by hand: `scripts/keycloak-console-import.sh`, then the
+console with `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID=gateway-console` (the script header lists the gateway settings).
+**Expected (2026-11-18).** `AuditorAccessIT` 5 of 5, `ConsoleOidcLoginIT` 3 of 3 (about 70 s, most of it Keycloak
+start-up), Playwright 7 passed (4 golden path + 3 sign-in).
+**Failure modes.** Keycloak image not pullable (the IT errors). A realm without the console client's mappers issues
+tokens without `tenant_id`, `roles` or the `ai-gateway` audience: the gateway answers 401.
+**Limits.** The console client fixes `tenant_id` to `tenant-a`, like the platform service clients. Per-user tenants need
+a `tenant_id` attribute in the realm's user profile, which is a realm setting outside this repo. The platform realm file
+itself is not edited here; the partial import is applied beside it. Sign-out drops the in-memory token; it does not end
+the Keycloak session.
+**Talking points.** "The auditor is a role with a read-only endpoint set, not a flag on the operator. The login test runs
+a real Keycloak and a gateway that trusts only Keycloak's keys, so the realm config is tested, not assumed."
+
+## T17 Review queue (D1.2.4)
+
+**Proves.** A call the injection screen flagged (ANNOTATE) or blocked, or one classified RESTRICTED, gets a
+`review_item` row in the same transaction as its ledger row. The row holds ids, the prompt hash, reasons, score, level
+and detector counts; neither the API nor the table holds request text (the test searches both for the planted words). A
+`RISK_REVIEWER` decides once with a closed label (no free text); a second decision is 409; a label that contradicts the
+decision is 422; the caller cannot review their own call (403, and a database CHECK). The decision is audited as
+`REVIEW_DECIDED`. An auditor reads the queue and gets 403 on a decision. A trigger refuses content edits and deletes.
+**Run.** `-Dit.test=ReviewQueueIT`; unit `ReviewPolicyTest`.
+**Expected (2026-11-18).** `ReviewQueueIT` 5 of 5.
+**Design note.** The reviewer sees why a call was queued, not what it said, following the rule that only the caches
+store payloads. For a registry prompt the reviewer can read the template version by hash.
+**Talking points.** "Human review without a new data store for sensitive text: the queue points at the ledger."
+
+## T18 Drift against a frozen baseline (D1.2.4)
+
+**Proves.** `EvalDriftJob` re-runs the frozen baseline `gateway-eval/src/main/resources/baselines/drift.stub-smoke/v1.baseline.json`
+through the governed path (registered prompt version, evaluation calls that skip the caches, one ledger row per case,
+tenant `eval-drift`) and compares with the recorded result. Drift means regression: a case that passed in the baseline
+and fails now, or a score drop beyond `maxScoreDropPct`. A known failing case (the stub never answers `TIMING`) does not
+alert. Metrics: `gateway_eval_drift_breached`, `_score_delta_pct`, `_newly_failing_cases`,
+`_last_success_timestamp_seconds`, `gateway_eval_drift_runs_total{outcome}`, labelled by baseline id only. Alerts
+`GatewayEvalDrift` and `GatewayEvalDriftStale` with promtool tests (fires and stays quiet). A baseline whose
+`promptChecksum` does not match its prompt is refused, not measured.
+**Run.** CI-run on every build: `-Dit.test=EvalDriftIT` (stub, no key). Scheduled in a deployment:
+`GATEWAY_EVAL_DRIFT_ENABLED=true`, `GATEWAY_EVAL_DRIFT_BASELINE=file:/path/v1.baseline.json` (daily 03:00 UTC). Unit:
+`DriftCheckTest`, `DriftBaselineFileTest`. Rules: the promtool command in CI job `telemetry`.
+**Expected (2026-11-18).** `EvalDriftIT` 3 of 3: the frozen baseline scores 80.00 again (4 of 5), breached 0; the test
+baseline that records 100.00 breaches with `exact-label` newly failing and breached 1.
+
+**Refreshing the baseline** (only when a change in answers is accepted, for example a new model):
+1. Copy `v1.baseline.json` to `v2.baseline.json`; never edit a published version.
+2. Change the prompt or cases if needed, and set `baselineId` to `...@v2` and `frozenAt` to the date.
+3. Run the cases on the target model through the gateway (stub: `EvalDriftIT`; a real model only with approval, since it
+   is paid) and write each case's pass or fail and the truncated weighted score into `result`.
+4. If the prompt changed, put the new checksum in `promptChecksum` (the job's mismatch log line prints it).
+5. Add the file's SHA-256 (LF line endings) to `gateway-eval/src/main/resources/HARNESS_CHECKSUMS.sha256`.
+   `HarnessFixtureChecksumTest` pins the bytes and `DriftBaselineFileTest` checks the score matches the cases.
+6. Point `GATEWAY_EVAL_DRIFT_BASELINE` (and `EvalDriftIT.FROZEN`) at v2 and note the reason in the change description.
+
+**Limits.** On the stub the baseline tests the pipeline, not a model: the stub's answer is fixed. A real-model baseline
+needs a paid run and has not been made.
 
 ## Not covered by automated tests here
 

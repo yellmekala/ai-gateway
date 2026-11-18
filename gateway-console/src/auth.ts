@@ -15,6 +15,8 @@ export const ROLE = {
   operator: 'GATEWAY_OPERATOR',
   promptOwner: 'PROMPT_OWNER',
   promptAdmin: 'PROMPT_ADMIN',
+  auditor: 'SECURITY_AUDITOR',
+  reviewer: 'RISK_REVIEWER',
 } as const;
 
 function base64UrlDecode(s: string): string {

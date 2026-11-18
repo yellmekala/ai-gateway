@@ -158,3 +158,24 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} event(s) dead-lettered; replay or discard takes two people"
           runbook: docs/RUNBOOK.md#aggregatordeadletters
+
+  # D1.2.4: drift against a frozen evaluation baseline (EvalDriftJob, gateway.eval.drift.*). Ticket, not page: a
+  # drifted model still answers; someone has to decide whether to pin, roll back or refresh the baseline.
+  - name: gateway-eval
+    rules:
+      - alert: GatewayEvalDrift
+        expr: max by (baseline) (gateway_eval_drift_breached) == 1
+        for: 0s
+        labels: {owner: eval-owner, severity: ticket}
+        annotations:
+          summary: "Evaluation drift against baseline {{ $labels.baseline }}"
+          runbook: docs/RUNBOOK.md#gatewayevaldrift
+
+      - alert: GatewayEvalDriftStale
+        # The job runs daily; two missed days means drift is no longer being measured.
+        expr: time() - max by (baseline) (gateway_eval_drift_last_success_timestamp_seconds) > 2 * 86400
+        for: 1h
+        labels: {owner: eval-owner, severity: ticket}
+        annotations:
+          summary: "No completed drift run for baseline {{ $labels.baseline }} in over 2 days"
+          runbook: docs/RUNBOOK.md#gatewayevaldriftstale

@@ -13,8 +13,13 @@ There is no console-only endpoint and no server component here.
 | live | `GET /api/v1/feed` (SSE hints) then the ledger | — | consumer or operator |
 | budgets | `GET /api/v1/admin/budgets/{tenant}` | `PUT …` (audited `BUDGET_LIMIT_CHANGED`) | operator |
 | prompts | prompts, versions, eval datasets, runs | register, dataset, evaluate, promote | prompt owner or admin |
+| audit | `GET /api/v1/audit/policy-decisions`, `/api/v1/audit/events` | — | security auditor |
+| review | `GET /api/v1/review-queue` | `POST …/{id}/decision` (closed label, audited `REVIEW_DECIDED`) | risk reviewer (auditor: read only) |
 
-The token is pasted in and held in the tab's memory only. The console reads its claims to decide which
+Sign-in: through the identity provider (OIDC authorization code with PKCE, public client `gateway-console`) when
+`VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` are set, or by pasting a token (local development and CI). Either way the
+token is held in the tab's memory only; only the one-time PKCE verifier and state sit in sessionStorage during the
+redirect. Realm setup: `deploy/keycloak/gateway-console-partial-import.json`, `scripts/keycloak-console-import.sh`. The console reads its claims to decide which
 screens to offer; the gateway decides what is allowed, on every request.
 
 ## The live feed is a hint

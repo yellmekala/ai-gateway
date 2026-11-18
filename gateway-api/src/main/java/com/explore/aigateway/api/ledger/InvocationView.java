@@ -30,7 +30,7 @@ public record InvocationView(UUID invocationId,
                              Integer firstTokenMs,
                              DataSensitivity dataSensitivity) {
 
-    static InvocationView from(LedgerEntry e) {
+    public static InvocationView from(LedgerEntry e) {
         return new InvocationView(e.id(), e.correlationId(), e.taskClass(), e.status(), e.modelKey(), e.provider(),
                 e.inputTokens(), e.outputTokens(), e.usageSource(), e.actualCostUsd(), e.executionCertainty(),
                 e.gatewayLatencyMs(), e.createdAt(), e.firstTokenMs(), e.dataSensitivity());

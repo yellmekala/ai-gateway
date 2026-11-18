@@ -211,3 +211,26 @@ CHECK constraint refuses it in the database). After a replay, confirm `aggregato
 moved and no new dead letter appeared for the same record. See `EVENTS.md` §9.1.
 
 **Do not.** Replay before the cause is fixed. Approve your own request with a second account.
+
+## GatewayEvalDrift
+
+**Means.** The last drift run (`EvalDriftJob`, D1.2.4) re-ran a frozen baseline and a case that passed when the
+baseline was frozen now fails, or the score fell by more than the baseline allows. Calls still work; answers changed.
+
+**Check.** `gateway_eval_drift_newly_failing_cases` and `gateway_eval_drift_score_delta_pct` for the `baseline` label.
+The job's log line names the newly failing case keys and warns if a case ran on a model other than the baseline's.
+The drift calls are ordinary ledger rows under tenant `eval-drift`.
+
+**Act.** Find what changed: the provider model behind the catalogue key, the routing order, or the prompt. Pin or
+roll back the model if the change was not intended. If the new behaviour is the accepted one, refresh the baseline
+by the documented procedure (`docs/testing/FEATURE_TESTING_GUIDE.md`, T18): a new `vN` file, never an edit.
+
+**Do not.** Raise the thresholds or edit the recorded result in place to silence the alert.
+
+## GatewayEvalDriftStale
+
+**Means.** No drift run has completed for two days. Either the job is disabled, the baseline is unreadable or does
+not match its prompt (`gateway_eval_drift_runs_total{outcome="baseline_unreadable"|"baseline_mismatch"}`), or runs
+end `incomplete` (provider down, budget refused).
+
+**Act.** Fix the cause shown by the `outcome` label. Drift is not being measured until a run completes.

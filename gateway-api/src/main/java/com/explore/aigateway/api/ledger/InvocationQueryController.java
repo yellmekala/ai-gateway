@@ -68,7 +68,7 @@ public class InvocationQueryController {
     }
 
     /** {@code <epoch-micros>_<uuid>}: readable in a log, meaningless as a tenant handle, rejected if malformed. */
-    static String encode(LedgerSearch.Cursor c) {
+    public static String encode(LedgerSearch.Cursor c) {
         if (c == null) {
             return null;
         }
@@ -76,7 +76,7 @@ public class InvocationQueryController {
         return micros + "_" + c.id();
     }
 
-    static LedgerSearch.Cursor decode(String cursor) {
+    public static LedgerSearch.Cursor decode(String cursor) {
         if (cursor == null || cursor.isBlank()) {
             return null;
         }

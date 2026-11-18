@@ -28,6 +28,10 @@ Roles are JWT `roles` values; Spring adds `ROLE_`. Source: `api/security/Securit
 | PUT | `/api/v1/prompts/{promptId}/eval-datasets/{datasetVersion}` (201) | same | `api/eval/EvalController.java` |
 | GET | `/api/v1/prompts/{promptId}/eval-datasets`, `/eval-datasets/{dv}`, `/versions/{v}/eval-runs`, `/eval-runs/{runId}/judge` | same | same |
 | POST | `/api/v1/prompts/{promptId}/versions/{v}/evaluate` | same | same |
+| GET | `/api/v1/audit/ledger?from&to&status&limit&cursor`, `/api/v1/audit/ledger/{invocationId}` | SECURITY_AUDITOR only | `api/audit/AuditController.java` (D1.2.3) |
+| GET | `/api/v1/audit/events?from&to&limit=100`, `/api/v1/audit/policy-decisions?from&to&limit=100` (window ≤ 31 days, limit 1–500) | SECURITY_AUDITOR only | same; `core/audit/AuditQuery.java` |
+| GET | `/api/v1/review-queue?status&limit=50` (1–200), `/api/v1/review-queue/{id}` | RISK_REVIEWER, SECURITY_AUDITOR | `api/review/ReviewController.java` (D1.2.4) |
+| POST | `/api/v1/review-queue/{id}/decision` `{decision: APPROVED\|REJECTED, label}` | RISK_REVIEWER; the caller who made the call cannot decide (403 `REVIEW_SELF_APPROVAL`); 409 `REVIEW_ALREADY_DECIDED`; 422 `REVIEW_LABEL_MISMATCH` | same; `core/review/ReviewPolicy.java` |
 | GET | `/actuator/health/**` | public | `SecurityConfig.java` |
 | GET | `/actuator/prometheus` | public, management port only; denied on the API port | same |
 | (aggregator) GET | `/api/v1/usage/rollups` | GATEWAY_CONSUMER, GATEWAY_OPERATOR; tenant from the token only | `usage-aggregator/.../aggregator/config/SecurityConfig.java`, `api/UsageController.java` |
@@ -38,6 +42,12 @@ Roles are JWT `roles` values; Spring adds `ROLE_`. Source: `api/security/Securit
 Aggregator security: VERIFIED 2026-11-18 from `SecurityConfig.java` (RS256 only, issuer, audience, expiry, `tenant_id` required; any other path `denyAll`; `/actuator/prometheus` on the management port only) and tests `RollupIT.theRollupEndpointIsAuthenticatedAndRoleChecked` (401 no/forged token, 403 wrong role, tenant parameter ignored), `DlqIT.replayNeedsADifferentPersonToApprove` and `DlqIT.anActionOnTheWrongStateOrAnUnknownEntryIsRefusedWithAStableCode` (401/403/409/404), `AggregatorPrometheusIT`.
 
 Prompt-role constants: `core/prompt/PromptAuthoringPolicy.java` (`PROMPT_OWNER`, `PROMPT_ADMIN`).
+
+Auditor and reviewer (D1.2.3, D1.2.4, VERIFIED 2026-11-18 by `AuditorAccessIT`, `ReviewQueueIT`, `ConsoleOidcLoginIT`):
+- `SECURITY_AUDITOR` (`SecurityConfig.ROLE_AUDITOR`) has GET on `/api/v1/audit/**` and the review queue, and nothing else: chat, admin, export, prompts and review decisions are 403. Any non-GET on `/api/v1/audit/**` is 403 (`denyAll`). No auditor-only read is open to another role.
+- Tenant from the token only, inside every query; another tenant's id is 404; a tenant header is 400 as elsewhere.
+- What the reads return: ledger metadata (same fields as `GET /invocations`), `audit_event` rows (actor, action, target, `details` of ids and codes), `security_audit` rows (detector type, count, score, action, subject, correlation id). No prompt, response or matched text exists in those tables.
+- `RISK_REVIEWER` (`core/review/ReviewPolicy.ROLE_REVIEWER`) reads and decides review items. A decision writes audit action `REVIEW_DECIDED`.
 
 ### 1a. POST /api/v1/chat — request (`api/chat/ChatRequest.java`)
 
@@ -164,6 +174,7 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 | `gateway.export.enabled` | false | ledger export off |
 | `gateway.eval.judge.enabled` | false | judge off |
 | `gateway.console.allowed-origins` | empty | no CORS |
+| `gateway.eval.drift.enabled` / `cron` / `baseline-location` | false (`GATEWAY_EVAL_DRIFT_ENABLED`) / `0 0 3 * * *` UTC / empty (`GATEWAY_EVAL_DRIFT_BASELINE`) | D1.2.4 drift run; calls recorded under tenant `eval-drift` |
 | `spring.threads.virtual.enabled` | true | virtual threads |
 | `management.tracing.sampling.probability` | 0.1 | trace sampling |
 
@@ -183,14 +194,14 @@ From one clean `./mvnw -B -ntp verify` on 2026-11-18 (BUILD SUCCESS). gateway-ap
 
 | Module | Unit (surefire) | Integration (failsafe) |
 |---|---|---|
-| gateway-core | 320 | — |
+| gateway-core | 330 | — |
 | gateway-adapters | 29 | 133 (3 skipped) |
-| gateway-api | 89 | 221 (0 skipped) |
-| gateway-eval | 17 | — |
+| gateway-api | 89 | 237 (0 skipped) |
+| gateway-eval | 18 (1 skipped) | — |
 | usage-aggregator | 16 | 16 |
-| gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 12 | Playwright: 4 specs, CI job `e2e` |
+| gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 18 | Playwright: 7 specs, CI job `e2e` |
 
-Totals: 471 unit + 370 integration + 12 UI; Playwright golden path 4 specs, now in CI job `e2e` (stub provider, no key; local run 2026-11-18: 4 passed). `docs/PHASE_TRACKER.md` still shows the end-of-Phase-14 totals (464 + 331).
+Totals (re-run 2026-11-18 after D1.2.3/D1.2.4, BUILD SUCCESS): 482 unit + 386 integration + 18 UI; Playwright 7 specs (golden path 4 + SSO 3), now in CI job `e2e` (stub provider, no key; local run 2026-11-18: 7 passed). `docs/PHASE_TRACKER.md` still shows the end-of-Phase-14 totals (464 + 331).
 CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4a22b19`, at `https://github.com/<owner>/ai-gateway/actions/runs/43708910928`; the run before it, **43671142174** on `4c6b5c8`, also passed. Run **43444853256** (`2670535`) failed on attempt 1 (`OutboxTransactionalIT`, a race) and passed on attempt 2 with no code change. Run **43421627674** (`e2da3d0`) is `failure`, attempt 1, cause not checked.
 
 ## 7. Built / not built / not run live
@@ -204,6 +215,9 @@ CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4
 | Ledger export | built against MinIO; S3 live UNVERIFIED | `docs/evidence/phase11/ledger-export.md` |
 | SMTP | mail-capture container only; real SMTP not built or run | `CLAUDE.md` Phase 10 |
 | Judge (14.1) | built against the stub; live calibration evidence file is uncommitted | `docs/evidence/phase14/judge-calibration-live.txt` (untracked) |
+| Security auditor role and console OIDC login (D1.2.3) | built | `api/audit/AuditController.java`, `gateway-console/src/oidc.ts`, `deploy/keycloak/gateway-console-partial-import.json`; `AuditorAccessIT`, `ConsoleOidcLoginIT` (real Keycloak 26.3 in Testcontainers), `e2e/oidc-login.spec.ts` (scripted IdP) |
+| Review queue for high-risk and RESTRICTED calls (D1.2.4) | built | `mig/V13__review_queue.sql` (no text columns; DB guard on edits and self-review), `ReviewQueueIT` |
+| Drift check against a frozen baseline (D1.2.4) | built; scheduled job off by default; CI runs it on the stub in `EvalDriftIT` | `api/eval/EvalDriftJob.java`, `gateway-eval/src/main/resources/baselines/drift.stub-smoke/v1.baseline.json`, alerts `GatewayEvalDrift`, `GatewayEvalDriftStale` (promtool tests) |
 | SageMaker fine-tune | Terraform flag default false; script is a dry run | `CLAUDE.md` Phase 14.2 |
 
 ## 8. Sensitivity as callers see it

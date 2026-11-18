@@ -8,6 +8,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import com.explore.aigateway.api.error.ApiErrorWriter;
 import com.explore.aigateway.core.prompt.PromptAuthoringPolicy;
+import com.explore.aigateway.core.review.ReviewPolicy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
@@ -49,6 +50,8 @@ public class SecurityConfig {
 
     public static final String ROLE_CONSUMER = "GATEWAY_CONSUMER";
     public static final String ROLE_OPERATOR = "GATEWAY_OPERATOR";
+    /** D1.2.3: reads ledger metadata, audit events, policy decisions and the review queue. Never writes. */
+    public static final String ROLE_AUDITOR = "SECURITY_AUDITOR";
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
@@ -78,6 +81,13 @@ public class SecurityConfig {
                         // Platform operator actions: budgets, cache purge (Phase 4), outbox backlog (Phase 8).
                         .requestMatchers("/api/v1/admin/**").hasRole(ROLE_OPERATOR)
                         // Prompt text is readable by the people who author it, not by operators.
+                        // D1.2.3: the auditor's own read set. GET only; any other method falls through to denyAll.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/audit/**").hasRole(ROLE_AUDITOR)
+                        // D1.2.4: the review queue. Reviewers read and decide; auditors read only.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/review-queue", "/api/v1/review-queue/*")
+                        .hasAnyRole(ReviewPolicy.ROLE_REVIEWER, ROLE_AUDITOR)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/review-queue/*/decision")
+                        .hasRole(ReviewPolicy.ROLE_REVIEWER)
                         .requestMatchers("/api/v1/prompts", "/api/v1/prompts/**")
                         .hasAnyRole(PromptAuthoringPolicy.ROLE_OWNER, PromptAuthoringPolicy.ROLE_ADMIN)
                         .anyRequest().denyAll())

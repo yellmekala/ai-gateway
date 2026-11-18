@@ -84,7 +84,8 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # PQ1.1.7: the Playwright golden path (gateway-console/e2e/golden-path.spec.ts) against a real gateway on the stub
+  # PQ1.1.7: the Playwright golden path (gateway-console/e2e/golden-path.spec.ts; since D1.2.3 also oidc-login.spec.ts,
+  # which serves a scripted identity provider from Playwright's router) against a real gateway on the stub
   # provider: Postgres (pgvector) and two Redis instances as service containers, the executable jar started in the
   # background, a throwaway JWT key pair and cache key generated for this run. No provider key, no paid call.
   e2e:

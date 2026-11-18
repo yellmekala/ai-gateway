@@ -28,5 +28,7 @@ public enum AuditAction {
     /** An operator exported a tenant's ledger metadata to object storage (Phase 11.12). Window, row count, key. */
     LEDGER_EXPORTED,
     /** An operator deleted a tenant's ledger exports from object storage (Phase 11.12). Object count only. */
-    LEDGER_EXPORT_PURGED
+    LEDGER_EXPORT_PURGED,
+    /** A reviewer decided a review-queue item (D1.2.4). Ledger id, decision, label and reasons only. */
+    REVIEW_DECIDED
 }

@@ -170,3 +170,35 @@ tests:
             exp_annotations:
               summary: "1 event(s) dead-lettered; replay or discard takes two people"
               runbook: docs/RUNBOOK.md#aggregatordeadletters
+
+  # ---- evaluation drift (D1.2.4) -------------------------------------------------------------------------------
+  - interval: 15s
+    input_series:
+      # the first runs match the baseline, then one run breaches
+      - series: 'gateway_eval_drift_breached{baseline="drift.stub-smoke@v1",instance="gateway:9464",job="gateway"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: GatewayEvalDrift, exp_alerts: []}
+      - eval_time: 60s
+        alertname: GatewayEvalDrift
+        exp_alerts:
+          - exp_labels: {owner: eval-owner, severity: ticket, baseline: drift.stub-smoke@v1}
+            exp_annotations:
+              summary: "Evaluation drift against baseline drift.stub-smoke@v1"
+              runbook: docs/RUNBOOK.md#gatewayevaldrift
+
+  - interval: 5m
+    input_series:
+      # last success at t=0 and never again (scraped every 5m, so the series never goes stale)
+      - series: 'gateway_eval_drift_last_success_timestamp_seconds{baseline="drift.stub-smoke@v1",instance="gateway:9464",job="gateway"}'
+        values: '0x700'
+    alert_rule_test:
+      - {eval_time: 24h, alertname: GatewayEvalDriftStale, exp_alerts: []}
+      # stale from just after 48h; `for: 1h` makes it fire by 50h
+      - eval_time: 50h
+        alertname: GatewayEvalDriftStale
+        exp_alerts:
+          - exp_labels: {owner: eval-owner, severity: ticket, baseline: drift.stub-smoke@v1}
+            exp_annotations:
+              summary: "No completed drift run for baseline drift.stub-smoke@v1 in over 2 days"
+              runbook: docs/RUNBOOK.md#gatewayevaldriftstale

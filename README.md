@@ -186,8 +186,8 @@ row counts and run with virtual threads on and off. A Helm chart maps the existi
 drains streams on shutdown and limits egress to the dependencies and the provider allow-list.
 ## Test evidence
 
-Last full run 2026-11-18: `./mvnw -B -ntp verify` is green: **471 unit and 370 integration tests run, 4 skipped** (they need a key), plus 12 Vitest
-specs and 4 Playwright specs. Stub provider only, no spend. Per-feature detail, expected output and failure modes:
+Last full run 2026-11-18: `./mvnw -B -ntp verify` is green: **482 unit and 386 integration tests run, 4 skipped** (they need a key), plus 18 Vitest
+specs and 7 Playwright specs. Stub provider only, no spend. Per-feature detail, expected output and failure modes:
 [docs/testing/FEATURE_TESTING_GUIDE.md](docs/testing/FEATURE_TESTING_GUIDE.md).
 
 | Feature | Tests | How to run | Last result | Where |
@@ -206,8 +206,11 @@ specs and 4 Playwright specs. Stub provider only, no spend. Per-feature detail, 
 | Telemetry and alert rules | `PrometheusEndpointIT`, `TracePrivacyIT`, promtool rule tests | same; CI job `telemetry` | green | CI `verify`, `telemetry` |
 | Ledger export, advisory judge | `ExportIT`, `JudgeScoringIT` | same | green, 2026-11-18 (S3 mock) | CI `verify` |
 | Hand-run guide, Phases 1 to 7 | `private/scratch/verify_guide.sh` | gateway on the stub, then the script | 64 passed, 0 failed, 2026-11-18 | local |
-| Console unit tests | 12 Vitest specs | `cd gateway-console && npm test` | green | CI `console` |
-| Console golden path | `e2e/golden-path.spec.ts` (4) | `cd gateway-console && npm run e2e` | 4 passed, 2026-11-18 (stub) | CI `e2e`, local |
+| Console unit tests | 18 Vitest specs | `cd gateway-console && npm test` | green | CI `console` |
+| Console golden path and SSO sign-in | `e2e/golden-path.spec.ts` (4), `e2e/oidc-login.spec.ts` (3) | `cd gateway-console && npm run e2e` | 7 passed, 2026-11-18 (stub, scripted IdP) | CI `e2e`, local |
+| Security auditor role, console OIDC login (D1.2.3) | `AuditorAccessIT` (5), `ConsoleOidcLoginIT` (3, real Keycloak 26.3) | `-pl gateway-api -am verify -Dit.test=AuditorAccessIT+ConsoleOidcLoginIT` | 8 of 8, 2026-11-18 | CI `verify` |
+| Review queue for high-risk prompts (D1.2.4) | `ReviewQueueIT` (5), `ReviewPolicyTest` | `-Dit.test=ReviewQueueIT` | 5 of 5, 2026-11-18 | CI `verify` |
+| Drift vs frozen baseline (D1.2.4) | `EvalDriftIT` (3), `DriftCheckTest`, `DriftBaselineFileTest`, promtool `GatewayEvalDrift*` | `-Dit.test=EvalDriftIT`; CI job `telemetry` | 3 of 3, promtool SUCCESS, 2026-11-18 | CI `verify`, `telemetry` |
 | Helm, Terraform, load test | `helm lint`, `kubeconform`, `terraform plan` offline; Gatling | CI; `perf/run.sh` | green; load figures in `docs/evidence/LOAD_TEST.md` | CI, local |
 
 Not tested live: Bedrock, Terraform `apply`, real SMTP, live S3. They wait on credentials.

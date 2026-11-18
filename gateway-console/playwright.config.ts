@@ -18,5 +18,12 @@ export default defineConfig({
     url: 'http://localhost:5173',
     reuseExistingServer: true,
     timeout: 60_000,
+    // D1.2.3: SSO is switched on for the e2e run. The issuer is a host that never resolves; oidc-login.spec.ts serves
+    // it from Playwright's router. Set VITE_OIDC_ISSUER to point a local run at a real provider instead.
+    env: {
+      VITE_OIDC_ISSUER: process.env.VITE_OIDC_ISSUER ?? 'http://idp.e2e.invalid/realms/platform',
+      VITE_OIDC_CLIENT_ID: process.env.VITE_OIDC_CLIENT_ID ?? 'gateway-console',
+      ...(process.env.VITE_GATEWAY_URL ? { VITE_GATEWAY_URL: process.env.VITE_GATEWAY_URL } : {}),
+    },
   },
 });

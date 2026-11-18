@@ -69,6 +69,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import com.explore.aigateway.core.review.ReviewItem;
+import com.explore.aigateway.core.review.ReviewPolicy;
+import com.explore.aigateway.core.review.ReviewQueueStore;
+import com.explore.aigateway.core.review.ReviewReason;
 
 /**
  * Runs one governed invocation. The order is the design (FLOWS.md flows 1 to 5), so it is stated:
@@ -121,6 +125,7 @@ public class InvocationService {
     private final Governance g;
     private final InvocationTracing tracing;
     private final StreamTimings streamTimings;
+    private ReviewQueueStore reviewQueue = ReviewQueueStore.NONE;
 
     @Autowired
     public InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy,
@@ -186,6 +191,9 @@ public class InvocationService {
     private static final class SecurityState {
         final List<SecurityAuditEntry> audit = new ArrayList<>();
         String riskAction;
+        /** D1.2.4: what the screen decided (ALLOW, ANNOTATE, BLOCK) and its score, for the review queue only. */
+        String screenAction;
+        java.math.BigDecimal riskScore;
         /** Null until the request has been classified; a row written before that carries none (13.2). */
         DataSensitivity sensitivity;
     }
@@ -268,6 +276,8 @@ public class InvocationService {
         RequestScreen.Result screened = g.screen().screen(tenant.tenantId(), tenant.subject(), correlationId,
                 rawMessages, clock.instant());
         call.security().audit.addAll(screened.audit());
+        call.security().screenAction = screened.action().name();
+        call.security().riskScore = screened.riskScore();
         if (screened.action() == RiskAction.BLOCK) {
             throw riskBlocked(call, screened);
         }
@@ -849,6 +859,8 @@ public class InvocationService {
             outboxStore.append(OutboxEvents.callRecorded(row));
             // Same transaction as the ledger row: a detection event cannot exist without its call, or the reverse.
             call.security().audit.forEach(g.securityAudit()::append);
+            // D1.2.4: a flagged, blocked or RESTRICTED call is queued for a person, in the same transaction.
+            enqueueForReview(call, ledgerId, now);
             if (reservation != null) {
                 switch (certainty) {
                     case EXECUTED -> after.set(g.budgetStore().settle(reservation.id(), tokens(usage),
@@ -866,6 +878,30 @@ public class InvocationService {
             }
         });
         return null;
+    }
+
+    /**
+     * Queues the call for human review when {@link ReviewPolicy} says so. Ids, reasons, score, level and detector
+     * counts only: the item has no field for prompt or response text.
+     */
+    private void enqueueForReview(Call call, UUID ledgerId, Instant now) {
+        SecurityState s = call.security();
+        String level = s.sensitivity == null ? null : s.sensitivity.name();
+        List<ReviewReason> reasons = ReviewPolicy.reasons(s.screenAction, level);
+        if (reasons.isEmpty()) {
+            return;
+        }
+        java.util.Map<String, Integer> counts = new java.util.TreeMap<>();
+        s.audit.forEach(a -> counts.merge(a.detectorType(), a.matchCount(), Integer::sum));
+        reviewQueue.append(ReviewItem.pending(ledgerId, call.tenant().tenantId(), call.tenant().subject(),
+                call.correlationId(), call.prompt().id(), call.prompt().version(), call.prompt().hash(), reasons,
+                s.riskScore, s.screenAction, level, counts, now));
+    }
+
+    /** Optional so unit-test wiring needs no database; the application context always provides one. */
+    @Autowired(required = false)
+    void reviewQueue(ReviewQueueStore store) {
+        this.reviewQueue = store == null ? ReviewQueueStore.NONE : store;
     }
 
     private static long tokens(UsageAttribution usage) {

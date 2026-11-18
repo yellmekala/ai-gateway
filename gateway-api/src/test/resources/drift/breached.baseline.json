@@ -1,0 +1,88 @@
+{
+  "baselineId": "drift.test-breach@v1",
+  "frozenAt": "2026-11-18",
+  "frozenFrom": "test only: records exact-label as passing, so the stub run regresses",
+  "model": "stub-echo",
+  "taskClass": "SUMMARY",
+  "prompt": {
+    "promptId": "drift.stub-smoke",
+    "systemPrompt": "You classify reconciliation breaks. Answer with one word.",
+    "userTemplate": "Classify this break: {{note}}",
+    "variables": [
+      "note"
+    ],
+    "settings": {
+      "temperature": "0",
+      "maxOutputTokens": 40
+    }
+  },
+  "promptChecksum": "3c6dc4f26d4629938bf98c49365cd7dbd439c2496afd254bab9f5ab2d2267d07",
+  "thresholds": {
+    "maxScoreDropPct": "0.00",
+    "maxNewlyFailingCases": 0
+  },
+  "cases": [
+    {
+      "caseKey": "names-task-class",
+      "variables": {
+        "note": "Payment settled one day after the ledger date."
+      },
+      "assertion": {
+        "type": "CONTAINS",
+        "value": "summary",
+        "ignoreCase": true
+      }
+    },
+    {
+      "caseKey": "reports-message-count",
+      "variables": {
+        "note": "Ledger shows 100.00 but the bank statement shows 100.01."
+      },
+      "assertion": {
+        "type": "MATCHES_REGEX",
+        "value": "\\d+ message\\(s\\)"
+      }
+    },
+    {
+      "caseKey": "short-answer",
+      "variables": {
+        "note": "The ledger entry has no matching line on the bank statement."
+      },
+      "assertion": {
+        "type": "MAX_LENGTH",
+        "number": 120
+      }
+    },
+    {
+      "caseKey": "single-line",
+      "variables": {
+        "note": "The same payment reference appears twice on the statement."
+      },
+      "assertion": {
+        "type": "MAX_LINES",
+        "number": 1
+      }
+    },
+    {
+      "caseKey": "exact-label",
+      "variables": {
+        "note": "Item booked after the daily cutoff, so it posted on the next business day."
+      },
+      "assertion": {
+        "type": "EQUALS",
+        "value": "TIMING",
+        "ignoreCase": true
+      }
+    }
+  ],
+  "result": {
+    "scorePct": "100.00",
+    "cases": {
+      "names-task-class": true,
+      "reports-message-count": true,
+      "short-answer": true,
+      "single-line": true,
+      "exact-label": true
+    }
+  }
+}

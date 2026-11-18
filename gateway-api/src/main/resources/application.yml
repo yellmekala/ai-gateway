@@ -186,6 +186,14 @@ gateway:
     # provider. The score is advisory, stored apart from the run, and never read by promotion.
     judge:
       enabled: false
+    # D1.2.4: scheduled drift check against a frozen baseline (gateway-eval/src/main/resources/baselines/). Off by
+    # default: on a real provider each run is a few paid calls, governed and recorded under the drift tenant.
+    drift:
+      enabled: ${GATEWAY_EVAL_DRIFT_ENABLED:false}
+      cron: ${GATEWAY_EVAL_DRIFT_CRON:0 0 3 * * *}
+      baseline-location: ${GATEWAY_EVAL_DRIFT_BASELINE:}
+      tenant-id: eval-drift
+      subject: system-eval-drift
 
 # Phase 11.2: on SIGTERM stop accepting, let in-flight requests finish, then close. Boot's default since 3.4, stated
 # here so it is not lost. The phase timeout stays under the orchestrator's stop timeout (ECS stopTimeout 60s).
