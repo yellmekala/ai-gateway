@@ -62,9 +62,8 @@ jobs:
       - name: Datasets and evaluators
         run: ./mvnw -B -ntp -pl gateway-eval -am test
 
-  # Phase 9: the console. Typecheck, unit tests and a production build. The Playwright golden path
-  # (e2e/golden-path.spec.ts) needs a running gateway with a real provider key, so it is run locally
-  # and recorded in docs/FEATURE_TESTING_GUIDE.md §9, not here.
+  # Phase 9: the console. Typecheck, unit tests and a production build. The Playwright golden path is the
+  # separate `e2e` job below (stub provider, no key).
   console:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -84,6 +83,84 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # PQ1.1.7: the Playwright golden path (gateway-console/e2e/golden-path.spec.ts) against a real gateway on the stub
+  # provider: Postgres (pgvector) and two Redis instances as service containers, the executable jar started in the
+  # background, a throwaway JWT key pair and cache key generated for this run. No provider key, no paid call.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: gateway
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gateway" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis-budget:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+      redis-cache:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: gateway-console/package-lock.json
+
+      - name: Build the gateway jar
+        run: ./mvnw -B -ntp -DskipTests -pl gateway-api -am package
+
+      - name: Generate a throwaway JWT key pair
+        run: bash scripts/dev-token.sh ci-setup > /dev/null
+
+      - name: Start the gateway (stub provider)
+        env:
+          GATEWAY_JWT_PUBLIC_KEY_LOCATION: file:private/dev-jwt/public.pem
+          GATEWAY_REDIS_BUDGET_URL: redis://localhost:6379
+          GATEWAY_REDIS_CACHE_URL: redis://localhost:6380
+          GATEWAY_CONSOLE_ORIGINS: http://localhost:5173
+        run: |
+          export GATEWAY_CACHE_KEY="$(openssl rand -base64 32)"
+          nohup java -jar gateway-api/target/gateway-api-0.1.0-SNAPSHOT-exec.jar > gateway.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/actuator/health/readiness > /dev/null && exit 0
+            sleep 2
+          done
+          echo "gateway did not become ready"; tail -50 gateway.log; exit 1
+
+      - name: Install console dependencies and the browser
+        working-directory: gateway-console
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Golden path
+        working-directory: gateway-console
+        run: E2E_TENANT="tenant-ci-${GITHUB_RUN_ID}" npm run e2e
+
+      - name: Upload gateway log and Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-diagnostics
+          path: |
+            gateway.log
+            gateway-console/test-results/
+          retention-days: 7
 
   # Phase 10: the telemetry configuration. Prometheus config and alert rules are checked and the rules' unit tests
   # run (each rule fires in one case and stays quiet in another); the Alertmanager config and the compose file are

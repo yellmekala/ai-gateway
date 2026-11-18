@@ -77,9 +77,9 @@ flowchart LR
 | [BRD](docs/BRD.md) · [TDD](docs/TDD.md) | requirements · technical design |
 | [Architecture](docs/ARCHITECTURE.md) · [Flows](docs/FLOWS.md) · [Schema](docs/SCHEMA_DESIGN.md) | structure · behaviour · data |
 | [System design + ADRs](docs/SYSTEM_DESIGN.md) | decisions and the cost each accepts |
-| [Events](docs/EVENTS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | topics and delivery guarantees · 11 phases plus a PROPOSED Phase 12 |
+| [Events](docs/EVENTS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | topics and delivery guarantees · delivery plan, Phases 1 to 14 |
 | [Stack reference](docs/JAVA_AI_STACK_REFERENCE.md) · [CLAUDE.md](CLAUDE.md) | verified API shapes · standing rules for AI assistants |
-| [Phase tracker](docs/PHASE_TRACKER.md) · [Feature testing guide](docs/FEATURE_TESTING_GUIDE.md) | status per plan item · how to exercise each feature by hand |
+| [Phase tracker](docs/PHASE_TRACKER.md) · [Feature testing guide](docs/testing/FEATURE_TESTING_GUIDE.md) · [Manual walkthrough](docs/FEATURE_TESTING_GUIDE.md) | status per plan item · what each test proves and how to run it · every feature by hand with captured output |
 | [Bugs](docs/BUGS.md) · [Git guide](docs/GIT_GUIDE.md) | every defect found, with the test that pins it · commit, tag and CI routine |
 | [Runbook](docs/RUNBOOK.md) · [Dependency rationale](docs/DEPENDENCY_RATIONALE.md) | one section per alert · why each dependency |
 
@@ -126,36 +126,37 @@ gateway-api/         the Spring Boot deployable: security, controllers, transact
 gateway-eval/        evaluation datasets, loader and CI tests — CI module, not a service (evaluators are in core)
 usage-aggregator/    second deployable (Phase 8): consumes gateway.calls.v1, idempotent rollups, DLQ with two-person replay
 gateway-console/     operator console (Phase 9): React + Vite + TypeScript, talks only to the protected API; Vitest unit tests, Playwright golden path
-scripts/             dev-token.sh: mints a local test JWT
+scripts/             dev-token.sh (local test JWT), judge calibration, embedding eval, SageMaker fine-tune dry run
+deploy/              compose profiles, Prometheus and Alertmanager config, Grafana dashboard, Helm chart (Phases 10, 13.4)
+infra/terraform/     AWS reference deployment (Phase 11): validated and planned offline, never applied
+demo/                fault-injection demo and evidence capture (Phase 10)
+perf/                Gatling load test on the stub (Phase 13.3)
+examples/            stand-in sibling consumer (Phase 11.8)
 docs/                the document set
--- not yet present (later phases) --
-docker/ deploy/aws/  compose profiles · ECS reference deployment, Phases 10 and 11
-demo/ load/          seed data · k6, Phases 10 and 11
 ```
 
-## Proposed additions
+## Additions beyond the core, and their state
 
-Planned, not built, not yet approved scope. Details: `docs/IMPLEMENTATION_PLAN.md`, ADR-18, ADR-19.
+Each row says what exists and what does not. Details: `docs/IMPLEMENTATION_PLAN.md`, ADR-18, ADR-19.
 
-| Proposed | Phase |
-|---|---|
-| Live-model evaluation run (real provider, figures from the ledger) | 3.8 |
-| Alertmanager email delivery | 10.8, built against a mail-capture container; no real SMTP |
-| Cross-provider comparison, OpenAI vs Bedrock | 11.9 |
-| Terraform + GitHub OIDC, deploy, record, destroy | 11.10–11.11 |
-| Ledger metadata export to object storage (no text) | 11.12 |
-| `ops-agent`: incident triage with read-only tools, separate repository | 12 |
-| Time to first token and stream duration, per model | 13.1 |
+| Addition | Phase | State |
+|---|---|---|
+| Live-model evaluation run (real provider, figures from the ledger) | 3.8 | built, one live run recorded in `docs/LIVE_RUN_REPORT.md` |
+| Alertmanager email delivery | 10.8 | built against a mail-capture container; no real SMTP |
+| Cross-provider comparison, OpenAI vs Bedrock | 11.9 | harness built and tested on a fake endpoint; no live Bedrock figures |
+| Terraform + GitHub OIDC, deploy, record, destroy | 11.10–11.11 | Terraform written, validated and planned offline in CI; never applied |
+| Ledger metadata export to object storage (no text) | 11.12 | built, tested against an S3 mock; no live S3 |
+| `ops-agent`: incident triage with read-only tools, separate repository | 12 | built in its own repository |
+| Time to first token and stream duration, per model | 13.1, built |
 | Routing by data sensitivity: restricted identifiers go only to cleared models, refused rather than downgraded (ADR-20); built, classification is only as good as the pattern detectors | 13.2 |
 | Measured load test on the stub, figures reconciled with the ledger; built, `docs/evidence/LOAD_TEST.md` | 13.3 |
 | Helm chart: reference manifests, verified on kind (not HA), `deploy/helm/ai-gateway` | 13.4 |
 | Shared rate limiter as an option (ADR-21); built, `gateway.rate-limit.mode: SHARED` | 13.5 |
-| README restructure for reviewers | 13.6 |
+| README restructure for reviewers | 13.6, built |
 
-Mocks first; real credentials last and only with explicit go-ahead. Phase 13 needs neither and is scheduled
-after Phases 10 and 11 are committed.
+Mocks first; real credentials last and only with explicit go-ahead. Phase 13 needed neither and is built.
 
-### Phase 13 design in brief (proposed, not built)
+### Phase 13 design in brief (built)
 
 **Routing by data sensitivity.** The detectors that already mask structured identifiers also yield a level.
 Routing never sends a request to a model that is not cleared for that level, and failover and the cache follow
@@ -183,6 +184,34 @@ once from the stream's single terminal, labelled by model and outcome only, and 
 **Load test and Kubernetes.** Gatling on the stub provider gives the first latency figures, checked against ledger
 row counts and run with virtual threads on and off. A Helm chart maps the existing liveness and readiness probes,
 drains streams on shutdown and limits egress to the dependencies and the provider allow-list.
+## Test evidence
+
+Last full run 2026-11-18: `./mvnw -B -ntp verify` is green: **471 unit and 370 integration tests run, 4 skipped** (they need a key), plus 12 Vitest
+specs and 4 Playwright specs. Stub provider only, no spend. Per-feature detail, expected output and failure modes:
+[docs/testing/FEATURE_TESTING_GUIDE.md](docs/testing/FEATURE_TESTING_GUIDE.md).
+
+| Feature | Tests | How to run | Last result | Where |
+|---|---|---|---|---|
+| One call, one ledger row; idempotency | `LedgerCompletenessTest`, `IdempotencyRaceIT` | `./mvnw -B -ntp verify` | green, 2026-11-18 | CI `verify` |
+| JWT, token lifetime, tenant isolation | `ChatEndpointIT`, `ServiceTokenIT`, `TenantIsolationIT` | same | green, 2026-11-18 | CI `verify` |
+| Unknown outcome never retried | `UnknownOutcomeIT` | same | green, 2026-11-18 | CI `verify` |
+| Budget reservation | `BudgetReservationConcurrencyIT`, `BudgetStoreIT` | same | green, 2026-11-18 | CI `verify` |
+| Exact and semantic caches | `CacheControlsIT`, `SemanticCacheIT`, `CacheFailOpenIT` | same | green, 2026-11-18 | CI `verify` |
+| Masking, risk, sensitivity routing | `PayloadLeakageIT`, `RestrictedNeverReachesPublicModelIT` | same | green, 2026-11-18 | CI `verify` |
+| Streaming and `STREAM_CAPACITY` | `StreamingIT`, `StreamCapacityTest` | same | green, 2026-11-18 | CI `verify` |
+| Response fields (D1.1.5) | `ResponseFieldsIT` (5) | `-pl gateway-api -am verify -Dit.test=ResponseFieldsIT` | 5 of 5, 2026-11-18 | CI `verify` |
+| Prompt registry, eval gate, promotion | `PromptRegistryIT`, `PromotionTransactionIT`, `EvalGateIT` | same; `-pl gateway-eval -am test` | green, 2026-11-18 | CI `verify`, `eval` |
+| Outbox, Kafka, aggregator, DLQ | `OutboxTransactionalIT`, `KafkaRelayIT`, `DlqIT`, `RollupIT` | same | green, 2026-11-18 | CI `verify` |
+| Resilience and rate limits | `ConcurrencyIsolationIT`, `RateLimitIT` | same | green, 2026-11-18 | CI `verify` |
+| Telemetry and alert rules | `PrometheusEndpointIT`, `TracePrivacyIT`, promtool rule tests | same; CI job `telemetry` | green | CI `verify`, `telemetry` |
+| Ledger export, advisory judge | `ExportIT`, `JudgeScoringIT` | same | green, 2026-11-18 (S3 mock) | CI `verify` |
+| Hand-run guide, Phases 1 to 7 | `private/scratch/verify_guide.sh` | gateway on the stub, then the script | 64 passed, 0 failed, 2026-11-18 | local |
+| Console unit tests | 12 Vitest specs | `cd gateway-console && npm test` | green | CI `console` |
+| Console golden path | `e2e/golden-path.spec.ts` (4) | `cd gateway-console && npm run e2e` | 4 passed, 2026-11-18 (stub) | CI `e2e`, local |
+| Helm, Terraform, load test | `helm lint`, `kubeconform`, `terraform plan` offline; Gatling | CI; `perf/run.sh` | green; load figures in `docs/evidence/LOAD_TEST.md` | CI, local |
+
+Not tested live: Bedrock, Terraform `apply`, real SMTP, live S3. They wait on credentials.
+
 ## Honest scope
 
 Read this before quoting anything from this repository.
@@ -224,8 +253,8 @@ Phase 9 is an operator console over the existing API. It does not provide:
 - **Browser-side money.** Totals are the gateway's. Money arrives as a JSON number and is shown with `toFixed(8)`, exact up to
   15 significant digits (every cost below $10,000,000); sending it as a decimal string would remove even that limit.
 - **A security-audit view.** `security_audit` has no read endpoint yet; it would want its own role.
-- **The golden path in CI.** CI runs the console's typecheck, unit tests and build. The Playwright run needs a gateway and is
-  run locally (`docs/FEATURE_TESTING_GUIDE.md` §9.8).
+- **The golden path against a real provider.** CI job `e2e` runs the Playwright golden path against the gateway on the stub
+  provider (no key). A run against a real provider is local and costs money (`docs/FEATURE_TESTING_GUIDE.md` §9.8).
 
 ### What streaming does not cover
 

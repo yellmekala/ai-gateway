@@ -30,7 +30,12 @@ Roles are JWT `roles` values; Spring adds `ROLE_`. Source: `api/security/Securit
 | POST | `/api/v1/prompts/{promptId}/versions/{v}/evaluate` | same | same |
 | GET | `/actuator/health/**` | public | `SecurityConfig.java` |
 | GET | `/actuator/prometheus` | public, management port only; denied on the API port | same |
-| (aggregator) GET | `/api/v1/usage/rollups`, `/api/v1/admin/dlq`, `/{id}`; POST `/{id}/request-replay`, `/request-discard`, `/approve`, `/reject` | UNVERIFIED (aggregator security not read) | `usage-aggregator/.../aggregator/api/*.java` |
+| (aggregator) GET | `/api/v1/usage/rollups` | GATEWAY_CONSUMER, GATEWAY_OPERATOR; tenant from the token only | `usage-aggregator/.../aggregator/config/SecurityConfig.java`, `api/UsageController.java` |
+| (aggregator) GET | `/api/v1/admin/dlq`, `/api/v1/admin/dlq/{id}` | PLATFORM_OPERATOR, PLATFORM_ADMIN | same, `api/DeadLetterController.java` |
+| (aggregator) POST | `/api/v1/admin/dlq/{id}/request-replay`, `/request-discard` | PLATFORM_OPERATOR | same |
+| (aggregator) POST | `/api/v1/admin/dlq/{id}/approve`, `/reject` | PLATFORM_ADMIN; the requester cannot approve (403 `DLQ_SELF_APPROVAL`, by token subject) | same |
+
+Aggregator security: VERIFIED 2026-11-18 from `SecurityConfig.java` (RS256 only, issuer, audience, expiry, `tenant_id` required; any other path `denyAll`; `/actuator/prometheus` on the management port only) and tests `RollupIT.theRollupEndpointIsAuthenticatedAndRoleChecked` (401 no/forged token, 403 wrong role, tenant parameter ignored), `DlqIT.replayNeedsADifferentPersonToApprove` and `DlqIT.anActionOnTheWrongStateOrAnUnknownEntryIsRefusedWithAStableCode` (401/403/409/404), `AggregatorPrometheusIT`.
 
 Prompt-role constants: `core/prompt/PromptAuthoringPolicy.java` (`PROMPT_OWNER`, `PROMPT_ADMIN`).
 
@@ -92,7 +97,7 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 | 503 | `NO_ELIGIBLE_MODEL` | yes, `PROVIDER_CONTRACT_FAILURE` | |
 | 503 | `GOVERNANCE_UNAVAILABLE` (Retry-After 5) | yes | budget control down; nothing sent |
 | 503 | `OVERLOADED` (RA 1), `MODEL_UNAVAILABLE` (RA 5), `NOT_SENT`, `RETRYABLE_FAILURE` | yes | message: safe to retry with the same key |
-| 503 | `STREAM_CAPACITY` (RA 1) | UNVERIFIED (`open.abandon()`) | stream only, `StreamController.java` |
+| 503 | `STREAM_CAPACITY` (RA 1) | yes, status `NOT_SENT`, reservation released (`open.abandon()`) | stream only, `StreamController.java`; VERIFIED 2026-11-18: `StreamCapacityTest` (503, code, Retry-After 1, `abandon()` called) and `LedgerCompletenessTest.abandonedStreamIsNotSent` (NOT_SENT row, release). The stream executor is one virtual thread per task (`CoreWiring.streamExecutor`), so a refusal happens in practice only while the executor shuts down; load does not trigger it (the tenant cap `TENANT_CONCURRENCY_LIMIT` does). |
 | 504 | `UNKNOWN_OUTCOME`, `PARTIAL_STREAM` | yes | never retried by the gateway |
 | 500 | `PROMPT_INTEGRITY_FAILURE` | no | stored checksum mismatch |
 
@@ -125,7 +130,7 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 - Algorithm: RS256 only. Key source: exactly one of `GATEWAY_JWT_JWK_SET_URI` or `GATEWAY_JWT_PUBLIC_KEY_LOCATION` (X.509 PEM). Both or neither → startup fails.
 - Validators: timestamps with 30s clock skew (`gateway.security.clock-skew`), issuer, audience, `tenant_id` present and not blank.
 - Claims: tenant = `tenant_id`; user = `sub`; roles = `roles` (string list).
-- Token lifetime: not set by the gateway. `exp` is enforced and the issuer chooses the value. No local issuer config found: UNVERIFIED.
+- Token lifetime: not set or capped by the gateway. `exp` is required (a token without it is 401) and enforced with 30s skew; the issuer chooses the value. VERIFIED 2026-11-18: `ServiceTokenIT.missingExpiryIsRejected`, `ChatEndpointIT.tokenValidation` (expired is 401), `ChatEndpointIT.tokenLifetimeIsTheIssuersChoice` (a 365-day token is accepted). The repo's dev tokens last 3600s (`scripts/dev-token.sh`) and the e2e tokens 1800s; there is no local issuer config.
 - Service-to-service today: the same bearer JWT (same issuer and audience), with role `GATEWAY_CONSUMER` and a `tenant_id`. There is no mTLS or API key and no separate service audience in the code.
 - **A new internal caller needs:** an RS256 token from the configured issuer with `aud` containing `ai-gateway`, a `tenant_id`, `roles: ["GATEWAY_CONSUMER"]`, a `sub`, and a valid `exp`. It must send `Authorization: Bearer`, `Content-Type: application/json` and `Idempotency-Key`, with no tenant header.
 - CORS: only for `GATEWAY_CONSOLE_ORIGINS`; no credentials; allowed headers `Authorization, Content-Type, Idempotency-Key` (`SecurityConfig.corsSource`).
@@ -174,18 +179,18 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 
 ## 6. Test counts and CI
 
-From `*/target/{surefire,failsafe}-reports` (failsafe summaries dated 2026-11-13 18:00–18:05). It is UNVERIFIED that these reports came from one clean run.
+From one clean `./mvnw -B -ntp verify` on 2026-11-18 (BUILD SUCCESS). gateway-api grew after 2026-11-13 (other increments, plus `StreamCapacityTest` and `ChatEndpointIT.tokenLifetimeIsTheIssuersChoice`).
 
 | Module | Unit (surefire) | Integration (failsafe) |
 |---|---|---|
-| gateway-core | 316 | — |
+| gateway-core | 320 | — |
 | gateway-adapters | 29 | 133 (3 skipped) |
-| gateway-api | 86 | 182 (0 skipped) |
+| gateway-api | 89 | 221 (0 skipped) |
 | gateway-eval | 17 | — |
 | usage-aggregator | 16 | 16 |
-| gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 12 | Playwright: local only (UNVERIFIED count) |
+| gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 12 | Playwright: 4 specs, CI job `e2e` |
 
-Totals: 464 unit + 331 integration + 12 UI. These match `docs/PHASE_TRACKER.md` "Totals at the end of Phase 14".
+Totals: 471 unit + 370 integration + 12 UI; Playwright golden path 4 specs, now in CI job `e2e` (stub provider, no key; local run 2026-11-18: 4 passed). `docs/PHASE_TRACKER.md` still shows the end-of-Phase-14 totals (464 + 331).
 CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4a22b19`, at `https://github.com/<owner>/ai-gateway/actions/runs/43708910928`; the run before it, **43671142174** on `4c6b5c8`, also passed. Run **43444853256** (`2670535`) failed on attempt 1 (`OutboxTransactionalIT`, a race) and passed on attempt 2 with no code change. Run **43421627674** (`e2da3d0`) is `failure`, attempt 1, cause not checked.
 
 ## 7. Built / not built / not run live

@@ -77,6 +77,14 @@ class ChatEndpointIT extends AbstractApiIT {
     }
 
     @Test
+    @DisplayName("the gateway does not cap token lifetime: exp is required and enforced, the issuer picks the value (PLATFORM_FACTS 2)")
+    void tokenLifetimeIsTheIssuersChoice() {
+        String yearLong = TestTokens.builder().tenant("tenant-chat").roles(List.of("GATEWAY_CONSUMER"))
+                .expiresAt(Instant.now().plusSeconds(365L * 24 * 3600)).sign();
+        assertEquals(200, chat(yearLong, key(), chatBody("hi")).status());
+    }
+
+    @Test
     @DisplayName("a tenant header is refused even with a valid token")
     void tenantHeaderRejected() {
         Reply reply = post("/api/v1/chat", TestTokens.consumer("tenant-chat"),
