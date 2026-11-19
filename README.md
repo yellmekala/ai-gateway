@@ -316,3 +316,7 @@ fine-tuning pipelines · a shared governance library for consumers to embed, whi
 logic back on every consumer's deploy cycle.
 
 Full reasoning, with the cost each decision accepts: [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
+
+## License and AI use
+
+View-only license, all rights reserved: see [LICENSE](LICENSE). Use of this repository for AI or ML training, AI-based analysis or reproduction, or inclusion in datasets is not permitted without written permission: see [AI_USE_POLICY.md](AI_USE_POLICY.md).
