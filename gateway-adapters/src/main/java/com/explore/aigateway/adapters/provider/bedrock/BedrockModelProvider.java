@@ -31,6 +31,13 @@ import software.amazon.awssdk.services.bedrockruntime.model.Message;
 import software.amazon.awssdk.services.bedrockruntime.model.StopReason;
 import software.amazon.awssdk.services.bedrockruntime.model.SystemContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.TokenUsage;
+import software.amazon.awssdk.services.bedrockruntime.model.Tool;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolConfiguration;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolInputSchema;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolResultBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolResultContentBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolSpecification;
+import software.amazon.awssdk.services.bedrockruntime.model.ToolUseBlock;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -59,6 +66,12 @@ import java.util.Set;
  *   <li><b>Token estimate.</b> The catalogue row's encoding is an OpenAI one; Bedrock models' tokenisers are not
  *       published for jtokkit. The estimate gates the reservation only; settlement uses Bedrock's reported usage.</li>
  * </ul>
+ * <b>Tool calling (D1.3.1, ADR-24).</b> The caller's tools go in Converse's {@code toolConfig}; an assistant turn's
+ * tool calls become {@code toolUse} blocks and each TOOL turn a {@code toolResult} block in a user turn (consecutive
+ * results share one user turn, as Converse requires). A {@code tool_use} stop comes back as tool calls. JSON travels
+ * as the SDK's {@code Document}; the conversion is here, at the edge. Never run against Bedrock from this repository
+ * (unit tests only), and a tool is never run here.
+ * <p>
  * There is no key in this class. Credentials come from the AWS default chain (task role in the reference deployment).
  */
 public class BedrockModelProvider implements ModelProvider {
@@ -97,12 +110,12 @@ public class BedrockModelProvider implements ModelProvider {
 
     @Override
     public Set<Capability> capabilities(String modelKey) {
-        return EnumSet.of(Capability.CHAT);
+        return EnumSet.of(Capability.CHAT, Capability.TOOL_CALLING);
     }
 
     @Override
     public CompletionResult complete(NormalizedCompletionRequest request) {
-        return fromProvider(client.converse(toProvider(request)));
+        return fromProvider(client.converse(toProvider(request)), request.offersTools());
     }
 
     @Override
@@ -124,7 +137,9 @@ public class BedrockModelProvider implements ModelProvider {
         List<SystemContentBlock> system = new ArrayList<>();
         List<Message> turns = new ArrayList<>();
         ConversationRole expected = ConversationRole.USER;
-        for (com.explore.aigateway.core.invocation.Message m : request.messages()) {
+        List<com.explore.aigateway.core.invocation.Message> messages = request.messages();
+        for (int i = 0; i < messages.size(); i++) {
+            com.explore.aigateway.core.invocation.Message m = messages.get(i);
             if (m.role() == MessageRole.SYSTEM) {
                 if (!turns.isEmpty()) {
                     throw new BedrockRequestNotExpressibleException("system text after the first turn");
@@ -132,11 +147,39 @@ public class BedrockModelProvider implements ModelProvider {
                 system.add(SystemContentBlock.fromText(m.content()));
                 continue;
             }
-            ConversationRole role = m.role() == MessageRole.USER ? ConversationRole.USER : ConversationRole.ASSISTANT;
+            ConversationRole role = m.role() == MessageRole.ASSISTANT ? ConversationRole.ASSISTANT
+                    : ConversationRole.USER;
             if (role != expected) {
                 throw new BedrockRequestNotExpressibleException("turns must alternate, starting with the user");
             }
-            turns.add(Message.builder().role(role).content(ContentBlock.fromText(m.content())).build());
+            List<ContentBlock> content = new ArrayList<>();
+            if (m.role() == MessageRole.TOOL) {
+                // Every consecutive TOOL turn answers the same assistant turn: one user turn of tool results.
+                while (i < messages.size() && messages.get(i).role() == MessageRole.TOOL) {
+                    com.explore.aigateway.core.invocation.Message result = messages.get(i);
+                    content.add(ContentBlock.fromToolResult(ToolResultBlock.builder()
+                            .toolUseId(result.toolCallId())
+                            .content(ToolResultContentBlock.fromText(result.content()))
+                            .build()));
+                    i++;
+                }
+                i--;
+            } else {
+                if (!m.content().isEmpty()) {
+                    content.add(ContentBlock.fromText(m.content()));
+                }
+                for (com.explore.aigateway.core.invocation.ToolCall call : m.toolCalls()) {
+                    content.add(ContentBlock.fromToolUse(ToolUseBlock.builder()
+                            .toolUseId(call.id())
+                            .name(call.name())
+                            .input(BedrockDocuments.fromJson(call.arguments()))
+                            .build()));
+                }
+                if (content.isEmpty()) {
+                    throw new BedrockRequestNotExpressibleException("a turn with no content");
+                }
+            }
+            turns.add(Message.builder().role(role).content(content).build());
             expected = role == ConversationRole.USER ? ConversationRole.ASSISTANT : ConversationRole.USER;
         }
         if (turns.isEmpty() || expected != ConversationRole.ASSISTANT) {
@@ -155,37 +198,76 @@ public class BedrockModelProvider implements ModelProvider {
         if (!s.stopSequences().isEmpty()) {
             inference.stopSequences(s.stopSequences());
         }
-        return ConverseRequest.builder()
+        ConverseRequest.Builder converse = ConverseRequest.builder()
                 .modelId(request.providerModelId())
                 .system(system)
                 .messages(turns)
-                .inferenceConfig(inference.build())
-                .build();
+                .inferenceConfig(inference.build());
+        if (request.offersTools()) {
+            converse.toolConfig(ToolConfiguration.builder()
+                    .tools(request.tools().stream().map(BedrockModelProvider::tool).toList())
+                    .build());
+        }
+        return converse.build();
     }
 
+    private static Tool tool(com.explore.aigateway.core.invocation.ToolDefinition definition) {
+        ToolSpecification.Builder spec = ToolSpecification.builder()
+                .name(definition.name())
+                .inputSchema(ToolInputSchema.fromJson(BedrockDocuments.fromJson(definition.parametersJson())));
+        if (!definition.description().isEmpty()) {
+            spec.description(definition.description());
+        }
+        return Tool.fromToolSpec(spec.build());
+    }
+
+    /** A call that offered no tools: a tool-use answer is a contract failure, as before D1.3.1. */
     static CompletionResult fromProvider(ConverseResponse response) {
+        return fromProvider(response, false);
+    }
+
+    static CompletionResult fromProvider(ConverseResponse response, boolean toolsOffered) {
         if (response == null || response.output() == null || response.output().message() == null) {
             throw new BedrockResponseException("no output message");
         }
         StopReason stop = response.stopReason();
-        if (stop == StopReason.TOOL_USE || stop == StopReason.MALFORMED_TOOL_USE) {
-            // No tools are ever offered; a tool request is not a completion this gateway can return.
-            throw new BedrockResponseException("tool use without tools");
+        if (stop == StopReason.MALFORMED_TOOL_USE) {
+            throw new BedrockResponseException("malformed tool use");
         }
         StringBuilder text = new StringBuilder();
         boolean any = false;
+        List<com.explore.aigateway.core.invocation.ToolCall> calls = new ArrayList<>();
         for (ContentBlock block : response.output().message().content()) {
             if (block.text() != null) {
                 text.append(block.text());
                 any = true;
             }
+            if (block.toolUse() != null) {
+                ToolUseBlock use = block.toolUse();
+                if (use.toolUseId() == null || use.name() == null) {
+                    throw new BedrockResponseException("tool use without id or name");
+                }
+                calls.add(new com.explore.aigateway.core.invocation.ToolCall(use.toolUseId(), use.name(),
+                        BedrockDocuments.toJson(use.input())));
+            }
         }
-        if (!any) {
+        if (!toolsOffered && (stop == StopReason.TOOL_USE || !calls.isEmpty())) {
+            // No tools were offered; a tool request is not a completion this call can return.
+            throw new BedrockResponseException("tool use without tools");
+        }
+        if (stop == StopReason.TOOL_USE && calls.isEmpty()) {
+            throw new BedrockResponseException("tool use stop without a tool use block");
+        }
+        if (calls.isEmpty() && !any) {
             throw new BedrockResponseException("no text in the output message");
         }
         String ref = response.responseMetadata() == null ? null : response.responseMetadata().requestId();
         if (ref == null || ref.isBlank()) {
             ref = "bedrock-unreferenced";
+        }
+        if (!calls.isEmpty()) {
+            return new CompletionResult(text.toString(), FinishReason.TOOL_CALLS, usage(response.usage()), ref,
+                    ExecutionCertainty.EXECUTED, calls);
         }
         return new CompletionResult(text.toString(), finishReason(stop), usage(response.usage()), ref,
                 ExecutionCertainty.EXECUTED);

@@ -29,6 +29,8 @@ and are versioned per phase. Companion docs: [TDD.md](TDD.md), [FLOWS.md](FLOWS.
 | `V10` | 13.1 | `invocation_ledger.first_token_ms` (nullable, checked non-negative); V8 and V9 are listed in the migration folder |
 | `V11` | 13.2 | `model_descriptor.max_sensitivity` (NOT NULL, default `INTERNAL`, checked), `invocation_ledger.data_sensitivity` (nullable, checked), seed model `stub-private` (`RESTRICTED`, not fallback-eligible) with a zero price row |
 | `V12` | 14.1 | `eval_judge_score` (insert-only through the V6 trigger function; FK to `eval_run`; one per run; nullable score, null exactly when nothing was scored; integer scores and reason codes in JSONB, never text). Promotion never reads it (ADR-22) |
+| `V13` | D1.2.4 | `review_item` (human review queue; ids, reasons, score, level, detector counts; no text) |
+| `V14` | D1.3.1 | `invocation_ledger.agent_run_id`, `tools_offered`, `tools_offered_count`, `tools_called`, `tool_calls_count`, `finish_reason` (all nullable; names CHECK-constrained to `[A-Za-z0-9_-]{1,64}` comma-joined, the run id to the `X-Agent-Run-Id` pattern; never arguments or results); partial index on `(tenant_id, agent_run_id, created_at)`; table `agent_run_usage (tenant_id, agent_run_id, steps, tokens)` for the per-run limits; `TOOL_CALLING` added to the seeded models' capabilities (ADR-24) |
 
 Migrations are never edited after CI has applied them. A correction ships as a new version.
 

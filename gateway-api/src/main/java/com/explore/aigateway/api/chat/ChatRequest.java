@@ -5,7 +5,10 @@ import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.invocation.ToolCall;
+import com.explore.aigateway.core.invocation.ToolDefinition;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
@@ -30,11 +33,21 @@ import java.util.Map;
  * Two shapes, exactly one per request: raw {@code messages} (with optional {@code settings}), or a
  * registered {@code prompt} with variables. A prompt call takes its settings from the prompt
  * version, so a caller cannot quietly change what was reviewed by sending a different temperature.
+ * <p>
+ * D1.3.1 (ADR-24, {@code contracts/gateway/tool-calling.v1.md}): an {@code AGENT_TOOL_STEP} request adds
+ * {@code tools}, and its messages may carry {@code toolCalls} (ASSISTANT) and {@code toolCallId} (TOOL). The tool
+ * rules are checked by {@link ToolRequestValidator} so they answer {@code INVALID_TOOLS}, not the generic code.
  */
 public record ChatRequest(@NotNull TaskClass taskClass,
                           @Size(min = 1, max = 50) List<@Valid ChatMessage> messages,
                           @Valid Settings settings,
-                          @Valid PromptInput prompt) {
+                          @Valid PromptInput prompt,
+                          List<ToolSpec> tools) {
+
+    /** The shape before tool calling: no tools. */
+    public ChatRequest(TaskClass taskClass, List<ChatMessage> messages, Settings settings, PromptInput prompt) {
+        this(taskClass, messages, settings, prompt, null);
+    }
 
     public record PromptInput(@NotBlank @Size(max = 128) String promptId,
                               @Size(max = 32) Map<@NotBlank @Size(max = 64) String, @NotNull @Size(max = 32_000) String> variables) {
@@ -42,6 +55,31 @@ public record ChatRequest(@NotNull TaskClass taskClass,
         @Override
         public String toString() {
             return "PromptInput[promptId=" + promptId + ", variables=<redacted>]";
+        }
+    }
+
+    /**
+     * A tool the caller offers for this step. {@code parameters} is a JSON Schema object, forwarded to the provider;
+     * the gateway never runs the tool. Size and shape rules are in {@link ToolRequestValidator}.
+     */
+    public record ToolSpec(String name, String description, JsonNode parameters) {
+
+        @Override
+        public String toString() {
+            return "ToolSpec[name=" + name + ", description=<redacted>, parameters=<redacted>]";
+        }
+    }
+
+    /** A tool call the model asked for in an earlier step, replayed in an ASSISTANT turn. Arguments are JSON text. */
+    public record ToolCallInput(String id, String name, String arguments) {
+
+        ToolCall toToolCall() {
+            return new ToolCall(id, name, arguments);
+        }
+
+        @Override
+        public String toString() {
+            return "ToolCallInput[id=" + id + ", name=" + name + ", arguments=<redacted>]";
         }
     }
 
@@ -60,18 +98,43 @@ public record ChatRequest(@NotNull TaskClass taskClass,
     InvocationCommand toCommand() {
         return prompt != null
                 ? InvocationCommand.forPrompt(taskClass, prompt.promptId(), prompt.variables())
-                : new InvocationCommand(taskClass, toMessages(), toSettings());
+                : new InvocationCommand(taskClass, toMessages(), toSettings(), null, toTools(), null);
     }
 
-    public record ChatMessage(@NotNull MessageRole role, @NotBlank @Size(max = 32_000) String content) {
+    /**
+     * One turn. {@code content} is required except on an ASSISTANT turn that carries {@code toolCalls}; a TOOL turn's
+     * content and {@code toolCallId} are checked with the other tool rules.
+     */
+    public record ChatMessage(@NotNull MessageRole role, @Size(max = 32_000) String content,
+                              List<ToolCallInput> toolCalls, String toolCallId) {
+
+        /** The shape before tool calling: role and content only. */
+        public ChatMessage(MessageRole role, String content) {
+            this(role, content, null, null);
+        }
+
+        @AssertTrue(message = "must not be blank")
+        @JsonIgnore
+        public boolean isContentPresent() {
+            if (role == MessageRole.TOOL) {
+                return true;
+            }
+            if (role == MessageRole.ASSISTANT && toolCalls != null && !toolCalls.isEmpty()) {
+                return true;
+            }
+            return content != null && !content.isBlank();
+        }
 
         Message toMessage() {
-            return new Message(role, content);
+            List<ToolCall> calls = toolCalls == null ? List.of()
+                    : toolCalls.stream().map(ToolCallInput::toToolCall).toList();
+            return new Message(role, content == null ? "" : content, calls, toolCallId);
         }
 
         @Override
         public String toString() {
-            return "ChatMessage[role=" + role + ", content=<redacted>]";
+            return "ChatMessage[role=" + role + ", content=<redacted>, toolCalls="
+                    + (toolCalls == null ? 0 : toolCalls.size()) + " redacted, toolCallId=" + toolCallId + "]";
         }
     }
 
@@ -104,6 +167,13 @@ public record ChatRequest(@NotNull TaskClass taskClass,
         return messages.stream().map(ChatMessage::toMessage).toList();
     }
 
+    /** Valid only after {@link ToolRequestValidator}: the schema has been checked as an object and sized. */
+    List<ToolDefinition> toTools() {
+        return tools == null ? List.of() : tools.stream()
+                .map(t -> new ToolDefinition(t.name(), t.description(), t.parameters().toString()))
+                .toList();
+    }
+
     GenerationSettings toSettings() {
         return settings == null ? GenerationSettings.DEFAULTS : settings.toSettings();
     }
@@ -111,6 +181,6 @@ public record ChatRequest(@NotNull TaskClass taskClass,
     @Override
     public String toString() {
         return "ChatRequest[taskClass=" + taskClass + ", messages=" + (messages == null ? 0 : messages.size())
-                + " redacted, prompt=" + prompt + "]";
+                + " redacted, prompt=" + prompt + ", tools=" + (tools == null ? 0 : tools.size()) + "]";
     }
 }

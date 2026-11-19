@@ -21,6 +21,8 @@ public class TenantContextFactory {
 
     public static final String TENANT_CLAIM = "tenant_id";
     public static final String ROLES_CLAIM = "roles";
+    public static final String AZP_CLAIM = "azp";
+    public static final String CLIENT_ID_CLAIM = "client_id";
 
     public TenantContext current() {
         if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken token)) {
@@ -31,7 +33,21 @@ public class TenantContextFactory {
     }
 
     static TenantContext fromJwt(Jwt jwt) {
-        return new TenantContext(jwt.getClaimAsString(TENANT_CLAIM), jwt.getSubject(), roles(jwt));
+        return new TenantContext(jwt.getClaimAsString(TENANT_CLAIM), jwt.getSubject(), roles(jwt), clientId(jwt));
+    }
+
+    /**
+     * D1.3.1: the OAuth client the token was issued to, which keys the tool allow-list. {@code azp} first (what an
+     * OIDC provider such as a Keycloak realm emits), then {@code client_id} (RFC 9068 access tokens). A value that is
+     * not a plain string is ignored rather than coerced; the caller then has no client and may offer no tools.
+     */
+    static String clientId(Jwt jwt) {
+        for (String claim : new String[]{AZP_CLAIM, CLIENT_ID_CLAIM}) {
+            if (jwt.getClaims().get(claim) instanceof String value && !value.isBlank() && value.length() <= 128) {
+                return value;
+            }
+        }
+        return null;
     }
 
     static Collection<GrantedAuthority> authorities(Jwt jwt) {

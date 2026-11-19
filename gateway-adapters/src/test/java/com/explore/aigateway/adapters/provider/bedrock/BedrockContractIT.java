@@ -128,7 +128,7 @@ class BedrockContractIT extends ModelProviderContract {
         assertEquals(0.2, body.at("/inferenceConfig/temperature").asDouble(), 1e-6);
         assertEquals(0.9, body.at("/inferenceConfig/topP").asDouble(), 1e-6);
         assertEquals("END", body.at("/inferenceConfig/stopSequences/0").asText());
-        assertFalse(body.has("toolConfig"), "tools are never offered");
+        assertFalse(body.has("toolConfig"), "a call that offers no tools sends no toolConfig (D1.3.1)");
         String auth = String.join(",", sent.headers().getOrDefault("Authorization", List.of("")));
         assertTrue(auth.startsWith("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/"), "signed by the SDK");
         assertTrue(auth.contains("/us-east-1/bedrock/aws4_request"));
@@ -157,7 +157,7 @@ class BedrockContractIT extends ModelProviderContract {
     }
 
     @Test
-    @DisplayName("a tool-use answer is a contract failure: tools are never offered")
+    @DisplayName("a tool-use answer to a call that offered no tools is a contract failure (D1.3.1 keeps this)")
     void toolUseIsMalformed() {
         SERVER.always(FakeBedrockServer.fixtureBody("converse-tool-use.json", ""));
         RuntimeException e = assertThrows(RuntimeException.class, () -> provider.complete(request("x", null)));

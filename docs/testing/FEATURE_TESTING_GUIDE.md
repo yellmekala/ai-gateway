@@ -4,18 +4,18 @@ Scope: every built feature, the automated tests that hold it, how to run them, w
 and what to say about them in an interview. This is the test-centred guide. For hand-run `curl` walkthroughs with
 captured responses, see [`docs/FEATURE_TESTING_GUIDE.md`](../FEATURE_TESTING_GUIDE.md) (the manual walkthrough).
 
-Last full run: **2026-11-18**, `./mvnw -B -ntp verify`, BUILD SUCCESS, on one Windows laptop, stub provider, no key, no spend.
+Last full run: **2026-11-19**, `./mvnw -B -ntp verify`, BUILD SUCCESS, on one Windows laptop, stub provider, no key, no spend.
 
 | Module | Unit (surefire) | Integration (failsafe) |
 |---|---|---|
-| gateway-core | 330 | none |
-| gateway-adapters | 29 | 133 (3 skipped: need a key) |
-| gateway-api | 89 | 237 |
+| gateway-core | 343 | none |
+| gateway-adapters | 40 | 136 (3 skipped: need a key) |
+| gateway-api | 97 | 246 |
 | gateway-eval | 18 (1 skipped: live) | none |
 | usage-aggregator | 16 | 16 |
 | gateway-console (Vitest) | 18 | Playwright: 7 specs (golden path 4, SSO sign-in 3) |
 
-Totals: 482 unit and 386 integration run, 4 skipped, 0 failed (D1.2.3 and D1.2.4 included). The `verify_guide.sh` re-run on the same day: 64 passed,
+Totals: 514 unit and 398 integration run, 4 skipped, 0 failed (D1.3.1 included). The `verify_guide.sh` re-run on the same day: 64 passed,
 0 failed (`docs/evidence/phase14/verify-guide-rerun-2026-11-18.txt`).
 
 ## Run types
@@ -54,6 +54,7 @@ with the same `failIfNoSpecifiedTests` flag.
 | [T16](#t16-security-auditor-and-console-sign-in-d123) | Security auditor role, console OIDC login (D1.2.3) | `AuditorAccessIT`, `ConsoleOidcLoginIT`, `oidc.test.ts`, `oidc-login.spec.ts` |
 | [T17](#t17-review-queue-d124) | Human review queue (D1.2.4) | `ReviewQueueIT`, `ReviewPolicyTest` |
 | [T18](#t18-drift-against-a-frozen-baseline-d124) | Drift alerts and frozen baseline (D1.2.4) | `EvalDriftIT`, `DriftCheckTest`, `DriftBaselineFileTest`, promtool |
+| [T19](#t19-tool-calling-through-chat-d131) | Tool calling through `/chat` (D1.3.1) | `ToolCallingIT`, `ToolStepServiceTest`, `PayloadLeakageIT.toolPayloadsDoNotLeak`, `ConsumerContractIT.toolCallingShapes` |
 
 ## T1 One call, one ledger row, idempotency
 
@@ -284,6 +285,25 @@ baseline that records 100.00 breaches with `exact-label` newly failing and breac
 
 **Limits.** On the stub the baseline tests the pipeline, not a model: the stub's answer is fixed. A real-model baseline
 needs a paid run and has not been made.
+
+## T19 Tool calling through `/chat` (D1.3.1)
+
+**What.** Agent tool steps (`AGENT_TOOL_STEP`): the gateway forwards tools and returns tool calls, never runs a tool
+(ADR-24). Allow-list per client (403), per-run step and token limits (429), TOOL turns screened and masked, no cache,
+ledger keeps run id, tool names and counts only, `/chat/stream` refuses tools.
+**Tests.** `ToolCallingIT` (7: round trip with three ledger rows and run counters; cache bypass; 403 narrow client and
+no client; eight 400 `INVALID_TOOLS` bodies plus missing run id and stream; injection in a tool result is 422
+`RISK_BLOCKED` with an `INJECTION` audit row; a card in a tool result is masked and routed `RESTRICTED` to
+`stub-private`; 13th step 429 `AGENT_RUN_LIMIT` with no row). `ToolStepServiceTest` (6: `TOOLS_NOT_SUPPORTED` row and
+released key; unoffered tool call is a charged 502; replay is not a new step and returns `TOOL_CALLS` without calls;
+token budget; allow-list). `AgentRunStoreIT` (3, Postgres: 20 concurrent steps admit 12; token refusal; V14 CHECKs
+refuse free text). `PayloadLeakageIT.toolPayloadsDoNotLeak`, `ConsumerContractIT.toolCallingShapes`,
+`OpenAiToolMappingTest` (4), `BedrockToolMappingTest` (5), `StubToolScriptTest` (2), `ToolRoutingTest` (4),
+`ToolCallingContractTest` (5), `ToolGovernanceTest` (4).
+**Run.** `-pl gateway-api -am verify -Dit.test=ToolCallingIT+PayloadLeakageIT+ConsumerContractIT -Dtest=ToolStepServiceTest`.
+**Expected (2026-11-19).** All green on the stub. **Limits.** OpenAI and Bedrock tool calling are mapping tests on
+recorded shapes only; never run live. No streaming of tool calls.
+The end-to-end proof will be at `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`.
 
 ## Not covered by automated tests here
 

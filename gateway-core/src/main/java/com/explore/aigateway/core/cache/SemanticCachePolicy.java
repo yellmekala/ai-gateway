@@ -14,7 +14,9 @@ import java.util.Set;
  * <p>
  * Similarity is not identity. A summary tolerates approximate reuse. A classification, an extraction
  * or a reasoning result is a decision or a value: two similar inputs can need different answers, and
- * a reused answer would be silently wrong. Only {@link TaskClass#SUMMARY} is permitted.
+ * a reused answer would be silently wrong. Only {@link TaskClass#SUMMARY} is permitted. An agent tool step
+ * (D1.3.1) is prohibited too: its answer is a decision about which tool to run next, made on tool results that
+ * change from one run to the next.
  * <p>
  * Even for a summary, similarity gets one kind of request wrong systematically: text that differs only
  * in an identifier, an amount or a date. Embeddings weigh wording over identity, so "unmatched
@@ -27,7 +29,8 @@ public final class SemanticCachePolicy {
 
     /** Prohibited whatever a tenant configures. Exposed so the prohibition test reads the real list. */
     public static final Set<TaskClass> PROHIBITED = EnumSet.of(
-            TaskClass.CLASSIFICATION, TaskClass.EXTRACTION, TaskClass.REASONING, TaskClass.EMBEDDING);
+            TaskClass.CLASSIFICATION, TaskClass.EXTRACTION, TaskClass.REASONING, TaskClass.EMBEDDING,
+            TaskClass.AGENT_TOOL_STEP);
 
     private final Map<String, Set<TaskClass>> optIns;
     private final BigDecimal defaultThreshold;

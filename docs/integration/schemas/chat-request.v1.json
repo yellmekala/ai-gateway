@@ -2,19 +2,56 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ai-gateway.local/schemas/chat-request.v1.json",
   "title": "POST /api/v1/chat request body (v1)",
-  "description": "Mirrors gateway-api ChatRequest.java. Exactly one of messages or prompt; settings only with messages.",
+  "description": "Mirrors gateway-api ChatRequest.java. Exactly one of messages or prompt; settings only with messages. D1.3.1 (additive): taskClass AGENT_TOOL_STEP with tools, TOOL turns and toolCalls; the cross-field tool rules (tools only with AGENT_TOOL_STEP and the X-Agent-Run-Id header, every toolCallId answering an earlier call, argument JSON well-formed) are checked by the gateway and answered 400 INVALID_TOOLS.",
   "type": "object",
   "additionalProperties": false,
   "required": ["taskClass"],
   "properties": {
-    "taskClass": { "enum": ["SUMMARY", "EXTRACTION", "REASONING", "CLASSIFICATION", "EMBEDDING"] },
+    "taskClass": { "enum": ["SUMMARY", "EXTRACTION", "REASONING", "CLASSIFICATION", "EMBEDDING", "AGENT_TOOL_STEP"] },
     "messages": {
       "type": "array", "minItems": 1, "maxItems": 50,
       "items": {
         "type": "object", "additionalProperties": false, "required": ["role", "content"],
         "properties": {
-          "role": { "enum": ["SYSTEM", "USER", "ASSISTANT"] },
-          "content": { "type": "string", "minLength": 1, "maxLength": 32000 }
+          "role": { "enum": ["SYSTEM", "USER", "ASSISTANT", "TOOL"] },
+          "content": { "type": ["string", "null"], "maxLength": 32000 },
+          "toolCalls": {
+            "type": "array", "minItems": 1, "maxItems": 16,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["id", "name", "arguments"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+                "arguments": { "type": "string", "maxLength": 16384, "description": "JSON text, at most 16 KB (UTF-8)." }
+              }
+            }
+          },
+          "toolCallId": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "allOf": [
+          { "if": { "properties": { "role": { "const": "TOOL" } } },
+            "then": { "required": ["toolCallId"], "properties": { "content": { "type": "string" } }, "not": { "required": ["toolCalls"] } } },
+          { "if": { "properties": { "role": { "const": "ASSISTANT" } }, "required": ["toolCalls"] },
+            "then": { "not": { "required": ["toolCallId"] } } },
+          { "if": { "properties": { "role": { "enum": ["SYSTEM", "USER"] } } },
+            "then": { "properties": { "content": { "type": "string", "minLength": 1 } }, "not": { "anyOf": [ { "required": ["toolCalls"] }, { "required": ["toolCallId"] } ] } } },
+          { "if": { "properties": { "role": { "const": "ASSISTANT" } }, "not": { "required": ["toolCalls"] } },
+            "then": { "properties": { "content": { "type": "string", "minLength": 1 } }, "not": { "required": ["toolCallId"] } } }
+        ]
+      }
+    },
+    "tools": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "parameters"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+          "description": { "type": "string", "maxLength": 1024 },
+          "parameters": {
+            "type": "object", "required": ["type"],
+            "properties": { "type": { "const": "object" } },
+            "description": "A JSON Schema object, serialized at most 8 KB. Forwarded to the model; the gateway never runs the tool."
+          }
         }
       }
     },
@@ -42,6 +79,10 @@
   },
   "oneOf": [
     { "required": ["messages"], "not": { "required": ["prompt"] } },
-    { "required": ["prompt"], "not": { "anyOf": [ { "required": ["messages"] }, { "required": ["settings"] } ] } }
+    { "required": ["prompt"], "not": { "anyOf": [ { "required": ["messages"] }, { "required": ["settings"] }, { "required": ["tools"] } ] } }
+  ],
+  "allOf": [
+    { "if": { "required": ["tools"] }, "then": { "properties": { "taskClass": { "const": "AGENT_TOOL_STEP" } } } },
+    { "if": { "properties": { "taskClass": { "const": "AGENT_TOOL_STEP" } } }, "then": { "required": ["tools", "messages"] } }
   ]
 }

@@ -51,6 +51,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * A line starting with a colon is a keep-alive comment. A client that has disconnected receives neither
  * {@code completed} nor {@code error}; the ledger row is written all the same.
  * <p>
+ * Tools are refused here with 400 {@code INVALID_TOOLS}: tool calling is offered on {@code /chat} only (D1.3.1, v1).
+ * <p>
  * An {@code Idempotency-Key} that already completed is answered with the plain JSON replay, not a stream:
  * the output of the first call is not stored, so there is nothing to stream again.
  */
@@ -81,6 +83,12 @@ public class StreamController {
             String idempotencyKey,
             @Valid @RequestBody ChatRequest request) {
 
+        // D1.3.1: tool calling is not streamed in v1 (ADR-24). Refused before the key is claimed, writing nothing.
+        if (request.tools() != null || request.taskClass() == com.explore.aigateway.core.invocation.TaskClass.AGENT_TOOL_STEP) {
+            throw new GatewayException(HttpStatus.BAD_REQUEST, "INVALID_TOOLS",
+                    "Tool calling is not available on /chat/stream; send agent tool steps to /chat.", null, null);
+        }
+        ToolRequestValidator.validate(request, null);
         StreamOpening opening = invocationService.openStream(tenants.current(), idempotencyKey, request.toCommand());
         if (opening instanceof StreamOpening.Replayed replayed) {
             return ResponseEntity.ok()

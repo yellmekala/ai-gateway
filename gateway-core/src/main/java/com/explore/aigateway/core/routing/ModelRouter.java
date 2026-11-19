@@ -39,6 +39,10 @@ public final class ModelRouter {
 
     static final Set<Capability> CHAT_ONLY = Set.of(Capability.CHAT);
     static final Set<Capability> CHAT_AND_STREAMING = Set.of(Capability.CHAT, Capability.STREAMING);
+    static final Set<Capability> CHAT_AND_TOOLS = Set.of(Capability.CHAT, Capability.TOOL_CALLING);
+    /** The order a missing capability is named in a reason: the first one missing is the one reported. */
+    private static final List<Capability> REPORT_ORDER = List.of(Capability.CHAT, Capability.STREAMING,
+            Capability.TOOL_CALLING);
 
     private final ModelCatalogue catalogue;
     private final List<String> preference;
@@ -67,6 +71,17 @@ public final class ModelRouter {
         return route(messages, settings, at, CHAT_AND_STREAMING, level);
     }
 
+    /**
+     * D1.3.1: an agent tool step needs a model whose catalogue row declares {@link Capability#TOOL_CALLING}. When the
+     * only models that would otherwise serve lack it, the refusal is {@link ToolsNotSupportedException}, not a
+     * generic "no eligible model". Sensitivity still refuses first: a level no model is cleared for is the stronger
+     * reason.
+     */
+    public RoutedModel routeForTools(List<Message> messages, GenerationSettings settings, Instant at,
+                                     DataSensitivity level) {
+        return route(messages, settings, at, CHAT_AND_TOOLS, level);
+    }
+
     private RoutedModel route(List<Message> messages, GenerationSettings settings, Instant at,
                               Set<Capability> required, DataSensitivity level) {
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
@@ -81,6 +96,9 @@ public final class ModelRouter {
         if (trace.sensitivityRejected) {
             throw new SensitivityBlockedException(trace.reasons, level);
         }
+        if (trace.toolsRejected) {
+            throw new ToolsNotSupportedException(trace.reasons);
+        }
         throw new NoEligibleModelException(trace.reasons);
     }
 
@@ -91,6 +109,13 @@ public final class ModelRouter {
      */
     public List<RoutedModel> fallbacksAfter(RoutedModel primary, List<Message> messages, GenerationSettings settings,
                                             Instant at, DataSensitivity level) {
+        return fallbacksAfter(primary, messages, settings, at, level, false);
+    }
+
+    /** As above; {@code tools} limits failover to models that can take tools, so a tool step never lands on one that cannot. */
+    public List<RoutedModel> fallbacksAfter(RoutedModel primary, List<Message> messages, GenerationSettings settings,
+                                            Instant at, DataSensitivity level, boolean tools) {
+        Set<Capability> required = tools ? CHAT_AND_TOOLS : CHAT_ONLY;
         GenerationSettings s = settings == null ? GenerationSettings.DEFAULTS : settings;
         List<RoutedModel> fallbacks = new ArrayList<>();
         boolean afterPrimary = false;
@@ -100,7 +125,7 @@ public final class ModelRouter {
                 continue;
             }
             if (afterPrimary) {
-                tryRoute(key, messages, s, at, new Trace(), true, CHAT_ONLY, level).ifPresent(fallbacks::add);
+                tryRoute(key, messages, s, at, new Trace(), true, required, level).ifPresent(fallbacks::add);
             }
         }
         return fallbacks;
@@ -184,8 +209,13 @@ public final class ModelRouter {
             return Optional.empty();
         }
         if (!model.supports(required)) {
-            reasons.add(key + ": lacks capability " + (required.contains(Capability.STREAMING) && model.supports(CHAT_ONLY)
-                    ? "STREAMING" : "CHAT"));
+            Capability missing = REPORT_ORDER.stream()
+                    .filter(c -> required.contains(c) && !model.capabilities().contains(c))
+                    .findFirst().orElse(Capability.CHAT);
+            reasons.add(key + ": lacks capability " + missing);
+            if (missing == Capability.TOOL_CALLING) {
+                trace.toolsRejected = true;
+            }
             return Optional.empty();
         }
         if (!wiredProviders.contains(model.provider())) {
@@ -219,6 +249,8 @@ public final class ModelRouter {
     private static final class Trace {
         final List<String> reasons = new ArrayList<>();
         boolean sensitivityRejected;
+        /** D1.3.1: a model that could serve the call was left out only because it cannot take tools. */
+        boolean toolsRejected;
     }
 
     private record Candidate(ModelDescriptor model, PriceEntry price) {

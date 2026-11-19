@@ -52,13 +52,17 @@ Auditor and reviewer (D1.2.3, D1.2.4, VERIFIED 2026-11-18 by `AuditorAccessIT`, 
 ### 1a. POST /api/v1/chat — request (`api/chat/ChatRequest.java`)
 
 Header `Idempotency-Key`: required, 8–128 chars, `[A-Za-z0-9._:-]+` (`ChatController.java`). A missing key returns 400 `MISSING_HEADER`, an invalid one 400 `INVALID_REQUEST`.
+Header `X-Agent-Run-Id` (D1.3.1): optional, `[A-Za-z0-9._:-]{8,128}`; required with `tools` (400 `INVALID_TOOLS`); a bad value is 400 `INVALID_REQUEST`. See §11.
 
 | Field | Type | Required | Limits |
 |---|---|---|---|
-| `taskClass` | enum `SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING` (`core/invocation/TaskClass.java`) | yes | — |
+| `taskClass` | enum `SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING, AGENT_TOOL_STEP` (`core/invocation/TaskClass.java`) | yes | `AGENT_TOOL_STEP` requires `tools` (§11) |
 | `messages[]` | list | exactly one of `messages` / `prompt` | 1–50 items |
-| `messages[].role` | enum `SYSTEM, USER, ASSISTANT` (`core/invocation/MessageRole.java`) | yes | — |
-| `messages[].content` | string | yes, not blank | ≤ 32,000 |
+| `messages[].role` | enum `SYSTEM, USER, ASSISTANT, TOOL` (`core/invocation/MessageRole.java`) | yes | `TOOL` only with `AGENT_TOOL_STEP` |
+| `messages[].content` | string | yes, not blank; may be null on an `ASSISTANT` turn with `toolCalls`; required (may be empty) on `TOOL` | ≤ 32,000 |
+| `messages[].toolCalls[]` | `{id, name, arguments}` | `ASSISTANT` only | 1–16; id ≤ 64; name `[A-Za-z0-9_-]{1,64}`; arguments JSON text ≤ 16 KB |
+| `messages[].toolCallId` | string | `TOOL` only, required there | ≤ 64; must answer an earlier `toolCalls[].id` |
+| `tools[]` | `{name, description?, parameters}` | with `AGENT_TOOL_STEP` only | 1–16; unique names `[A-Za-z0-9_-]{1,64}`; description ≤ 1024; `parameters` a JSON Schema object with `"type":"object"`, ≤ 8 KB |
 | `settings.temperature` | decimal | no | 0.0–2.0 |
 | `settings.topP` | decimal | no | 0.0–1.0 |
 | `settings.maxOutputTokens` | int | no | 1–32,000 |
@@ -76,6 +80,7 @@ Header `Idempotency-Key`: required, 8–128 chars, `[A-Za-z0-9._:-]+` (`ChatCont
 
 Header `X-Correlation-Id`. Body (null fields omitted): `invocationId` (UUID), `correlationId` (UUID), `status` (InvocationStatus),
 `output` (string), `usage {inputTokens, outputTokens, source: PROVIDER_REPORTED|ESTIMATED}`, `replayOf` (UUID), `cache` (string tier), `risk` (string action), `dataSensitivity` (`PUBLIC|INTERNAL|RESTRICTED`, the level on the call's ledger row; absent for `IDEMPOTENT_REPLAY`, whose row is not classified), `firstTokenMs` (the row's `first_token_ms`; streams only, so never present on `POST /chat`). Both are additive and optional in `chat-response.v1.json` (same v1).
+D1.3.1 (additive, same v1): `finishReason` (`STOP|LENGTH|CONTENT_FILTER|TOOL_CALLS|OTHER`, always present; `STOP` on a cache hit; the original's on a replay, `OTHER` when the original row predates the column) and `toolCalls [{id, name, arguments}]` (only when `finishReason` is `TOOL_CALLS`; never on a replay).
 The response has no model key.
 
 `InvocationStatus` (`core/invocation/InvocationStatus.java`): `OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTENT_REPLAY, BUDGET_BLOCKED, RISK_BLOCKED, SENSITIVITY_BLOCKED, NOT_SENT, RETRYABLE_FAILURE, PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM, CACHE_DEGRADED, GOVERNANCE_UNAVAILABLE`.
@@ -91,6 +96,10 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 | HTTP | code | Ledger row? | Notes |
 |---|---|---|---|
 | 400 | `INVALID_REQUEST`, `MISSING_HEADER`, `TENANT_OVERRIDE_REJECTED` | no | handler and filters |
+| 400 | `INVALID_TOOLS` | no | D1.3.1 tool rules (`api/chat/ToolRequestValidator.java`); also any `tools` on `/chat/stream` |
+| 403 | `TOOL_NOT_ALLOWED` (`details.tools`: the refused names) | no | D1.3.1: tool name off the client's allow-list, or no `azp`/`client_id` |
+| 422 | `TOOLS_NOT_SUPPORTED` | yes, `PROVIDER_CONTRACT_FAILURE`, `NOT_EXECUTED`, no model | D1.3.1: no routable model declares `TOOL_CALLING` |
+| 429 | `AGENT_RUN_LIMIT` (`details {limit: STEPS|TOKENS, steps, tokens}`, no Retry-After) | no (before the claim) | D1.3.1: per tenant + `X-Agent-Run-Id`; a retry of an already-claimed key still replays |
 | 401 | `UNAUTHENTICATED` (+ `WWW-Authenticate: Bearer`) | no | `api/security/JsonSecurityErrorHandler.java`; the reason is never given |
 | 403 | `FORBIDDEN` | no | wrong role |
 | 404 | `PROMPT_NOT_FOUND` | no | no active prompt version |
@@ -169,6 +178,8 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 | `gateway.cache.semantic.opt-ins` | {} | semantic cache off |
 | `gateway.streaming.max-duration` / `heartbeat` / `buffer-chunks` | 75s / 5s / 64 | stream limits |
 | `gateway.limits.max-request-bytes` | 262144 | 413 |
+| `gateway.tools.clients` | `{ops-agent-gateway: [queryPrometheus, searchLogs, readRunbook, checkHealth]}` | D1.3.1 per-client tool allow-list (token `azp`, else `client_id`); unlisted → 403 |
+| `gateway.tools.max-steps-per-run` / `max-tokens-per-run` | 12 / 40000 | D1.3.1 → 429 `AGENT_RUN_LIMIT` |
 | `gateway.egress.allowed-hosts` | `api.openai.com` | provider host allow-list |
 | `gateway.outbox.relay.enabled` | false (`GATEWAY_OUTBOX_RELAY_ENABLED`) | Kafka publish off |
 | `gateway.export.enabled` | false | ledger export off |
@@ -190,18 +201,18 @@ Chat path codes (`api/invocation/InvocationService.java` unless noted):
 
 ## 6. Test counts and CI
 
-From one clean `./mvnw -B -ntp verify` on 2026-11-18 (BUILD SUCCESS). gateway-api grew after 2026-11-13 (other increments, plus `StreamCapacityTest` and `ChatEndpointIT.tokenLifetimeIsTheIssuersChoice`).
+From one clean `./mvnw -B -ntp verify` on 2026-11-19 (BUILD SUCCESS). gateway-api grew after 2026-11-13 (other increments, plus `StreamCapacityTest`, `ChatEndpointIT.tokenLifetimeIsTheIssuersChoice` and D1.3.1 tool calling).
 
 | Module | Unit (surefire) | Integration (failsafe) |
 |---|---|---|
-| gateway-core | 330 | — |
-| gateway-adapters | 29 | 133 (3 skipped) |
-| gateway-api | 89 | 237 (0 skipped) |
+| gateway-core | 343 | — |
+| gateway-adapters | 40 | 136 (3 skipped) |
+| gateway-api | 97 | 246 (0 skipped) |
 | gateway-eval | 18 (1 skipped) | — |
 | usage-aggregator | 16 | 16 |
 | gateway-console (Vitest, `it(`/`test(` count in `gateway-console/src`) | 18 | Playwright: 7 specs, CI job `e2e` |
 
-Totals (re-run 2026-11-18 after D1.2.3/D1.2.4, BUILD SUCCESS): 482 unit + 386 integration + 18 UI; Playwright 7 specs (golden path 4 + SSO 3), now in CI job `e2e` (stub provider, no key; local run 2026-11-18: 7 passed). `docs/PHASE_TRACKER.md` still shows the end-of-Phase-14 totals (464 + 331).
+Totals (re-run 2026-11-19 after D1.3.1, BUILD SUCCESS): 514 unit + 398 integration + 18 UI; Playwright 7 specs (golden path 4 + SSO 3), now in CI job `e2e` (stub provider, no key; local run 2026-11-18: 7 passed). `docs/PHASE_TRACKER.md` still shows the end-of-Phase-14 totals (464 + 331).
 CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4a22b19`, at `https://github.com/<owner>/ai-gateway/actions/runs/43708910928`; the run before it, **43671142174** on `4c6b5c8`, also passed. Run **43444853256** (`2670535`) failed on attempt 1 (`OutboxTransactionalIT`, a race) and passed on attempt 2 with no code change. Run **43421627674** (`e2da3d0`) is `failure`, attempt 1, cause not checked.
 
 ## 7. Built / not built / not run live
@@ -219,6 +230,7 @@ CI (`gh run list`, 2026-11-15): the last green `ci` run is **43708910928** on `4
 | Review queue for high-risk and RESTRICTED calls (D1.2.4) | built | `mig/V13__review_queue.sql` (no text columns; DB guard on edits and self-review), `ReviewQueueIT` |
 | Drift check against a frozen baseline (D1.2.4) | built; scheduled job off by default; CI runs it on the stub in `EvalDriftIT` | `api/eval/EvalDriftJob.java`, `gateway-eval/src/main/resources/baselines/drift.stub-smoke/v1.baseline.json`, alerts `GatewayEvalDrift`, `GatewayEvalDriftStale` (promtool tests) |
 | SageMaker fine-tune | Terraform flag default false; script is a dry run | `CLAUDE.md` Phase 14.2 |
+| Tool calling through `/chat` (D1.3.1, ADR-24): forward tools, return tool calls, never run a tool | built against the stub; OpenAI and Bedrock mapping unit-tested only, never run live | `api/chat/ToolRequestValidator.java`, `core/tools/*`, `mig/V14__agent_tool_steps.sql`; `ToolCallingIT`, `ToolStepServiceTest`, `OpenAiToolMappingTest`, `BedrockToolMappingTest`, `PayloadLeakageIT.toolPayloadsDoNotLeak` |
 
 ## 8. Sensitivity as callers see it
 
@@ -249,3 +261,29 @@ Rows 1–4 were corrected in the docs in increment Q0.2 (2026-11-14); the code d
 | TDD §3.3 TaskClass list includes `EMBEDDING` | matches the code; routing support for EMBEDDING over `/chat` is UNVERIFIED | open |
 | Expectations of RFC 7807 errors (common for Spring) | problem details disabled; custom `ApiError` JSON | no doc claims 7807 |
 | `InvocationView` vs ledger | ledger has `data_sensitivity` and `first_token_ms`; the query API and (D1.1.5) the chat response and stream final event return them | fixed |
+
+## 11. Tool calling (D1.3.1, ADR-24)
+
+Contract: `platform/contracts/gateway/tool-calling.v1.md`. The gateway forwards the caller's tools to the model and
+returns the model's tool calls. It never runs a tool, fetches nothing and holds no loop.
+
+- **Request.** `POST /api/v1/chat`, `taskClass: AGENT_TOOL_STEP`, `messages` (not `prompt`), `tools`, header
+  `X-Agent-Run-Id`. `Idempotency-Key` as always (ops-agent sends `<runId>:<step>`). Rules in §1a; violations are 400
+  `INVALID_TOOLS` before the key is claimed (`api/chat/ToolRequestValidator.java`).
+- **Client id.** `azp`, else `client_id`, from the validated JWT (`TenantContextFactory.clientId`); a non-string or
+  missing value means no client, which may offer no tool. Allow-list: `gateway.tools.clients` (deny by default).
+- **Order in `InvocationService.prepare`.** Rate limit → allow-list (403) → run admission (429, Postgres
+  `agent_run_usage`, one conditional upsert) → claim → screening and masking (TOOL turns included) → sensitivity →
+  `ModelRouter.routeForTools` (CHAT + TOOL_CALLING; 422 when none) → budget eligibility → **no cache** → reservation →
+  provider → failover only to tool-capable models → ledger row (+ run tokens in the same transaction).
+- **Ledger (V14).** `agent_run_id`, `tools_offered` (sorted, distinct, comma-joined), `tools_offered_count`,
+  `tools_called`, `tool_calls_count`, `finish_reason`. Never arguments, results, schemas or descriptions.
+- **Metrics.** `gateway.agent.tool_calls{model, outcome}` (call count from the row). Refusals are counted in
+  `gateway.api.errors{code}`. No tool name, run id or tenant label.
+- **Providers.** OpenAI: `tools` (function), assistant `tool_calls`, `tool` role with `tool_call_id`; a tool-calls
+  answer to a call that offered none is a contract failure. Bedrock Converse: `toolConfig`, `toolUse`, `toolResult`
+  (consecutive results in one user turn); `MALFORMED_TOOL_USE` is a contract failure. Stub: `[[stub:toolcall=a,b]]`,
+  `[[stub:toolargs=TEXT]]`, `[[stub:toolparallel=N]]` in a USER turn. Catalogue: `TOOL_CALLING` on `stub-echo`,
+  `stub-echo-b`, `stub-private`, `openai-gpt-4o-mini`, `bedrock-nova-micro` (V14).
+- **Not in v1.** Streaming (`/chat/stream` refuses tools with 400 `INVALID_TOOLS`), `tool_choice`, parallel-call
+  settings, tool results other than text, a replay that returns the tool calls.

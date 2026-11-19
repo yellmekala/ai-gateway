@@ -1,6 +1,8 @@
 package com.explore.aigateway.adapters.persistence.ledger;
 
 import com.explore.aigateway.core.invocation.ExecutionCertainty;
+import com.explore.aigateway.core.invocation.FinishReason;
+import com.explore.aigateway.core.ledger.ToolActivity;
 import com.explore.aigateway.core.invocation.InvocationStatus;
 import com.explore.aigateway.core.invocation.TaskClass;
 import com.explore.aigateway.core.invocation.UsageSource;
@@ -76,6 +78,14 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
     private UUID reservationId;
     @Enumerated(EnumType.STRING)
     private RetentionClass retentionClass;
+    // D1.3.1: run id, tool names and counts. Never arguments or results.
+    private String agentRunId;
+    private String toolsOffered;
+    private Short toolsOfferedCount;
+    private String toolsCalled;
+    private Short toolCallsCount;
+    @Enumerated(EnumType.STRING)
+    private FinishReason finishReason;
 
     protected LedgerEntity() {
     }
@@ -114,6 +124,15 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
         row.executionCertainty = e.executionCertainty();
         row.reservationId = e.reservationId();
         row.retentionClass = e.retentionClass();
+        ToolActivity tools = e.toolActivity();
+        if (tools != null) {
+            row.agentRunId = tools.agentRunId();
+            row.toolsOffered = ToolActivity.joined(tools.offered());
+            row.toolsOfferedCount = tools.offered().isEmpty() ? null : (short) tools.offered().size();
+            row.toolsCalled = ToolActivity.joined(tools.called());
+            row.toolCallsCount = tools.offered().isEmpty() && tools.callCount() == 0 ? null : (short) tools.callCount();
+        }
+        row.finishReason = e.finishReason();
         return row;
     }
 
@@ -122,7 +141,16 @@ public class LedgerEntity implements Persistable<LedgerEntityId> {
                 modelKey, provider, routingReason, fallback, promptId, promptVersion, resolvedPromptHash,
                 policyVersion, inputTokens, outputTokens, cachedInputTokens, usageSource, estimatedCostUsd,
                 actualCostUsd, pricingVersion, region, gatewayLatencyMs, providerLatencyMs, cacheTier,
-                executionCertainty, reservationId, retentionClass, createdAt, firstTokenMs, dataSensitivity);
+                executionCertainty, reservationId, retentionClass, createdAt, firstTokenMs, dataSensitivity,
+                toolActivity(), finishReason);
+    }
+
+    private ToolActivity toolActivity() {
+        if (agentRunId == null && toolsOffered == null && toolsCalled == null) {
+            return null;
+        }
+        return new ToolActivity(agentRunId, ToolActivity.split(toolsOffered), ToolActivity.split(toolsCalled),
+                toolCallsCount == null ? 0 : toolCallsCount);
     }
 
     @Override
