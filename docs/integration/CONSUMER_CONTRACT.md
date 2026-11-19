@@ -64,7 +64,7 @@ A same-key, same-body request after completion returns the stored result with `s
 ## 3. Error response (every non-2xx)
 
 Plain `application/json` (not problem+json), shape `error.v1.json`: `code`, `message`, `timestamp` always;
-`correlationId` and `invocationId` when known; `details` is not emitted on `/chat` today. `invocationId` is present
+`correlationId` and `invocationId` when known; `details` is emitted on `/chat` only for `SENSITIVITY_BLOCKED`, `TOOL_NOT_ALLOWED` and `AGENT_RUN_LIMIT`. `invocationId` is present
 when a ledger row exists for the call, and on `IDEMPOTENCY_UNKNOWN_OUTCOME` it is the **earlier** call's row.
 
 | HTTP | `code` | Ledger row | `Retry-After` | Caller action | Source |
@@ -72,6 +72,10 @@ when a ledger row exists for the call, and on `IDEMPOTENCY_UNKNOWN_OUTCOME` it i
 | 400 | `MISSING_HEADER` | no | | fix the request | `GatewayExceptionHandler.java:115` |
 | 400 | `INVALID_REQUEST` | no | | fix the request (body, key format, unknown field) | `GatewayExceptionHandler.java:78-92` |
 | 400 | `TENANT_OVERRIDE_REJECTED` | no | | remove the tenant header or parameter | `TenantOverrideRejectionFilter.java:46` |
+| 400 | `INVALID_TOOLS` | no | | D1.3.1 tool rules (also any tools on `/chat/stream`); fix the request | `ToolRequestValidator.java` |
+| 403 | `TOOL_NOT_ALLOWED` | no | | D1.3.1: a tool name off the client's allow-list (`details.tools`) | `InvocationService.java` |
+| 422 | `TOOLS_NOT_SUPPORTED` | yes (`PROVIDER_CONTRACT_FAILURE`, `NOT_EXECUTED`) | | D1.3.1: no tool-capable model; do not retry | `InvocationService.java` |
+| 429 | `AGENT_RUN_LIMIT` | no | none | D1.3.1: the run's step or token limit (`details.limit`); end the run | `InvocationService.java` |
 | 401 | `UNAUTHENTICATED` | no | | fix the token | `SecurityConfig.java` |
 | 403 | `FORBIDDEN` | no | | token lacks `GATEWAY_CONSUMER` | `SecurityConfig.java:69-71` |
 | 404 | `PROMPT_NOT_FOUND` | no | | wrong `promptId` for this tenant | `InvocationService.java:723` |
@@ -126,3 +130,10 @@ Result 2026-11-15, local, stub provider: 6 tests, 0 failures.
 
 Not covered here: `POST /api/v1/chat/stream` (SSE; `StreamController.java`) and 503 `STREAM_CAPACITY`. UNVERIFIED by
 this test: the exact `message` texts; callers must branch on `code` and HTTP status only.
+
+## 6. Tool calling (D1.3.1, additive in v1)
+
+`taskClass: AGENT_TOOL_STEP` with `tools`, `TOOL` turns and `toolCalls`; header `X-Agent-Run-Id`; response
+`finishReason` (always) and `toolCalls` (only with `TOOL_CALLS`). The shared contract with ops-agent is
+`platform/contracts/gateway/tool-calling.v1.md`; the schemas in `schemas/` carry the additive fields and
+`ConsumerContractIT.toolCallingShapes` validates real responses against them. The gateway never runs a tool (ADR-24).

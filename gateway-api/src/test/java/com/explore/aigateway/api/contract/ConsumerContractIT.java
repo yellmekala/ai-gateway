@@ -232,4 +232,61 @@ class ConsumerContractIT extends AbstractApiIT {
         valid(REQUEST, JSON.valueToTree(Map.of("taskClass", "SUMMARY", "prompt",
                 Map.of("promptId", "p-1", "variables", Map.of("name", "x")))));
     }
+
+    @Test
+    @DisplayName("D1.3.1: an agent tool step and its refusals match the v1 schemas (TOOL_CALLS, 400, 403)")
+    void toolCallingShapes() {
+        String tenant = "tenant-cc-tools-" + UUID.randomUUID();
+        String token = TestTokens.builder().tenant(tenant).subject("svc-cc").roles(List.of("GATEWAY_CONSUMER"))
+                .claim("azp", "ops-agent-gateway").sign();
+        List<Map<String, Object>> tools = List.of(Map.of("name", "queryPrometheus",
+                "description", "Run a read-only PromQL query",
+                "parameters", Map.of("type", "object", "properties", Map.of("query", Map.of("type", "string")),
+                        "required", List.of("query"))));
+        Map<String, Object> body = Map.of("taskClass", "AGENT_TOOL_STEP", "tools", tools,
+                "messages", List.of(Map.of("role", "USER", "content", "Alert: HighErrorRate")),
+                "settings", Map.of("maxOutputTokens", 300, "temperature", 0.0));
+        valid(REQUEST, JSON.valueToTree(body));
+        String run = "run-" + UUID.randomUUID();
+        Reply first = post("/api/v1/chat", token, Map.of("Idempotency-Key", run + ":1", "X-Agent-Run-Id", run), body);
+        assertEquals(200, first.status(), String.valueOf(first.body()));
+        valid(RESPONSE, first.body());
+        assertEquals("TOOL_CALLS", first.text("finishReason"));
+
+        java.util.Map<String, Object> assistant = new HashMap<>();
+        assistant.put("role", "ASSISTANT");
+        assistant.put("content", null);
+        assistant.put("toolCalls", List.of(Map.of("id", "call_1", "name", "queryPrometheus",
+                "arguments", first.body().get("toolCalls").get(0).get("arguments").asText())));
+        Map<String, Object> next = Map.of("taskClass", "AGENT_TOOL_STEP", "tools", tools, "messages", List.of(
+                Map.of("role", "USER", "content", "Alert: HighErrorRate"), assistant,
+                Map.of("role", "TOOL", "toolCallId", "call_1", "content", "{\"series\":[]}")));
+        valid(REQUEST, JSON.valueToTree(next));
+        Reply second = post("/api/v1/chat", token, Map.of("Idempotency-Key", run + ":2", "X-Agent-Run-Id", run), next);
+        assertEquals(200, second.status(), String.valueOf(second.body()));
+        valid(RESPONSE, second.body());
+        assertEquals("STOP", second.text("finishReason"));
+
+        Reply replay = post("/api/v1/chat", token, Map.of("Idempotency-Key", run + ":1", "X-Agent-Run-Id", run), body);
+        valid(RESPONSE, replay.body());
+        assertEquals("IDEMPOTENT_REPLAY", replay.text("status"));
+        assertEquals("TOOL_CALLS", replay.text("finishReason"));
+
+        Reply denied = post("/api/v1/chat", TestTokens.consumer(tenant), Map.of("Idempotency-Key", run + ":3",
+                "X-Agent-Run-Id", run), body);
+        assertEquals(403, denied.status());
+        valid(ERROR, denied.body());
+        assertEquals("TOOL_NOT_ALLOWED", denied.text("code"));
+        Reply invalidTools = post("/api/v1/chat", token, Map.of("Idempotency-Key", run + ":4"), body);
+        assertEquals(400, invalidTools.status());
+        valid(ERROR, invalidTools.body());
+        assertEquals("INVALID_TOOLS", invalidTools.text("code"));
+
+        invalid(REQUEST, "{\"taskClass\":\"SUMMARY\",\"tools\":[{\"name\":\"a\",\"parameters\":{\"type\":\"object\"}}],"
+                + "\"messages\":[{\"role\":\"USER\",\"content\":\"x\"}]}");
+        invalid(REQUEST, "{\"taskClass\":\"AGENT_TOOL_STEP\",\"messages\":[{\"role\":\"USER\",\"content\":\"x\"}]}");
+        invalid(RESPONSE, "{\"invocationId\":\"11111111-1111-1111-1111-111111111111\",\"correlationId\":"
+                + "\"22222222-2222-2222-2222-222222222222\",\"status\":\"OK\",\"finishReason\":\"STOP\","
+                + "\"toolCalls\":[{\"id\":\"c\",\"name\":\"a\",\"arguments\":\"{}\"}]}");
+    }
 }

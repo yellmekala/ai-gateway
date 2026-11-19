@@ -28,9 +28,40 @@ public final class RequestFingerprint {
                 .field(messages.size());
         for (Message message : messages) {
             digest.field(message.role().name()).field(message.content());
+            writeToolFields(digest, message);
         }
         writeSettings(digest, settings);
         return digest.hex();
+    }
+
+    /**
+     * D1.3.1: an agent step is the messages form plus the tools offered. The tool part is appended only when tools
+     * are present, behind a marker, so every fingerprint taken before tool calling existed is unchanged.
+     */
+    public static String of(TaskClass taskClass, List<Message> messages, GenerationSettings settings,
+                            List<ToolDefinition> tools) {
+        String base = of(taskClass, messages, settings);
+        if (tools == null || tools.isEmpty()) {
+            return base;
+        }
+        CanonicalDigest digest = new CanonicalDigest().field("tool-step").field(base).field(tools.size());
+        for (ToolDefinition tool : tools) {
+            digest.field(tool.name()).field(tool.description()).field(tool.parametersJson());
+        }
+        return digest.hex();
+    }
+
+    /** Tool call ids, names and arguments, only on the turns that have them (so plain turns hash as before). */
+    private static void writeToolFields(CanonicalDigest digest, Message message) {
+        if (!message.toolCalls().isEmpty()) {
+            digest.field("tool-calls").field(message.toolCalls().size());
+            for (ToolCall call : message.toolCalls()) {
+                digest.field(call.id()).field(call.name()).field(call.arguments());
+            }
+        }
+        if (message.toolCallId() != null) {
+            digest.field("tool-call-id").field(message.toolCallId());
+        }
     }
 
     public static String ofPrompt(TaskClass taskClass, String promptId, Map<String, String> variables) {

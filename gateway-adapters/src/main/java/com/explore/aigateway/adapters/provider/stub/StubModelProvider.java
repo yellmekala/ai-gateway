@@ -6,6 +6,7 @@ import com.explore.aigateway.core.invocation.FinishReason;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.MessageRole;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
+import com.explore.aigateway.core.invocation.ToolCall;
 import com.explore.aigateway.core.invocation.UsageReport;
 import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.provider.Capability;
@@ -73,7 +74,7 @@ public class StubModelProvider implements ModelProvider {
 
     @Override
     public Set<Capability> capabilities(String modelKey) {
-        return EnumSet.of(Capability.CHAT, Capability.STREAMING);
+        return EnumSet.of(Capability.CHAT, Capability.STREAMING, Capability.TOOL_CALLING);
     }
 
     @Override
@@ -83,6 +84,12 @@ public class StubModelProvider implements ModelProvider {
             throw new StubProviderException(mode);
         });
         int inputTokens = request.messages().stream().mapToInt(m -> words(m.content())).sum();
+        if (request.offersTools()) {
+            Optional<CompletionResult> scripted = scriptedToolCall(request, inputTokens);
+            if (scripted.isPresent()) {
+                return scripted.get();
+            }
+        }
         // [[stub:reply=TEXT]] in a user message makes TEXT the whole answer (Phase 14.1: a scripted judge).
         String output = directive(request, "reply").orElse("Stub response for a "
                 + request.taskClass().name().toLowerCase() + " request with " + request.messages().size()
@@ -163,6 +170,42 @@ public class StubModelProvider implements ModelProvider {
                 listener.onError(e);
             }
         }
+    }
+
+    /**
+     * D1.3.1: scripted tool calls, so the whole tool round trip runs without a model. Directives, honoured only here
+     * and only in a USER message (so a TOOL result can never steer the stub):
+     * <ul>
+     *   <li>{@code [[stub:toolcall=a,b]]} asks for tool {@code a} first, then, once the conversation holds one TOOL
+     *       result, tool {@code b}, then answers in text. Without the directive the stub asks for the first offered
+     *       tool once, then answers;</li>
+     *   <li>{@code [[stub:toolargs=TEXT]]} makes each call's arguments {@code {"q":"TEXT"}}, so a test can plant a
+     *       marker in tool arguments the model produced; otherwise they are {@code {"step":N}};</li>
+     *   <li>{@code [[stub:toolparallel=N]]} asks for the next tool N times in one answer (ids {@code call_K_I}).</li>
+     * </ul>
+     * Call ids are {@code call_K} where K counts the TOOL results already in the conversation plus one.
+     */
+    private static Optional<CompletionResult> scriptedToolCall(NormalizedCompletionRequest request, int inputTokens) {
+        long answered = request.messages().stream().filter(m -> m.role() == MessageRole.TOOL).count();
+        java.util.List<String> script = directive(request, "toolcall")
+                .map(v -> java.util.List.of(v.split(",")))
+                .orElse(java.util.List.of(request.tools().get(0).name()));
+        if (answered >= script.size()) {
+            return Optional.empty();
+        }
+        String name = script.get((int) answered).strip();
+        String arguments = directive(request, "toolargs")
+                .map(v -> "{\"q\":\"" + v.replace("\\", "").replace("\"", "") + "\"}")
+                .orElse("{\"step\":" + (answered + 1) + "}");
+        int parallel = Math.max(1, Math.min(16, intDirective(request, "toolparallel", 1)));
+        java.util.List<ToolCall> calls = new java.util.ArrayList<>();
+        for (int i = 0; i < parallel; i++) {
+            String id = "call_" + (answered + 1) + (parallel > 1 ? "_" + (i + 1) : "");
+            calls.add(new ToolCall(id, name, arguments));
+        }
+        return Optional.of(new CompletionResult("", FinishReason.TOOL_CALLS,
+                new UsageReport(inputTokens, 5 * parallel, 0, UsageSource.PROVIDER_REPORTED),
+                "stub-" + UUID.randomUUID(), ExecutionCertainty.EXECUTED, calls));
     }
 
     private static Optional<String> directive(NormalizedCompletionRequest request, String name) {

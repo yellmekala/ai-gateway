@@ -69,6 +69,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import com.explore.aigateway.core.invocation.FinishReason;
+import com.explore.aigateway.core.invocation.ToolCall;
+import com.explore.aigateway.core.ledger.ToolActivity;
+import com.explore.aigateway.core.routing.ToolsNotSupportedException;
+import com.explore.aigateway.core.tools.AgentRunStore;
+import com.explore.aigateway.core.tools.ToolGovernance;
 import com.explore.aigateway.core.review.ReviewItem;
 import com.explore.aigateway.core.review.ReviewPolicy;
 import com.explore.aigateway.core.review.ReviewQueueStore;
@@ -101,6 +107,13 @@ import com.explore.aigateway.core.review.ReviewReason;
  * No database transaction is open during the provider call. Every path that claims a key writes
  * exactly one ledger row.
  * <p>
+ * <b>Agent tool steps (D1.3.1, ADR-24).</b> A request that offers tools is checked against the calling client's
+ * tool allow-list (403) and, with an {@code X-Agent-Run-Id}, against the run's step and token limits (429), before
+ * the key is claimed, like the rate limit: refusals that write no row. Its TOOL turns are screened and masked like
+ * USER turns. It routes only to a model that declares tool calling (422 otherwise), never reads or writes a cache,
+ * and fails over only to a tool-capable model. Its row records the run id, the tool names offered and called and the
+ * call count; never arguments or results. The gateway never runs a tool.
+ * <p>
  * Each call is one {@code gateway.invocation} span (Phase 10), tagged from its ledger row when the row is written;
  * the cache lookup, the reservation, every provider attempt and the ledger write are its children. Identifiers and
  * enums only: see {@link InvocationTracing}.
@@ -126,6 +139,7 @@ public class InvocationService {
     private final InvocationTracing tracing;
     private final StreamTimings streamTimings;
     private ReviewQueueStore reviewQueue = ReviewQueueStore.NONE;
+    private ToolGovernance tools = ToolGovernance.denyAll();
 
     @Autowired
     public InvocationService(IdempotencyStore idempotencyStore, IdempotencyPolicy idempotencyPolicy,
@@ -179,11 +193,35 @@ public class InvocationService {
     /** The per-request facts every ledger row needs. */
     private record Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt,
                         UUID correlationId, Instant started, InvocationTracing.Invocation span,
-                        SecurityState security) {
+                        SecurityState security, ToolState tools) {
 
         Call(TenantContext tenant, String key, InvocationCommand command, PromptRef prompt, UUID correlationId,
              Instant started, InvocationTracing.Invocation span) {
-            this(tenant, key, command, prompt, correlationId, started, span, new SecurityState());
+            this(tenant, key, command, prompt, correlationId, started, span, new SecurityState(),
+                    new ToolState(command));
+        }
+    }
+
+    /**
+     * D1.3.1: what the row records about an agent step. Set from the command, then from the model's answer once there
+     * is one. Names and counts only.
+     */
+    private static final class ToolState {
+        final String runId;
+        ToolActivity activity;
+        FinishReason finishReason;
+
+        ToolState(InvocationCommand command) {
+            this.runId = command.agentRunId();
+            this.activity = runId == null && !command.offersTools() ? null
+                    : ToolActivity.offered(runId, command.toolNames());
+        }
+
+        void answered(CompletionResult result) {
+            finishReason = result.finishReason();
+            if (activity != null) {
+                activity = activity.withCalls(result.toolCalls().stream().map(ToolCall::name).toList());
+            }
         }
     }
 
@@ -252,17 +290,36 @@ public class InvocationService {
                     "This tenant is sending requests faster than its rate limit. Nothing was processed; retry "
                             + "after the interval.", correlationId, null).retryAfter(rate.retryAfterSeconds());
         }
+        if (command.offersTools()) {
+            // D1.3.1: before the claim and before any write, like the rate limit. Names only; never the schemas.
+            List<String> refused = tools.allowList().notAllowed(tenant.clientId(), command.toolNames());
+            if (!refused.isEmpty()) {
+                throw new GatewayException(HttpStatus.FORBIDDEN, "TOOL_NOT_ALLOWED",
+                        refused.size() + " offered tool name(s) are not on this client's tool allow-list. Nothing "
+                                + "was processed.", correlationId, null)
+                        .withDetails(java.util.Map.of("tools", refused));
+            }
+        }
         ResolvedPrompt resolved = command.prompt() == null ? null : resolvePrompt(tenant, command.prompt());
         PromptRef promptRef = PromptRef.of(resolved);
         // Bound to the caller's subject: the same key and body from another user of the tenant is a key reuse (422),
         // never a replay of that user's call (security review).
         String fingerprint = RequestFingerprint.forCaller(tenant.subject(), command.prompt() == null
-                ? RequestFingerprint.of(command.taskClass(), command.messages(), command.settings())
+                ? RequestFingerprint.of(command.taskClass(), command.messages(), command.settings(), command.tools())
                 : RequestFingerprint.ofPrompt(command.taskClass(), command.prompt().promptId(),
                 command.prompt().variables()));
 
-        Optional<ClaimOutcome> conflict = claim(tenant, idempotencyKey, fingerprint, started);
+        boolean stepCounted = admitAgentStep(tenant, idempotencyKey, command, correlationId, started);
+        Optional<ClaimOutcome> conflict;
+        try {
+            conflict = claim(tenant, idempotencyKey, fingerprint, started);
+        } catch (RuntimeException e) {
+            returnAgentStep(tenant, command, stepCounted);
+            throw e;
+        }
         if (conflict.isPresent()) {
+            // A replay or a conflict is not a new step of the run.
+            returnAgentStep(tenant, command, stepCounted);
             return new Prepared.Finished(resolveConflict(tenant, idempotencyKey, command, conflict.get(),
                     correlationId, started, span));
         }
@@ -292,9 +349,18 @@ public class InvocationService {
         RoutedModel routed;
         try {
             routed = streaming ? router.routeForStream(messages, settings, clock.instant(), level)
+                    : command.offersTools() ? router.routeForTools(messages, settings, clock.instant(), level)
                     : router.route(messages, settings, clock.instant(), level);
         } catch (SensitivityBlockedException blocked) {
             throw sensitivityBlocked(call, Route.unrouted(blocked), UsageAttribution.notCharged(), blocked.reasons());
+        } catch (ToolsNotSupportedException noTools) {
+            // D1.3.1: written like "no eligible model" (nothing sent, key released), answered as the caller's problem.
+            UUID ledgerId = finish(call, InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
+                    Route.unrouted(noTools), UsageAttribution.notCharged(), null, null, null);
+            log.warn("Invocation {} found no tool-capable model: {}", correlationId, noTools.reasons());
+            throw new GatewayException(HttpStatus.UNPROCESSABLE_ENTITY, "TOOLS_NOT_SUPPORTED",
+                    "No configured model that can serve this request supports tool calling. Nothing was sent.",
+                    correlationId, ledgerId);
         } catch (NoEligibleModelException noModel) {
             UUID ledgerId = finish(call, InvocationStatus.PROVIDER_CONTRACT_FAILURE, ExecutionCertainty.NOT_EXECUTED,
                     Route.unrouted(noModel), UsageAttribution.notCharged(), null, null, null);
@@ -324,7 +390,9 @@ public class InvocationService {
         try {
             // An evaluation call is a measurement: a cached answer from an earlier run would hide what the
             // model says now, so evaluation neither reads nor writes the caches.
-            Optional<ResponseCache.Hit> hit = streaming || evaluation(command) ? Optional.empty()
+            // D1.3.1: an agent step is a decision on fresh tool results; it is never answered from a cache.
+            Optional<ResponseCache.Hit> hit = streaming || evaluation(command) || command.offersTools()
+                    ? Optional.empty()
                     : tracing.step("gateway.cache.lookup", () -> {
                         Optional<ResponseCache.Hit> found = g.cache().get(tenant.tenantId(), cacheKey);
                         tracing.tagCurrent("gateway.cache.result",
@@ -347,7 +415,7 @@ public class InvocationService {
         // template with a different account, amount or month. Measured in docs/HNSW_SWEEP.md: at no
         // threshold from 0.80 to 0.99 was more than 2.2 percent of hits the same question. The exact
         // cache, keyed by the resolved prompt checksum, still serves a genuine repeat.
-        if (!streaming && command.prompt() == null && level != DataSensitivity.RESTRICTED
+        if (!streaming && command.prompt() == null && !command.offersTools() && level != DataSensitivity.RESTRICTED
                 && g.semanticPolicy().appliesTo(tenant.tenantId(), command.taskClass())) {
             try {
                 probe = SemanticProbe.of(g, tenant, request, policyVersion, level);
@@ -383,7 +451,8 @@ public class InvocationService {
                                             UsageAttribution unspent, String cacheTier, String cacheKey,
                                             SemanticProbe probe) {
         DataSensitivity level = call.security().sensitivity;
-        List<RoutedModel> fallbacks = router.fallbacksAfter(routed, messages, settings, clock.instant(), level);
+        List<RoutedModel> fallbacks = router.fallbacksAfter(routed, messages, settings, clock.instant(), level,
+                call.command().offersTools());
         // Hold enough for the most expensive model the call may end up on.
         List<RoutedModel> candidates = new ArrayList<>(fallbacks);
         candidates.add(routed);
@@ -423,12 +492,30 @@ public class InvocationService {
                 CompletionResult result = ok.result();
                 UsageAttribution usage = UsageAttribution.forOutcome(used, result.certainty(), result.usage(),
                         result.output(), estimator);
+                if (!unofferedCalls(call.command(), result).isEmpty()) {
+                    // The model asked for a tool nobody offered. It ran and is charged, but the call is not handed
+                    // to the caller: the gateway returns calls only to offered, allow-listed tools. The row keeps
+                    // the finish reason and no called names (an unoffered name is not an allow-listed identifier).
+                    call.tools().finishReason = result.finishReason();
+                    FailureClassification c = new FailureClassification(InvocationStatus.PROVIDER_CONTRACT_FAILURE,
+                            ExecutionCertainty.EXECUTED, "tool call for a tool that was not offered");
+                    UUID ledgerId = finish(call, c.status(), c.certainty(), usedRoute.withReason(c.reason()), usage,
+                            cacheTier, reservation, ok.lastAttemptMs());
+                    log.warn("Invocation {} ended {}: {} tool call(s) named a tool that was not offered",
+                            call.correlationId(), c.status(), unofferedCalls(call.command(), result).size());
+                    throw failureResponse(c, call.correlationId(), ledgerId);
+                }
+                call.tools().answered(result);
                 InvocationStatus status = fallback ? InvocationStatus.FALLBACK_OK : InvocationStatus.OK;
                 UUID ledgerId = finish(call, status, result.certainty(), usedRoute, usage, cacheTier, reservation,
                         ok.lastAttemptMs());
-                remember(call, usedRequest, used, result.output(), fallback ? null : cacheKey, fallback ? null : probe);
+                if (!call.command().offersTools()) {
+                    remember(call, usedRequest, used, result.output(), fallback ? null : cacheKey,
+                            fallback ? null : probe);
+                }
                 return new InvocationResult(ledgerId, call.correlationId(), status, result.output(), usage.asReport(),
-                        null, cacheTier, call.security().riskAction, call.security().sensitivity, null);
+                        null, cacheTier, call.security().riskAction, call.security().sensitivity, null,
+                        result.finishReason(), result.toolCalls());
             }
             case ProviderExecutor.Outcome.Failed failed -> {
                 FailureClassification c = failed.classification();
@@ -635,7 +722,8 @@ public class InvocationService {
     private static NormalizedCompletionRequest request(InvocationCommand command, RoutedModel routed, PromptRef prompt,
                                                        List<Message> messages, GenerationSettings settings) {
         return new NormalizedCompletionRequest(command.taskClass(), routed.model().modelKey(),
-                routed.model().providerModelId(), prompt.id(), prompt.version(), prompt.hash(), messages, settings);
+                routed.model().providerModelId(), prompt.id(), prompt.version(), prompt.hash(), messages, settings,
+                command.tools());
     }
 
     private static boolean evaluation(InvocationCommand command) {
@@ -677,7 +765,7 @@ public class InvocationService {
                 new Route(response.modelKey(), route.provider(), "cache " + tier.name().toLowerCase(), false),
                 UsageAttribution.notChargedAt(unspent.pricingVersion(), unspent.region()), tier.name(), null, null);
         return new InvocationResult(ledgerId, call.correlationId(), status, response.output(), null, null, tier.name(),
-                call.security().riskAction, call.security().sensitivity, null);
+                call.security().riskAction, call.security().sensitivity, null, FinishReason.STOP, List.of());
     }
 
     /** Refused at routing: no model is cleared for the level. No reservation exists yet and none is taken. */
@@ -809,8 +897,12 @@ public class InvocationService {
             return null;
         });
         span.row(row);
+        // The original's finish reason, never its output or tool calls (neither was kept). OTHER when the original
+        // row predates the column or cannot be read.
+        FinishReason originalFinish = originalRow.map(LedgerEntry::finishReason).orElse(null);
         return new InvocationResult(ledgerId, correlationId, InvocationStatus.IDEMPOTENT_REPLAY, null,
-                originalUsage, original.ledgerId(), null, null, null, null);
+                originalUsage, original.ledgerId(), null, null, null, null,
+                originalFinish == null ? FinishReason.OTHER : originalFinish, List.of());
     }
 
     private UUID finish(Call call, InvocationStatus status, ExecutionCertainty certainty, Route route,
@@ -861,6 +953,10 @@ public class InvocationService {
             call.security().audit.forEach(g.securityAudit()::append);
             // D1.2.4: a flagged, blocked or RESTRICTED call is queued for a person, in the same transaction.
             enqueueForReview(call, ledgerId, now);
+            // D1.3.1: the run's token count moves with the row that charged it, in the same transaction.
+            if (call.tools().runId != null && certainty != ExecutionCertainty.NOT_EXECUTED) {
+                tools.runs().addTokens(call.tenant().tenantId(), call.tools().runId, tokens(usage), now);
+            }
             if (reservation != null) {
                 switch (certainty) {
                     case EXECUTED -> after.set(g.budgetStore().settle(reservation.id(), tokens(usage),
@@ -898,6 +994,56 @@ public class InvocationService {
                 s.riskScore, s.screenAction, level, counts, now));
     }
 
+    /** Optional so unit-test wiring needs no database: without it no client may offer a tool (D1.3.1). */
+    @Autowired(required = false)
+    void toolGovernance(ToolGovernance governance) {
+        this.tools = governance == null ? ToolGovernance.denyAll() : governance;
+    }
+
+    /**
+     * D1.3.1: counts one step of the caller's agent run, or refuses with 429 AGENT_RUN_LIMIT. Before the claim and
+     * writes no ledger row, like the rate limit: a runaway loop must not become a runaway table. True when a step was
+     * counted, so a conflict that turns out not to be a new step can give it back. A refused step whose key is already
+     * known goes on to the claim instead: a retry of a step that was admitted is a replay (or a conflict), not a new
+     * step, and must get the same answer after the run reached its limit as before.
+     */
+    private boolean admitAgentStep(TenantContext tenant, String idempotencyKey, InvocationCommand command,
+                                   UUID correlationId, Instant now) {
+        if (command.agentRunId() == null) {
+            return false;
+        }
+        AgentRunStore.Admission admission = tools.runs().admitStep(tenant.tenantId(), command.agentRunId(),
+                tools.limits(), now);
+        if (admission instanceof AgentRunStore.Admission.Refused refused) {
+            if (idempotencyStore.find(tenant.tenantId(), idempotencyKey).isPresent()) {
+                return false;
+            }
+            // Which limit and the counts. Not the run id: it is the caller's identifier, kept to the ledger.
+            log.warn("Invocation {} refused: agent run {} limit reached ({} steps, {} tokens)", correlationId,
+                    refused.limit(), refused.usage().steps(), refused.usage().tokens());
+            boolean steps = "STEPS".equals(refused.limit());
+            throw new GatewayException(HttpStatus.TOO_MANY_REQUESTS, "AGENT_RUN_LIMIT",
+                    (steps ? "This agent run has used its " + tools.limits().maxSteps() + " steps."
+                            : "This agent run has used its token budget of " + tools.limits().maxTokens() + ".")
+                            + " Nothing was processed; start a new run.", correlationId, null)
+                    .withDetails(java.util.Map.of("limit", refused.limit(), "steps", refused.usage().steps(),
+                            "tokens", refused.usage().tokens()));
+        }
+        return true;
+    }
+
+    private void returnAgentStep(TenantContext tenant, InvocationCommand command, boolean counted) {
+        if (counted) {
+            tools.runs().returnStep(tenant.tenantId(), command.agentRunId(), clock.instant());
+        }
+    }
+
+    /** Tool calls naming a tool the request did not offer (or any tool call when none was offered). */
+    private static List<ToolCall> unofferedCalls(InvocationCommand command, CompletionResult result) {
+        java.util.Set<String> offered = java.util.Set.copyOf(command.toolNames());
+        return result.toolCalls().stream().filter(c -> !offered.contains(c.name())).toList();
+    }
+
     /** Optional so unit-test wiring needs no database; the application context always provides one. */
     @Autowired(required = false)
     void reviewQueue(ReviewQueueStore store) {
@@ -919,7 +1065,8 @@ public class InvocationService {
                 usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(), usage.source(),
                 usage.estimatedCostUsd(), usage.actualCostUsd(), usage.pricingVersion(), usage.region(),
                 millisSince(call.started()), providerMs, cacheTier, certainty, reservationId, RetentionClass.STANDARD,
-                clock.instant(), firstTokenMs, call.security().sensitivity);
+                clock.instant(), firstTokenMs, call.security().sensitivity, call.tools().activity,
+                call.tools().finishReason);
     }
 
     private static GatewayException failureResponse(FailureClassification c, UUID correlationId, UUID ledgerId) {

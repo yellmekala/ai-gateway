@@ -12,5 +12,10 @@ public enum TaskClass {
     EXTRACTION,
     REASONING,
     CLASSIFICATION,
-    EMBEDDING
+    EMBEDDING,
+    /**
+     * One step of a caller's agent loop (D1.3.1, ADR-24): the request offers tools and the answer may be tool calls
+     * rather than text. Only this class may carry tools, and it must. Never served from or written to a cache.
+     */
+    AGENT_TOOL_STEP
 }

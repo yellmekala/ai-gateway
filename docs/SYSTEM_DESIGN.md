@@ -312,7 +312,8 @@ governance concern has quietly become a plumbing concern.
 ## ADR-18 — Operational agents are external consumers (PROPOSED)
 
 **Decision.** The incident-triage agent (`ops-agent`) is a separate service in its own repository.
-It is not a gateway module and no agent or tool-calling code enters this repository.
+It is not a gateway module and no agent loop or tool execution enters this repository. Amended by ADR-24: the
+gateway may forward tools and return tool calls (it still runs none), so the agent's tool steps can be governed.
 
 **Forces.** Tool calling inside the gateway would break the scope that keeps injection screening
 honest about its limits, and would add a fifth module against ADR-2. A separate service keeps both
@@ -432,6 +433,55 @@ is unchanged at 64 resources). The job is a template plus `train.py`, submitted 
 (768 for the default base) needs either a provider with that width and a new vector column and index, or a
 projection; and existing cache entries are invalid either way (entries are versioned by model, so they would miss,
 not mismatch). That change is part of adopting a fine-tuned model, not of this harness.
+
+## ADR-24 — The gateway forwards tools and returns tool calls; it never runs a tool (ACCEPTED, built against the stub in D1.3.1)
+
+**Decision.** `POST /api/v1/chat` accepts `taskClass: AGENT_TOOL_STEP` with the caller's `tools`, forwards them to the
+model, and returns the model's `toolCalls` with `finishReason: TOOL_CALLS`. The caller runs its own tools and sends the
+results back as `TOOL` turns in the next step. The gateway executes nothing, fetches nothing and holds no loop: one
+step is one governed invocation with one ledger row. The shared contract is
+`platform/contracts/gateway/tool-calling.v1.md`; `ops-agent` is the first consumer. This amends ADR-18: the agent stays
+an external service, and its tool-calling steps now pass through the gateway's governance and ledger instead of
+reaching a provider directly.
+
+**Forces.** Under ADR-18 alone the agent's tool-calling loop called its provider directly, so the calls most in need of
+governance (untrusted tool output in the context, a loop that can run away) were the ones outside the ledger, the
+budget, masking and screening. Forwarding tools keeps all of those in force without the gateway gaining any authority:
+a tool it never runs cannot be abused through it.
+
+**Threat model.**
+
+- *Indirect prompt injection in tool results.* A `TOOL` turn carries text from a log line, a metric label or a runbook
+  that anyone upstream could have written. It is screened for injection and masked exactly like a `USER` turn, before
+  routing, the cache key or the provider see it; the tenant's risk policy decides (annotate or `RISK_BLOCKED`). This is
+  risk signalling, not prevention: the real containment is that the gateway runs nothing and the caller's tools are
+  read-only, RBAC-checked and audited on the caller's side.
+- *Tool surface widening.* Tool names are checked against a per-client allow-list (`gateway.tools.clients`, keyed by
+  the token's `azp`, else `client_id`; deny by default; `403 TOOL_NOT_ALLOWED`). A model asking for a tool that was not
+  offered is a provider contract failure: the call is never handed to the caller.
+- *Runaway loops.* Steps and charged tokens are counted per tenant and `X-Agent-Run-Id` in Postgres (one conditional
+  upsert admits a step; tokens are added in the ledger row's transaction) and refused past 12 steps or 40 000 tokens
+  (`429 AGENT_RUN_LIMIT`, configurable). The tenant budget still applies to every step.
+- *Payload at rest.* Tool arguments, tool results, schemas and descriptions are payload. They are never stored: the
+  ledger gains the run id, the tool names offered and called (identifier-shaped, CHECK-constrained), the call count and
+  the finish reason; no cache reads or writes an agent step (the semantic cache prohibits the task class in code);
+  metrics carry no tool name, argument or run id. `PayloadLeakageIT` covers logs, metrics and tables.
+
+**Alternatives rejected.**
+
+- *OpenAI-compatible raw passthrough* (accept and return the provider's own tool JSON). Ties every consumer to one
+  provider's wire format and lets fields the gateway does not understand through ungoverned; ADR-6 says consumers
+  declare capabilities, not providers. The normalized shape maps to OpenAI `tools`/`tool_calls` and Bedrock Converse
+  `toolConfig`/`toolUse`/`toolResult` in the adapters.
+- *The agent loop inside the gateway* (the gateway runs tools or MCP servers). Gives the gateway outbound authority
+  over every tenant's systems, turns indirect injection into action, and adds a fifth module against ADR-2. Spring AI's
+  tool-execution loop stays absent: the adapters call the low-level APIs.
+
+**Cost accepted.** Each step re-sends the conversation, so a run costs more input tokens than a stateful API would. An
+idempotent replay returns the original finish reason but not the tool calls (they were never kept), so a caller that
+loses a response re-runs the step under a new key. Streaming is out of scope in v1: `/chat/stream` refuses tools
+(`400 INVALID_TOOLS`). Routing needs `TOOL_CALLING` in the catalogue row (V14 sets it for the seeded models), else
+`422 TOOLS_NOT_SUPPORTED`. The run token limit is checked before a step, so the step that crosses it completes.
 
 ---
 ## Phase 5 build notes
@@ -600,7 +650,7 @@ Written here so no reader, and no interview answer, overstates the system.
 | Automatic retry on unknown outcomes | ADR-12 |
 | Cross-store distributed transactions | ADR-16 |
 | Baseline-vs-candidate and human-labelled evaluation | Named as the next phase rather than implied by the word "eval" |
-| Tool execution, agent planning, arbitrary URL fetch inside the gateway | Out of scope (an external consumer may run agents, ADR-18); also what keeps injection screening honest about its limits |
+| Tool execution, agent planning, arbitrary URL fetch inside the gateway | Out of scope (an external consumer may run agents, ADR-18). Since ADR-24 the gateway forwards tools and returns tool calls, but runs none; what keeps injection screening honest about its limits |
 | Multi-region DR, managed Kafka | Cost without additional evidence |
 | Fine-tuning or training pipelines | Not a backend integration concern |
 | A shared governance library for consumers to embed | Would put security logic back on every consumer's deploy cycle — the failure the gateway exists to remove |

@@ -37,6 +37,11 @@ gateway:
       tenant-strict:
         annotate-at: 0.10
         block-at: 0.50
+  tools:
+    # D1.3.1: the ops-agent client as configured in application.yml, plus a test client with a smaller list.
+    clients:
+      ops-agent-gateway: [queryPrometheus, searchLogs, readRunbook, checkHealth]
+      it-agent-narrow: [readRunbook]
   rate-limit:
     # Generous: the shared context sees bursts from concurrency tests. Rate-limit behaviour is tested
     # with the tiny bucket below.

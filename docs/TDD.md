@@ -420,7 +420,9 @@ ADR-11 Postgres authoritative · ADR-12 post-send timeouts never retried · ADR-
 are mechanism, not boundary · ADR-14 readiness separate from liveness · ADR-15 leaks documented ·
 **ADR-16 no cross-store atomic transaction** · **ADR-17 core owns ports and policy, adapters live
 outside**. **ADR-18 operational agents are external consumers (proposed)** · **ADR-19 ledger metadata export (proposed)** · **ADR-20 data-sensitivity routing refuses rather than
-downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (built)**.
+downgrades (proposed)** · **ADR-21 shared rate limiter falls back to local (built)**. ADR-22 advisory model grading · ADR-23 measure embeddings
+before fine-tuning · **ADR-24 the gateway forwards tools and returns tool calls, never runs one (built, D1.3.1;
+amends ADR-18)**.
 
 ---
 

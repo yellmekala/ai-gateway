@@ -414,5 +414,14 @@ wrong role (403) and a validation error (400) happen before a key is claimed. Th
 design: a flood of them must not become a flood of rows. Plan 5.7 and 5.6 name them; `RateLimitIT` and
 `RequestSizeLimitIT` assert that nothing is written.
 
+**Agent tool steps (D1.3.1, ADR-24).** Three more refusals happen before the claim and write no row, for the same
+reason: `400 INVALID_TOOLS` (the contract's tool rules, checked in the controller), `403 TOOL_NOT_ALLOWED` (a tool name
+off the calling client's allow-list) and `429 AGENT_RUN_LIMIT` (the run's step or token limit; a retry of an
+already-claimed key goes on to the claim, so it still replays). A step that finds no tool-capable model writes one
+`PROVIDER_CONTRACT_FAILURE` row with no model and certainty `NOT_EXECUTED`, like "no eligible model", releases the key
+and answers `422 TOOLS_NOT_SUPPORTED`. A model that asks for a tool that was not offered is a
+`PROVIDER_CONTRACT_FAILURE` with certainty `EXECUTED` (charged, `502`), and the call is not returned. No new status: an
+agent step ends in the statuses above, and its row adds the run id, the tool names and counts and the finish reason.
+
 This table is the specification `LedgerCompletenessTest` asserts against. If a new status is added
 anywhere in the codebase without a row here and a test case, the build fails.

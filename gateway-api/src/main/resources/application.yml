@@ -107,6 +107,16 @@ gateway:
     #   tenants: { tenant-x: RESTRICTED }
     default-minimum: PUBLIC
     tenants: {}
+  tools:
+    # Tool calling (D1.3.1, ADR-24). The gateway forwards tools and returns tool calls; it never runs a tool.
+    # clients: the OAuth client id from the token (azp, else client_id) -> tool names it may offer. A client not
+    # listed, or a token with no client id, may offer no tool (403 TOOL_NOT_ALLOWED).
+    # ops-agent's read-only tools (its @Tool methods), for its client-credentials client:
+    clients:
+      ops-agent-gateway: [queryPrometheus, searchLogs, readRunbook, checkHealth]
+    # Per agent run (X-Agent-Run-Id, per tenant): admitted steps and charged tokens. 429 AGENT_RUN_LIMIT past either.
+    max-steps-per-run: 12
+    max-tokens-per-run: 40000
   rate-limit:
     # Per tenant, separate from the budget. A burst, then a steady rate. mode LOCAL: per replica (default).
     # mode SHARED: one bucket in the cache Redis shared by all replicas; falls back to the local bucket if Redis

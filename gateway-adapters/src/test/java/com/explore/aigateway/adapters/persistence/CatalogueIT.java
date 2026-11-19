@@ -50,8 +50,8 @@ class CatalogueIT extends AbstractIT {
         ModelDescriptor m = catalogue.findModel("openai-gpt-4o-mini").orElseThrow();
         assertEquals(ProviderId.OPENAI, m.provider());
         assertEquals("gpt-4o-mini", m.providerModelId());
-        assertEquals(java.util.Set.of(Capability.CHAT, Capability.STREAMING), m.capabilities(),
-                "V7 added STREAMING when the OpenAI adapter learned to stream");
+        assertEquals(java.util.Set.of(Capability.CHAT, Capability.STREAMING, Capability.TOOL_CALLING), m.capabilities(),
+                "V7 added STREAMING when the OpenAI adapter learned to stream; V14 TOOL_CALLING (D1.3.1)");
         assertEquals(ModelLifecycle.ACTIVE, m.lifecycle());
         assertEquals("o200k_base", m.tokenEncoding());
 

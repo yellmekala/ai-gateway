@@ -17,11 +17,16 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * A governed completion. The {@code Idempotency-Key} header is mandatory: every call can cost money,
  * and a client that cannot retry safely will eventually retry unsafely.
+ * <p>
+ * D1.3.1 (ADR-24): {@code X-Agent-Run-Id} groups the steps of one agent run for the run limits and the ledger; it is
+ * required when the request offers tools. The gateway returns the model's tool calls and never runs a tool.
  */
 @RestController
 @Validated
 @RequestMapping("/api/v1")
 public class ChatController {
+
+    public static final String AGENT_RUN_HEADER = "X-Agent-Run-Id";
 
     private final InvocationService invocationService;
     private final TenantContextFactory tenants;
@@ -35,10 +40,13 @@ public class ChatController {
     public ResponseEntity<ChatResponse> chat(
             @RequestHeader("Idempotency-Key") @Size(min = 8, max = 128) @Pattern(regexp = "[A-Za-z0-9._:-]+")
             String idempotencyKey,
+            @RequestHeader(value = AGENT_RUN_HEADER, required = false) @Pattern(regexp = "[A-Za-z0-9._:-]{8,128}")
+            String agentRunId,
             @Valid @RequestBody ChatRequest request) {
 
+        ToolRequestValidator.validate(request, agentRunId);
         InvocationResult result = invocationService.invoke(tenants.current(), idempotencyKey,
-                request.toCommand());
+                request.toCommand().inRun(agentRunId));
         return ResponseEntity.ok()
                 .header("X-Correlation-Id", result.correlationId().toString())
                 .body(ChatResponse.from(result));

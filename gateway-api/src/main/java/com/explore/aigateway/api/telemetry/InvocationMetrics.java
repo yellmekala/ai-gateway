@@ -46,6 +46,11 @@ public class InvocationMetrics implements LedgerCommitListener, StreamTimings {
     public static final String STREAM_FIRST_TOKEN = "gateway.stream.first_token";
     /** Plan 13.1: provider send to the terminal of a stream. Labels {@code model}, {@code outcome}. */
     public static final String STREAM_DURATION = "gateway.stream.duration";
+    /**
+     * D1.3.1: tool calls the model asked for on agent steps, counted from the ledger row's call count. Labels
+     * {@code model} and {@code outcome} (the row's status). Never a tool name, an argument, a run id or a tenant.
+     */
+    public static final String TOOL_CALLS = "gateway.agent.tool_calls";
 
     /** The label value when no model or provider was involved: a risk block, no eligible model. */
     public static final String NONE = "none";
@@ -106,6 +111,10 @@ public class InvocationMetrics implements LedgerCommitListener, StreamTimings {
             meters.counter(CACHE_DEGRADED, "task_class", taskClass).increment();
         } else if (tier != null && CACHE_HIT.contains(row.status())) {
             meters.counter(CACHE_HITS, "tier", tier.name()).increment();
+        }
+        if (row.toolActivity() != null && row.toolActivity().callCount() > 0) {
+            meters.counter(TOOL_CALLS, "model", model, "outcome", row.status().name())
+                    .increment(row.toolActivity().callCount());
         }
     }
 

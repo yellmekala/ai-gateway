@@ -12,6 +12,9 @@ import java.util.Objects;
  * taken from the catalogue. The stub never needed the second one; the first real provider did
  * (ADR-15, Phase 3).
  * {@code toString()} is overridden for the same reason as {@link Message}: no payload in logs.
+ * <p>
+ * {@code tools} (D1.3.1, ADR-24) are the tools the caller offers for this step, empty for every other call. The
+ * gateway forwards them and returns the model's tool calls; it never runs a tool.
  */
 public record NormalizedCompletionRequest(TaskClass taskClass,
                                           String modelKey,
@@ -20,7 +23,8 @@ public record NormalizedCompletionRequest(TaskClass taskClass,
                                           Integer promptVersion,
                                           String resolvedPromptChecksum,
                                           List<Message> messages,
-                                          GenerationSettings settings) {
+                                          GenerationSettings settings,
+                                          List<ToolDefinition> tools) {
 
     public NormalizedCompletionRequest {
         Objects.requireNonNull(taskClass, "taskClass");
@@ -31,12 +35,25 @@ public record NormalizedCompletionRequest(TaskClass taskClass,
         }
         messages = List.copyOf(messages);
         settings = settings == null ? GenerationSettings.DEFAULTS : settings;
+        tools = tools == null ? List.of() : List.copyOf(tools);
+    }
+
+    /** A call that offers no tools: every task class but {@link TaskClass#AGENT_TOOL_STEP}. */
+    public NormalizedCompletionRequest(TaskClass taskClass, String modelKey, String providerModelId, String promptId,
+                                       Integer promptVersion, String resolvedPromptChecksum, List<Message> messages,
+                                       GenerationSettings settings) {
+        this(taskClass, modelKey, providerModelId, promptId, promptVersion, resolvedPromptChecksum, messages, settings,
+                List.of());
+    }
+
+    public boolean offersTools() {
+        return !tools.isEmpty();
     }
 
     @Override
     public String toString() {
         return "NormalizedCompletionRequest[taskClass=" + taskClass + ", modelKey=" + modelKey
                 + ", promptId=" + promptId + ", promptVersion=" + promptVersion
-                + ", messages=" + messages.size() + " redacted]";
+                + ", messages=" + messages.size() + " redacted, tools=" + tools.size() + "]";
     }
 }

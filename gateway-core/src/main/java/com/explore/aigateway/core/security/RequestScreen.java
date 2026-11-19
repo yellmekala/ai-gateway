@@ -60,7 +60,7 @@ public final class RequestScreen {
         for (int i = 0; i < messages.size(); i++) {
             Message m = messages.get(i);
             Masker.Masked result = masker.mask(contents.get(i));
-            masked.add(new Message(m.role(), result.text()));
+            masked.add(m.withContent(result.text()));
             result.counts().forEach((type, n) -> counts.merge(type, n, Integer::sum));
         }
         counts.forEach((type, n) -> audit.add(new SecurityAuditEntry(UUID.randomUUID(), tenantId, subject,

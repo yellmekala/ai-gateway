@@ -336,3 +336,44 @@ Four changes, each covered by `ConsumerPathHardeningIT` (10 cases), `RiskPolicyT
 4. The idempotency fingerprint is bound to the token subject. The same key and body from another subject in the same tenant gets 422 `IDEMPOTENCY_KEY_REUSED` with no pointer to the other call; the owner still replays. Keys stay unique per tenant.
 
 Remaining limits: a card written in words, other obfuscation, and no detection in names or addresses. Responses are not masked.
+
+## 14. Consumer section: tool calling through `/chat` (D1.3.1, ADR-24)
+
+Contract, shared with ops-agent: `platform/contracts/gateway/tool-calling.v1.md`. The gateway forwards the tools you
+offer and returns the model's tool calls. **It never runs a tool.** You run your own tools (read-only, RBAC-checked,
+audited on your side) and send the results back as `TOOL` turns in the next step.
+
+What a consumer sends, per step:
+
+- `POST /api/v1/chat`, `Authorization: Bearer <client-credentials JWT>` (audience `ai-gateway`, `tenant_id`, role
+  `GATEWAY_CONSUMER`; its `azp` or `client_id` is the client id the allow-list is keyed by), `Idempotency-Key:
+  <runId>:<step>`, `X-Agent-Run-Id: <runId>` (`[A-Za-z0-9._:-]{8,128}`).
+- Body: `taskClass: AGENT_TOOL_STEP`, `messages` (the whole conversation so far: SYSTEM, USER, then for each earlier
+  step the ASSISTANT turn with `toolCalls` exactly as returned and one `TOOL` turn per call with its `toolCallId`),
+  `tools` (1–16, same list every step), optional `settings`.
+- The tool names must be on your client's allow-list (`gateway.tools.clients`). For ops-agent:
+  `ops-agent-gateway: [queryPrometheus, searchLogs, readRunbook, checkHealth]` (its `@Tool` method names).
+
+What comes back: `finishReason` always; when it is `TOOL_CALLS`, `toolCalls [{id, name, arguments}]` (arguments is JSON
+text from the model: untrusted, validate before use), and `output` may be empty. `STOP` with `output` ends the loop.
+
+| You get | Meaning | What to do |
+|---|---|---|
+| 400 `INVALID_TOOLS` | a contract rule (names, sizes, schema, task class, `prompt` with tools, dangling `toolCallId`, missing `X-Agent-Run-Id`, tools on `/chat/stream`) | fix the request; no row, no key claimed |
+| 403 `TOOL_NOT_ALLOWED` | a tool name off your client's allow-list (`details.tools`), or no client id in the token | ask the operator to list it; no row |
+| 422 `RISK_BLOCKED` | a tool result (or other turn) scored over the tenant's block threshold | treat the tool output as hostile; one row, key released |
+| 422 `TOOLS_NOT_SUPPORTED` | no routable model declares tool calling | operator catalogue/routing fix; one row, key released |
+| 429 `AGENT_RUN_LIMIT` | the run used 12 steps or 40 000 tokens (`details.limit` STEPS/TOKENS) | stop the run, escalate to a person; no row |
+| 502 `PROVIDER_CONTRACT_FAILURE` | the model asked for a tool you did not offer, or a malformed tool answer | count it as a failed step |
+
+Guarantees the consumer can rely on: TOOL content is screened and masked like USER content (a card number in a log
+line is masked before the model sees it and makes the call `RESTRICTED`); agent steps never hit a cache; the ledger
+holds the run id, tool names offered and called and the call count, never arguments or results; metrics carry no tool
+name or run id. Not in v1: streaming, `tool_choice`, and an idempotent replay never returns the tool calls (it returns
+`finishReason` only), so after a lost response re-run the step under a new key.
+
+Evidence (stub provider, local, Testcontainers): `ToolCallingIT` (7: round trip with three ledger rows, cache bypass,
+403, eight 400 cases plus stream, injection in a tool result blocked, card in a tool result masked and routed
+`RESTRICTED`, 13th step 429), `ToolStepServiceTest` (6), `ConsumerContractIT.toolCallingShapes`,
+`PayloadLeakageIT.toolPayloadsDoNotLeak`, `OpenAiToolMappingTest` (4), `BedrockToolMappingTest` (5),
+`AgentRunStoreIT` (3). Bedrock and OpenAI tool calling were never run against the live services.

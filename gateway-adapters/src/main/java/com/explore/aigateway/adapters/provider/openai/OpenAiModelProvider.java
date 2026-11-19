@@ -6,6 +6,7 @@ import com.explore.aigateway.core.invocation.FinishReason;
 import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.NormalizedCompletionRequest;
+import com.explore.aigateway.core.invocation.ToolCall;
 import com.explore.aigateway.core.invocation.UsageReport;
 import com.explore.aigateway.core.invocation.UsageSource;
 import com.explore.aigateway.core.provider.Capability;
@@ -40,8 +41,9 @@ import java.util.Set;
  *       and a read timeout after the request was sent is a {@code ResourceAccessException}. Used as
  *       shipped, it would re-send exactly the calls ADR-12 says must never be re-sent;</li>
  *   <li>it logs the whole prompt at WARN when a response has no choices;</li>
- *   <li>it runs a tool-execution loop driven by the response. This gateway never offers tools, and
- *       calling the API directly makes that loop absent rather than merely unused.</li>
+ *   <li>it runs a tool-execution loop driven by the response. This gateway never runs a tool: since D1.3.1
+ *       (ADR-24) it forwards the caller's tools and returns the model's tool calls, and calling the API directly
+ *       keeps that loop absent rather than merely unused.</li>
  * </ul>
  * The adapter therefore owns three things: the HTTP client (JDK, explicit connect and read timeouts,
  * no retry anywhere beneath it), the error handler (status and error code only, never the body), and
@@ -88,14 +90,14 @@ public class OpenAiModelProvider implements ModelProvider {
 
     @Override
     public Set<Capability> capabilities(String modelKey) {
-        return EnumSet.of(Capability.CHAT, Capability.STREAMING);
+        return EnumSet.of(Capability.CHAT, Capability.STREAMING, Capability.TOOL_CALLING);
     }
 
     @Override
     public CompletionResult complete(NormalizedCompletionRequest request) {
         ChatCompletionRequest body = toProvider(request);
         ResponseEntity<ChatCompletion> entity = api.chatCompletionEntity(body);
-        return fromProvider(entity.getBody());
+        return fromProvider(entity.getBody(), request.offersTools());
     }
 
     @Override
@@ -164,9 +166,9 @@ public class OpenAiModelProvider implements ModelProvider {
                 stream ? ChatCompletionRequest.StreamOptions.INCLUDE_USAGE : null, // usage arrives in the last chunk
                 decimal(s.temperature()),
                 decimal(s.topP()),
-                null,                       // tools: never offered
-                null,                       // tool_choice
-                null,                       // parallel_tool_calls
+                tools(request),             // tools: the caller's, forwarded (D1.3.1); never run here
+                null,                       // tool_choice: the provider default, "auto" when tools are offered
+                null,                       // parallel_tool_calls: the provider default
                 null,                       // user
                 null,                       // reasoning_effort
                 null,                       // web_search_options
@@ -176,7 +178,12 @@ public class OpenAiModelProvider implements ModelProvider {
                 null);                      // extra_body
     }
 
+    /** A call that offered no tools: tool calls in the answer are a contract failure. */
     static CompletionResult fromProvider(ChatCompletion completion) {
+        return fromProvider(completion, false);
+    }
+
+    static CompletionResult fromProvider(ChatCompletion completion, boolean toolsOffered) {
         if (completion == null) {
             throw new ProviderResponseException("empty response body");
         }
@@ -190,11 +197,51 @@ public class OpenAiModelProvider implements ModelProvider {
         } catch (IllegalStateException nonText) {
             throw new ProviderResponseException("non-text content");
         }
+        List<ToolCall> calls = toolCalls(choice.message());
+        if (!calls.isEmpty() && !toolsOffered) {
+            throw new ProviderResponseException("tool calls without tools");
+        }
+        if (!calls.isEmpty()) {
+            // A tool-call answer may have no text. The finish reason is TOOL_CALLS whatever the provider labelled it:
+            // the caller branches on it, and calls without that label would be missed.
+            return new CompletionResult(text == null ? "" : text, FinishReason.TOOL_CALLS, usage(completion.usage()),
+                    completion.id(), ExecutionCertainty.EXECUTED, calls);
+        }
         if (text == null) {
             throw new ProviderResponseException("no text in the first choice");
         }
-        return new CompletionResult(text, finishReason(choice.finishReason()), usage(completion.usage()),
-                completion.id(), ExecutionCertainty.EXECUTED);
+        FinishReason reason = finishReason(choice.finishReason());
+        if (reason == FinishReason.TOOL_CALLS) {
+            throw new ProviderResponseException("tool_calls finish without tool calls");
+        }
+        return new CompletionResult(text, reason, usage(completion.usage()), completion.id(),
+                ExecutionCertainty.EXECUTED);
+    }
+
+    /** The caller's tools as OpenAI function tools; null when none, so the field is left out of the request. */
+    private static List<OpenAiApi.FunctionTool> tools(NormalizedCompletionRequest request) {
+        if (!request.offersTools()) {
+            return null;
+        }
+        return request.tools().stream()
+                .map(t -> new OpenAiApi.FunctionTool(new OpenAiApi.FunctionTool.Function(
+                        t.description().isEmpty() ? null : t.description(), t.name(), t.parametersJson())))
+                .toList();
+    }
+
+    private static List<ToolCall> toolCalls(ChatCompletionMessage message) {
+        if (message == null || message.toolCalls() == null || message.toolCalls().isEmpty()) {
+            return List.of();
+        }
+        List<ToolCall> calls = new java.util.ArrayList<>();
+        for (ChatCompletionMessage.ToolCall call : message.toolCalls()) {
+            if (call.id() == null || call.function() == null || call.function().name() == null) {
+                throw new ProviderResponseException("tool call without id or name");
+            }
+            calls.add(new ToolCall(call.id(), call.function().name(),
+                    call.function().arguments() == null ? "{}" : call.function().arguments()));
+        }
+        return calls;
     }
 
     private static UsageReport usage(OpenAiApi.Usage usage) {
@@ -215,17 +262,25 @@ public class OpenAiModelProvider implements ModelProvider {
             case STOP -> FinishReason.STOP;
             case LENGTH -> FinishReason.LENGTH;
             case CONTENT_FILTER -> FinishReason.CONTENT_FILTER;
+            case TOOL_CALLS -> FinishReason.TOOL_CALLS;
             default -> FinishReason.OTHER;
         };
     }
 
     private static ChatCompletionMessage message(Message m) {
-        Role role = switch (m.role()) {
-            case SYSTEM -> Role.SYSTEM;
-            case USER -> Role.USER;
-            case ASSISTANT -> Role.ASSISTANT;
+        return switch (m.role()) {
+            case SYSTEM -> new ChatCompletionMessage(m.content(), Role.SYSTEM);
+            case USER -> new ChatCompletionMessage(m.content(), Role.USER);
+            case ASSISTANT -> m.toolCalls().isEmpty()
+                    ? new ChatCompletionMessage(m.content(), Role.ASSISTANT)
+                    // An assistant turn that asked for tools: content may be empty, which the API wants as null.
+                    : new ChatCompletionMessage(m.content().isEmpty() ? null : m.content(), Role.ASSISTANT, null,
+                    null, m.toolCalls().stream().map(c -> new ChatCompletionMessage.ToolCall(c.id(), "function",
+                    new ChatCompletionMessage.ChatCompletionFunction(c.name(), c.arguments()))).toList(),
+                    null, null, null, null);
+            case TOOL -> new ChatCompletionMessage(m.content(), Role.TOOL, null, m.toolCallId(), null, null, null,
+                    null, null);
         };
-        return new ChatCompletionMessage(m.content(), role);
     }
 
     /** Settings are BigDecimal for stable fingerprints; the wire format wants a double, so convert here, at the edge. */

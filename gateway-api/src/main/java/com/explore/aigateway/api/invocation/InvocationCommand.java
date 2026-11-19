@@ -3,6 +3,7 @@ package com.explore.aigateway.api.invocation;
 import com.explore.aigateway.core.invocation.GenerationSettings;
 import com.explore.aigateway.core.invocation.Message;
 import com.explore.aigateway.core.invocation.TaskClass;
+import com.explore.aigateway.core.invocation.ToolDefinition;
 
 import java.util.List;
 import java.util.Map;
@@ -13,9 +14,13 @@ import java.util.Map;
  * Exactly one of {@code messages} or {@code prompt} is set. A prompt call names a registered prompt
  * and supplies variables; the messages and settings then come from the tenant's active version, so
  * the ledger can say which reviewed prompt was paid for.
+ * <p>
+ * D1.3.1 (ADR-24): {@code tools} are the tools an agent step offers (messages shape only, already validated), and
+ * {@code agentRunId} the caller's {@code X-Agent-Run-Id}, which groups steps for the run limits and the ledger.
+ * Both are empty or null for every other call.
  */
 public record InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings,
-                                PromptCall prompt) {
+                                PromptCall prompt, List<ToolDefinition> tools, String agentRunId) {
 
     /**
      * {@code pinnedVersion} and {@code evaluation} are set only by the evaluation runner, never from a request
@@ -44,6 +49,15 @@ public record InvocationCommand(TaskClass taskClass, List<Message> messages, Gen
             throw new IllegalArgumentException("exactly one of messages or prompt is required");
         }
         messages = messages == null ? List.of() : List.copyOf(messages);
+        tools = tools == null ? List.of() : List.copyOf(tools);
+        if (!tools.isEmpty() && prompt != null) {
+            throw new IllegalArgumentException("tools are offered with messages only");
+        }
+    }
+
+    public InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings,
+                             PromptCall prompt) {
+        this(taskClass, messages, settings, prompt, List.of(), null);
     }
 
     public InvocationCommand(TaskClass taskClass, List<Message> messages, GenerationSettings settings) {
@@ -59,9 +73,22 @@ public record InvocationCommand(TaskClass taskClass, List<Message> messages, Gen
         return new InvocationCommand(taskClass, null, null, new PromptCall(promptId, variables, version, true));
     }
 
+    /** The same call, grouped under an agent run (the caller's {@code X-Agent-Run-Id}). */
+    public InvocationCommand inRun(String runId) {
+        return new InvocationCommand(taskClass, prompt == null ? messages : null, settings, prompt, tools, runId);
+    }
+
+    public boolean offersTools() {
+        return !tools.isEmpty();
+    }
+
+    public List<String> toolNames() {
+        return tools.stream().map(ToolDefinition::name).toList();
+    }
+
     @Override
     public String toString() {
         return "InvocationCommand[taskClass=" + taskClass + ", messages=" + messages.size() + " redacted, prompt="
-                + prompt + "]";
+                + prompt + ", tools=" + toolNames() + ", agentRunId=" + agentRunId + "]";
     }
 }

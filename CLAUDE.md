@@ -61,7 +61,7 @@ Written in Phase 0, before any production code, deliberately.
 
 - **Advisors are a thin delegation layer.** They contain no policy. If an advisor grows a conditional, the policy has leaked out of `gateway-core` — move it back.
 - Do not use `QuestionAnswerAdvisor` or any RAG advisor. Retrieval is not this system's concern (ADR-1).
-- Do not enable tool/function calling. It is out of scope, and its absence is what keeps the injection-screening limitation honest.
+- Tool calling is allowed only as a pass-through for task class `AGENT_TOOL_STEP` (ADR-24, D1.3.1): the gateway forwards the caller's tool definitions and returns the model's tool calls, and it **never executes a tool**. Tools are allowed only per client allow-list, each agent run has step and token limits, streaming takes no tools, and the ledger stores tool names only. No agent logic inside the gateway: planning, tool execution and loops live in the caller (`ops-agent`).
 - Do not auto-configure `ChatClient` beans per provider. Provider selection is a request-time routing decision from the catalogue.
 - **Never add `spring-boot-starter-webflux`.** MVC + `SseEmitter` only.
 
@@ -108,7 +108,7 @@ Written in Phase 0, before any production code, deliberately.
 - Phase 8 (built): outbox relay, Kafka, `usage-aggregator`, SQL rollups, DLQ.
 - Phase 9 (built): `gateway-console`, ledger explorer endpoint, console live feed.
 - Phase 10 (built): bounded-label metrics from the committed ledger row, OTel traces, ECS JSON logs, Grafana, alert rules with owners, Alertmanager to a mail-capture container, `deploy/compose.yaml` profiles, `demo/run_faults.sh`. **Never a tenant, request id or cost as a metric; never text in a span.** `MetricCardinalityTest` and `TracePrivacyIT` are release-blocking.
-- Phase 11 (built offline): Bedrock adapter (SDK retry off; a post-send timeout is still never retried), ledger export to object storage (text-free, tenant-prefixed, `ExportTenantIsolationIT` release-blocking), distroless images, Terraform that is planned and never applied from here, consumer stand-in in `examples/`. **No agent or tool calling here:** the incident agent is the separate `ops-agent` repository (ADR-18).
+- Phase 11 (built offline): Bedrock adapter (SDK retry off; a post-send timeout is still never retried), ledger export to object storage (text-free, tenant-prefixed, `ExportTenantIsolationIT` release-blocking), distroless images, Terraform that is planned and never applied from here, consumer stand-in in `examples/`. **No agent logic here, and no tool execution** (tool-call pass-through for `AGENT_TOOL_STEP` was added later, ADR-24, D1.3.1): the incident agent is the separate `ops-agent` repository (ADR-18).
 - Phase 13.2 (built): data-sensitivity routing (ADR-20). The level comes from the detectors' counts and a tenant minimum (raise only); a model receives only levels up to its `max_sensitivity`, **including on failover**, and the level is part of both cache keys. RESTRICTED never touches the semantic cache. No cleared model means `SENSITIVITY_BLOCKED` (422), never a downgrade. The ledger, event and one metric label carry the level, never what was detected. `RestrictedNeverReachesPublicModelIT` is release-blocking. Do not add a level-less router overload, and do not make `stub-private` fallback-eligible.
 - Phase 13.5 (built): `RateLimiterPort` in core; the per-replica bucket is the default, `gateway.rate-limit.mode: SHARED` uses one Lua script on the **cache** Redis and falls back to the local bucket, counted, when Redis does not answer (ADR-21). Never move it to the budget Redis and never make it fail closed.
 - Phase 14.1 (built against the stub, calibrated live once): model-graded scoring is **advisory only** (ADR-22). It lives in `eval_judge_score`, never in `eval_run`; nothing on the promotion path (API `prompt`, core `prompt`, JDBC prompt store) may name the judge. `JudgeIsolationTest` and the two blocking cases in `JudgeScoringIT` are release-blocking. Judge calls go through `InvocationService` (governed and ledgered); the record holds integer scores and reason codes, never text. Off unless `gateway.eval.judge.enabled`. A replied score is parsed strictly or not scored, never guessed.
@@ -143,8 +143,8 @@ If you find yourself writing a claim that sounds impressive, check it against
 ## Proposed additions (read before suggesting work)
 
 `IMPLEMENTATION_PLAN.md` lists PROPOSED items (3.8, 10.8, 11.9–11.12, Phase 12). They land only in
-their phase. The incident agent is an **external repository** (ADR-18): no agent, tool-calling or
-fifth module here. Ledger export (ADR-19) is read-only and text-free. Mocks first; use real
+their phase. The incident agent is an **external repository** (ADR-18): no agent logic, tool execution or
+fifth module here. Tool-call pass-through for `AGENT_TOOL_STEP` only (ADR-24, D1.3.1): forward tool definitions, return tool calls, never run a tool. Ledger export (ADR-19) is read-only and text-free. Mocks first; use real
 credentials only with explicit go-ahead; never put keys in the repo, logs or chat.
 
 ---

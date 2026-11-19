@@ -153,6 +153,7 @@ Each row says what exists and what does not. Details: `docs/IMPLEMENTATION_PLAN.
 | Helm chart: reference manifests, verified on kind (not HA), `deploy/helm/ai-gateway` | 13.4 |
 | Shared rate limiter as an option (ADR-21); built, `gateway.rate-limit.mode: SHARED` | 13.5 |
 | README restructure for reviewers | 13.6, built |
+| Tool calling through `/chat` (ADR-24): forwards the caller's tools, returns the model's tool calls, **never runs a tool**; per-client tool allow-list, per-run step and token limits, TOOL turns screened and masked, no cache, ledger keeps run id and tool names only | D1.3.1 | built against the stub; OpenAI and Bedrock mappings unit-tested, never run live; no streaming of tool calls |
 
 Mocks first; real credentials last and only with explicit go-ahead. Phase 13 needed neither and is built.
 
@@ -186,7 +187,7 @@ row counts and run with virtual threads on and off. A Helm chart maps the existi
 drains streams on shutdown and limits egress to the dependencies and the provider allow-list.
 ## Test evidence
 
-Last full run 2026-11-18: `./mvnw -B -ntp verify` is green: **482 unit and 386 integration tests run, 4 skipped** (they need a key), plus 18 Vitest
+Last full run 2026-11-19: `./mvnw -B -ntp verify` is green: **514 unit and 398 integration tests run, 4 skipped** (they need a key), plus 18 Vitest
 specs and 7 Playwright specs. Stub provider only, no spend. Per-feature detail, expected output and failure modes:
 [docs/testing/FEATURE_TESTING_GUIDE.md](docs/testing/FEATURE_TESTING_GUIDE.md).
 
@@ -211,7 +212,10 @@ specs and 7 Playwright specs. Stub provider only, no spend. Per-feature detail, 
 | Security auditor role, console OIDC login (D1.2.3) | `AuditorAccessIT` (5), `ConsoleOidcLoginIT` (3, real Keycloak 26.3) | `-pl gateway-api -am verify -Dit.test=AuditorAccessIT+ConsoleOidcLoginIT` | 8 of 8, 2026-11-18 | CI `verify` |
 | Review queue for high-risk prompts (D1.2.4) | `ReviewQueueIT` (5), `ReviewPolicyTest` | `-Dit.test=ReviewQueueIT` | 5 of 5, 2026-11-18 | CI `verify` |
 | Drift vs frozen baseline (D1.2.4) | `EvalDriftIT` (3), `DriftCheckTest`, `DriftBaselineFileTest`, promtool `GatewayEvalDrift*` | `-Dit.test=EvalDriftIT`; CI job `telemetry` | 3 of 3, promtool SUCCESS, 2026-11-18 | CI `verify`, `telemetry` |
+| Tool calling through `/chat` (D1.3.1) | `ToolCallingIT` (7), `ToolStepServiceTest` (6), `AgentRunStoreIT` (3), `OpenAiToolMappingTest` (4), `BedrockToolMappingTest` (5), `PayloadLeakageIT.toolPayloadsDoNotLeak`, `ConsumerContractIT.toolCallingShapes` | `-pl gateway-api -am verify -Dit.test=ToolCallingIT` | green, 2026-11-19 (stub; no live provider) | CI `verify` |
 | Helm, Terraform, load test | `helm lint`, `kubeconform`, `terraform plan` offline; Gatling | CI; `perf/run.sh` | green; load figures in `docs/evidence/LOAD_TEST.md` | CI, local |
+
+The end-to-end proof for tool calling will be at `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`.
 
 Not tested live: Bedrock, Terraform `apply`, real SMTP, live S3. They wait on credentials.
 
@@ -222,7 +226,7 @@ Read this before quoting anything from this repository.
 | Not claimed | Actually true |
 |---|---|
 | DLP | Pattern-based detection and masking of structured identifiers. Free-form disclosure passes through |
-| Prompt injection prevention | Risk signalling. Containment comes from the model having no tools and no authority here |
+| Prompt injection prevention | Risk signalling, on USER and TOOL turns alike. Containment comes from the gateway running nothing: it forwards a caller's tools and returns tool calls (ADR-24), and executing them is the caller's decision on its own read-only, audited tools |
 | Atomic budget reservation | Recoverable dual write — Postgres authoritative, Redis projected, reconciler repairs (ADR-16) |
 | Each event delivered once | At-least-once; consumers deduplicate by event id |
 | Output quality evaluation | Deterministic property assertions with pinned settings, gating promotion. No baseline comparison, no drift handling, no human labelling — a future phase, see "What evaluation does not cover" |
