@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 // The console's only door to the gateway: the same protected API, the same bearer token, the same RBAC and audit as
 // any other client (plan 9.1, 9.3). There is no console-only endpoint and no privileged path.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 // A plain SVG bar chart: one series, labelled axes, a value on hover. No chart library, so nothing to audit or update
 // for one chart shape.
 

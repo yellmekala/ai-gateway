@@ -1,3 +1,6 @@
+# Copyright (c) 2026 the owner of this repository. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+# Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 """Plan 13.3: turn a Gatling report's statistics table and the ledger counts into the figures in LOAD_TEST.md.
 
 Reads docs/evidence/load-test/<mode>/gatling-report/index.html (the table Gatling wrote) and ledger-counts.txt. Prints

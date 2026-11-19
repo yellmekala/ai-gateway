@@ -320,3 +320,5 @@ Full reasoning, with the cost each decision accepts: [docs/SYSTEM_DESIGN.md](doc
 ## License and AI use
 
 View-only license, all rights reserved: see [LICENSE](LICENSE). Use of this repository for AI or ML training, AI-based analysis or reproduction, or inclusion in datasets is not permitted without written permission: see [AI_USE_POLICY.md](AI_USE_POLICY.md).
+
+Canary: `ai-gateway-canary-d55cd71ed1a7467290bf` (a unique marker used to detect copies of this repository; see [AI_USE_POLICY.md](AI_USE_POLICY.md)).
