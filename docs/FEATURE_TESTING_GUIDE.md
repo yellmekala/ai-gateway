@@ -2291,7 +2291,7 @@ metrics and eight tables), `AgentRunStoreIT` (3, real Postgres: 20 concurrent st
 `ToolRoutingTest` (4), `ToolCallingContractTest` (5), `ToolGovernanceTest` (4), `OpenAiToolMappingTest` (4),
 `BedrockToolMappingTest` (5), `StubToolScriptTest` (2).
 
-**Honest scope.** Stub provider only. The OpenAI and Bedrock mappings are unit-tested on recorded shapes and were never
+**Honest scope.** Stub provider in the automated tests. The OpenAI mapping was run live once (2026-11-19, `gpt-4o-mini`, 2 steps, 3 tool calls, USD 0.000392; `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`). The Bedrock mapping is tested against a local fake of Converse (`BedrockToolCallingIT`, `BedrockToolCallingGatewayIT`, written from the API reference, not recorded) and was never
 run against the live services. No streaming of tool calls, no `tool_choice`, text tool results only. A replay returns
 the original `finishReason` but not the tool calls. Injection screening of tool results is risk signalling with the
 same blind spots as for user text.

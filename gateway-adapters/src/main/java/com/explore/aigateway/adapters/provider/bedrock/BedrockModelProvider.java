@@ -72,8 +72,9 @@ import java.util.Set;
  * <b>Tool calling (D1.3.1, ADR-24).</b> The caller's tools go in Converse's {@code toolConfig}; an assistant turn's
  * tool calls become {@code toolUse} blocks and each TOOL turn a {@code toolResult} block in a user turn (consecutive
  * results share one user turn, as Converse requires). A {@code tool_use} stop comes back as tool calls. JSON travels
- * as the SDK's {@code Document}; the conversion is here, at the edge. Never run against Bedrock from this repository
- * (unit tests only), and a tool is never run here.
+ * as the SDK's {@code Document}; the conversion is here, at the edge. Tests run against a local fake of Converse only
+ * ({@code BedrockToolCallingIT}); {@code docs/runbooks/bedrock-tool-calling-live.md} is the pending real-AWS run. A tool is
+ * never run here.
  * <p>
  * There is no key in this class. Credentials come from the AWS default chain (task role in the reference deployment).
  */
@@ -111,13 +112,26 @@ public class BedrockModelProvider implements ModelProvider {
         return ProviderId.BEDROCK;
     }
 
+    /**
+     * Catalogue keys of the Bedrock models that document Converse tool use. Routing decides from the catalogue row
+     * (V14 declares {@code TOOL_CALLING} per model); this set keeps the adapter's own answer in step with it, so a
+     * Bedrock model added to the catalogue without tool support is never advertised, and never sent, a tool step.
+     * Add a key here and in a migration together, after checking the model's Converse tool-use support.
+     */
+    static final Set<String> TOOL_CAPABLE_MODEL_KEYS = Set.of("bedrock-nova-micro");
+
     @Override
     public Set<Capability> capabilities(String modelKey) {
-        return EnumSet.of(Capability.CHAT, Capability.TOOL_CALLING);
+        return TOOL_CAPABLE_MODEL_KEYS.contains(modelKey) ? EnumSet.of(Capability.CHAT, Capability.TOOL_CALLING)
+                : EnumSet.of(Capability.CHAT);
     }
 
     @Override
     public CompletionResult complete(NormalizedCompletionRequest request) {
+        if (request.offersTools() && !capabilities(request.modelKey()).contains(Capability.TOOL_CALLING)) {
+            // Defence in depth behind routing: nothing is sent to a model that is not known to take tools.
+            throw new BedrockRequestNotExpressibleException("model " + request.modelKey() + " does not take tools");
+        }
         return fromProvider(client.converse(toProvider(request)), request.offersTools());
     }
 

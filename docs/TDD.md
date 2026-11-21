@@ -4,10 +4,11 @@
 
 | Field | Value |
 |---|---|
-| Document | TDD — version 3 (canonical) |
+| Document | TDD — version 3 (canonical), revision 2026-11-19 |
 | Supersedes | All earlier TDD drafts and `AI_GATEWAY_PROJECT_BRIEF.md` §4 |
 | Companion docs | `BRD.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `SYSTEM_DESIGN.md` |
 | Status | Design baseline, written before implementation. Built so far (see `PHASE_TRACKER.md`): Phases 0–13 committed (Phase 11 offline; Phase 12 in the `ops-agent` repository); Phase 14 committed (`8bf83df` and `2670535`, both CI green; `2670535` passed only on re-run, see the flaky outbox test in `PHASE_TRACKER.md`) (2026-11-14) |
+| Revision | 2026-11-19: added section 15.16 (tool calling, V14 data model, API contract, error codes, limits, security, observability; Bedrock tool calling against a fake endpoint, live AWS run **pending**), `AGENT_TOOL_STEP`, `MessageRole` and `FinishReason` in 3.3, ledger tool columns and `agent_run_usage` in 3.2, two rows in sections 9 and 12, and corrected 15.6 (the agent's tool steps now pass through the gateway). Test counts: 514 unit and 408 integration by the 2026-11-19 reports, 5 skipped (the README said 407; to be confirmed by one fresh full run). |
 
 ---
 
@@ -125,12 +126,16 @@ record Cost(BigDecimal amountUsd, String pricingVersion) {}
 | `model_descriptor` / `price_entry` | Capability catalogue and versioned pricing | Pricing carries `pricingVersion`, region, `effectiveFrom` |
 | `semantic_cache_entry` | Opt-in semantic cache | Encrypted, minimised. Tenant filter **inside** the pgvector query |
 | `outbox_event` | Event publication | Written in the ledger transaction; deleted only after a durable publish marker plus replay window |
+| `invocation_ledger` tool columns (V14) | Evidence of an agent step without its payload | `agent_run_id`, `tools_offered`, `tools_offered_count`, `tools_called`, `tool_calls_count`, `finish_reason`, all nullable, written once with the row. Names are comma-joined, sorted, distinct identifiers matching `[A-Za-z0-9_-]{1,64}` (at most 16, so at most 1040 characters); the run id matches `[A-Za-z0-9._:-]{8,128}`; CHECK constraints refuse anything else, so free text cannot reach them. **Never arguments, results, schemas or descriptions.** Partial index `(tenant_id, agent_run_id, created_at)` |
+| `agent_run_usage` (V14) | Per-run counters for the step and token limits | `(tenant_id, agent_run_id)` primary key, `steps`, `tokens` (both CHECK >= 0), timestamps. One conditional upsert admits a step; tokens are added in the ledger row's transaction. Counters only, no text. Postgres decides, like the budget (ADR-11) |
 
 ### 3.3 Enumerations
 
 ```
 Capability        CHAT, JSON_SCHEMA_OUTPUT, TOOL_CALLING, STREAMING, LONG_CONTEXT, EMBEDDING
-TaskClass         SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING
+TaskClass         SUMMARY, EXTRACTION, REASONING, CLASSIFICATION, EMBEDDING, AGENT_TOOL_STEP (D1.3.1)
+MessageRole       SYSTEM, USER, ASSISTANT, TOOL (D1.3.1)
+FinishReason      STOP, LENGTH, CONTENT_FILTER, TOOL_CALLS, OTHER (D1.3.1)
 InvocationStatus  OK, FALLBACK_OK, CACHE_HIT_EXACT, CACHE_HIT_SEMANTIC, IDEMPOTENT_REPLAY,
                   BUDGET_BLOCKED, RISK_BLOCKED, NOT_SENT, RETRYABLE_FAILURE,
                   PROVIDER_CONTRACT_FAILURE, UNKNOWN_OUTCOME, PARTIAL_STREAM,
@@ -273,6 +278,8 @@ unsafe content; retry only where pre-send safe or the provider supports idempote
 | Secrets | Environment or secret manager only; documented rotation; never in source, config or image |
 | Payloads | No prompt or response in logs or traces. Debug capture requires synthetic data, a feature flag, encryption, short retention, access audit, and **startup failure outside approved environments** |
 | Supply chain | Pinned dependencies, SBOM, image scanning, documented vulnerability triage (scanner output is triaged, not treated as truth), signed images and provenance for cloud |
+| Tool calling (D1.3.1, ADR-24) | The gateway forwards tools and returns tool calls and **executes nothing**. Tool names are checked against a per-client allow-list keyed by `azp` (else `client_id`), deny by default (`403 TOOL_NOT_ALLOWED`; `gateway.tools.clients`). `TOOL` turns are screened for injection and masked like `USER` turns before routing, cache keys or the provider see them. Agent steps never read or write a cache. Per-run limits (default 12 steps, 40 000 tokens) bound a loop. A model calling a tool that was not offered is a provider contract failure; the call is not handed to the caller |
+| Source provenance | View-only proprietary `LICENSE`, `AI_USE_POLICY.md`, copyright, SPDX and canary headers on source files. Terms and copy detection only, not a technical control |
 
 **Named honestly.** Masking is pattern-based detection, not DLP. Injection screening produces an
 allow / annotate / block decision and is risk signalling, not containment — tool execution is out of
@@ -374,6 +381,7 @@ loss does.
 | Console | Vitest for the API client, session, SSE parser and reconcile state (CI job `console`); API-level `ConsoleReconnectIT`, `InvocationExplorerIT`, `CorsIT`; Playwright golden path against a running gateway (local) |
 | Operational | Load and fault tests before any scalability claim; verify trace/log redaction and metric cardinality limits |
 | Telemetry (Phase 10) | `MetricCardinalityTest`, `MetricCardinalityIT`, `MetricLedgerAgreementIT`, `PrometheusEndpointIT`, `BudgetMetricsTest`, `InvocationTraceIT`, `TracePrivacyIT`, `LogFormatTest`, `AggregatorPrometheusIT`; `promtool test rules` (CI job `telemetry`); `demo/run_faults.sh` against the running stack (local) |
+| Tool calling (D1.3.1, GW-2) | `ToolCallingIT` 7, `AgentRunStoreIT` 3 (real Postgres), `ToolStepServiceTest` 6, `ToolRoutingTest` 4, `ToolCallingContractTest` 5, `ToolGovernanceTest` 4, `OpenAiToolMappingTest` 4, `BedrockToolMappingTest` 5, `StubToolScriptTest` 2, `PayloadLeakageIT.toolPayloadsDoNotLeak`, `ConsumerContractIT.toolCallingShapes`; Bedrock through a fake Converse endpoint: `BedrockToolCallingIT` 6, `BedrockToolCallingGatewayIT` 3, `BedrockToolCallingLiveIT` (skipped unless `GATEWAY_BEDROCK_LIVE=true`; real-AWS run **pending**). Fixtures are written from the provider references, not recorded; one live OpenAI run (2026-11-19, USD 0.000392) is the only real-provider evidence |
 
 **Release-blocking:** cross-tenant isolation · ledger completeness on every status · idempotency
 prevents double execution · `UNKNOWN_OUTCOME` never retried · budget fails closed and rejects ·
@@ -454,9 +462,9 @@ MinIO. Cross-tenant negative test is release-blocking.
 **15.6 ops-agent contract (Phase 12, separate repository, ADR-18).** Inputs: Alertmanager webhook.
 Tools: read-only `queryPrometheus`, `searchLogs`, `readRunbook`, `checkHealth`. Guardrails: step,
 token and time limits; every tool call audited without payload text; tool results treated as
-untrusted model input. The tool-calling loop talks to its model provider directly because the
-gateway does not carry tool calls; non-tool steps such as the email summary may route through the
-gateway and appear in its ledger.
+untrusted model input. Since ADR-24 (D1.3.1, section 15.16) the tool-calling steps pass through the gateway as
+`AGENT_TOOL_STEP` calls with a per-client allow-list and per-run limits, so they appear in its ledger; the gateway
+forwards the tools and returns tool calls, and the tools run in `ops-agent` only.
 
 **15.7 Credential order.** Mocks first; real credentials last and only with explicit go-ahead:
 OpenAI key, then SMTP, then AWS. See `IMPLEMENTATION_PLAN.md`.
@@ -612,3 +620,67 @@ with access to that bucket, its log group and image pull only), `infra/sagemaker
 (sentence-transformers, MultipleNegativesRankingLoss on query/positive pairs), `scripts/sagemaker_finetune.sh` (dry
 run unless `CONFIRM_SPEND=yes`; refuses without a corpus) and `scripts/embedding_eval.sh`. Adopting a fine-tuned
 model is a separate change (vector width, see ADR-23).
+
+---
+
+## 15.16 Tool calling through the gateway (D1.3.1, ADR-24; built against the stub, one live OpenAI run) and on Bedrock (GW-2, built against a fake endpoint, live pending)
+
+**Contract.** The wire contract is `platform/contracts/gateway/tool-calling.v1.md` (platform repository) with schemas
+under `docs/integration/schemas/`; `ConsumerContractIT.toolCallingShapes` validates real responses against them.
+
+**API.**
+
+| Part | Shape |
+|---|---|
+| Request | `POST /api/v1/chat`, `taskClass: AGENT_TOOL_STEP`, headers `Idempotency-Key` (8 to 128) and `X-Agent-Run-Id` (`[A-Za-z0-9._:-]{8,128}`), body `messages` (not a registered prompt) and `tools`: 1 to 16 items of `{name, description?, parameters}`; `name` matches `[A-Za-z0-9_-]{1,64}` and is unique in the request; `description` at most 1024 characters; `parameters` a JSON Schema object with `"type": "object"` of at most 8 KiB |
+| Messages | `ASSISTANT` turns may carry `toolCalls` (1 to 16 of `{id, name, arguments}`, arguments at most 16 KiB of well-formed JSON text, `id` at most 64 characters); a `TOOL` turn needs `toolCallId` (answering a call in an earlier `ASSISTANT` turn) and `content`; `toolCalls`, `toolCallId` and `TOOL` are refused on any other task class |
+| Response | the usual fields plus `finishReason` (always present: `STOP`, `LENGTH`, `CONTENT_FILTER`, `TOOL_CALLS`, `OTHER`) and, only with `TOOL_CALLS`, `toolCalls` `[{id, name, arguments}]`; `output` may be empty |
+| Streaming | not offered: `/chat/stream` answers `400 INVALID_TOOLS` |
+| Replay | a replayed key returns `IDEMPOTENT_REPLAY` with the original `finishReason` and **no** `toolCalls` (never kept); a replay is not a new step |
+
+**Error codes.**
+
+| Code | Status | When |
+|---|---|---|
+| `INVALID_TOOLS` | 400 | any rule above; the message names the rule and position, never a submitted value; checked in the controller before the idempotency key is claimed, so no row is written |
+| `INVALID_REQUEST` | 400 | header validation, for example a run id shorter than 8 characters |
+| `TOOL_NOT_ALLOWED` | 403 | an offered name is not on the client's allow-list (details list the names, never schemas); before the claim, no row |
+| `AGENT_RUN_LIMIT` | 429 | the run has used its steps or its token budget; details give the limit and counts; before the claim, no row. A retry of an already admitted step is a replay or a conflict, not a new step |
+| `TOOLS_NOT_SUPPORTED` | 422 | no eligible model carries `TOOL_CALLING`; nothing sent; ledger row `PROVIDER_CONTRACT_FAILURE`; key released |
+| `RISK_BLOCKED` | 422 | the tenant's risk policy blocks injection-style text in a `TOOL` turn; one ledger row and an `INJECTION` audit row |
+| `SENSITIVITY_BLOCKED` | 422 | restricted data in a tool result and no cleared model could send (13.2 rules apply to `TOOL` turns) |
+| `PROVIDER_CONTRACT_FAILURE` | 502 | the model asked for a tool that was not offered, or a malformed `toolUse`; charged where usage was reported, never retried |
+
+**Data model.** V14 (section 3.2): ledger columns `agent_run_id`, `tools_offered(_count)`, `tools_called`,
+`tool_calls_count`, `finish_reason`; table `agent_run_usage`; `TOOL_CALLING` added to the seeded models' capabilities
+(`stub-echo`, `stub-echo-b`, `stub-private`, `openai-gpt-4o-mini`, `bedrock-nova-micro`). Capabilities change by migration,
+never by endpoint.
+
+**Limits.** Defaults 12 steps and 40 000 tokens per run (`gateway.tools.max-steps-per-run` 1 to 1000,
+`gateway.tools.max-tokens-per-run`), allow-list `gateway.tools.clients` (a map from client id to at most 64 tool names;
+the shipped default lists the four read-only ops-agent tools for `ops-agent-gateway`). The token limit is checked before a
+step, so the step that crosses it completes.
+
+**Routing.** `routeForTools` filters the catalogue to models with `TOOL_CALLING`, then applies the sensitivity and budget
+rules as for any call; the semantic cache prohibits the task class in code.
+
+**Provider mapping.** OpenAI: `tools` and `tool_calls` (`OpenAiToolMappingTest`). Bedrock Converse: `toolConfig`, assistant
+`toolUse` blocks and `toolResult` blocks in a user turn (consecutive results share one user turn); `tool_use` stops become
+tool calls; JSON travels as the SDK's `Document`, converted at the edge. `BedrockModelProvider.TOOL_CAPABLE_MODEL_KEYS`
+(today `bedrock-nova-micro`) keeps the adapter's capability answer in step with the catalogue; a tool step to any other
+Bedrock model is refused before sending (`BedrockRequestNotExpressibleException`). A `malformed_tool_use` stop, a `tool_use`
+stop without a block, or a block without a name is a `PROVIDER_CONTRACT_FAILURE`; SDK retry stays off.
+
+**Security.** See section 9 and ADR-24: allow-list by client, injection screening and masking of `TOOL` turns, no payload at
+rest, no cache, per-run limits. Risk signalling, not prevention; the containment is that the gateway runs nothing.
+
+**Observability.** One ledger row per step. Counter `gateway.agent.tool_calls` (labels `model` and `outcome` only) counts the
+calls the model asked for; no metric, span attribute or log line carries a tool name, argument, result or run id
+(`PayloadLeakageIT.toolPayloadsDoNotLeak`, `MetricCardinalityTest`). A refusal before the claim logs the limit and counts,
+not the run id.
+
+**Not built.** Streaming of tool calls, `tool_choice`, non-text tool results, a gateway-side tool or MCP runner.
+
+**Status of the evidence.** Stub tests and one live `gpt-4o-mini` run (guide T19, T21); Bedrock against a local fake of Converse
+whose fixtures are written from the API reference, not recorded (guide T20). **Pending: live Bedrock run**
+(`docs/runbooks/bedrock-tool-calling-live.md`); CI run id for the Bedrock tool tests: pending push.
