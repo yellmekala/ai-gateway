@@ -41,7 +41,7 @@ flowchart LR
 9. A React console, metrics, traces, dashboards and alert rules read the same ledger; the live feed is a hint, never the record.
 10. Reference manifests (Helm, verified on kind), Terraform (planned, never applied from here) and a measured load test on the stub.
 
-**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13 (13.1–13.6) built and committed. Phase 14 is built and committed: advisory model grading (14.1, calibrated once live on 8 hand-scored items) and an embedding retrieval harness with a SageMaker fine-tune plan, harness only (14.2). Not yet done: any fine-tune (14.2, no real corpus), live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
+**Status.** Phases 1–10 built, committed and tagged; Phase 11 built offline; Phase 12 (`ops-agent`) lives in its own repository; Phase 13 (13.1–13.6) built and committed. Phase 14 is built and committed: advisory model grading (14.1, calibrated once live on 8 hand-scored items) and an embedding retrieval harness with a SageMaker fine-tune plan, harness only (14.2). Not yet done: any fine-tune (14.2, no real corpus), live Bedrock figures (11.9), any Terraform `apply` (11.10–11.11) and real SMTP delivery (10.8's last step), all waiting on credentials. Since 2026-11-15: tool calling through `/chat` (D1.3.1, ADR-24) is built, committed and merged (PR #1), with one live `gpt-4o-mini` run (USD 0.000392); Bedrock tool calling (GW-2) is built and tested against a fake Converse endpoint on the working tree, uncommitted, with the live AWS run pending; the repository is under a view-only license (`LICENSE`, `AI_USE_POLICY.md`). Per-phase detail, counts and spend: [`docs/PHASE_TRACKER.md`](docs/PHASE_TRACKER.md). Until a phase is tagged, treat its capabilities as designed, not built.
 
 ### Design decisions to ask me about
 
@@ -70,7 +70,7 @@ flowchart LR
 
 ## Documentation
 
-`docs/SYSTEM_DESIGN.md` is the one to read first — twenty-three ADRs (ADR-1 to ADR-23), each with the cost it accepts.
+`docs/SYSTEM_DESIGN.md` is the one to read first — twenty-four ADRs (ADR-1 to ADR-24), each with the cost it accepts.
 
 | | |
 |---|---|
@@ -187,8 +187,8 @@ row counts and run with virtual threads on and off. A Helm chart maps the existi
 drains streams on shutdown and limits egress to the dependencies and the provider allow-list.
 ## Test evidence
 
-Last full run 2026-11-19: `./mvnw -B -ntp verify` is green: **514 unit and 398 integration tests run, 4 skipped** (they need a key), plus 18 Vitest
-specs and 7 Playwright specs. Stub provider only, no spend. Per-feature detail, expected output and failure modes:
+Test reports of 2026-11-19 (summed from the surefire and failsafe XML reports): **514 unit and 408 integration tests, 5 skipped** (they need a key or live AWS; GW-2 added 9 Bedrock tool ITs against a fake Converse plus 1 skipped live IT; an earlier line of this README said 407, the difference being whether the skipped live IT is counted, **to be confirmed by one fresh full run**), 0 failed, plus 18 Vitest
+specs (18 of 18 and the build OK after the source headers) and 7 Playwright specs (last run 2026-11-18). Stub provider only, no spend. CI has not yet run the working-tree changes (the Bedrock tool ITs): CI run id pending push. Per-feature detail, expected output and failure modes:
 [docs/testing/FEATURE_TESTING_GUIDE.md](docs/testing/FEATURE_TESTING_GUIDE.md).
 
 | Feature | Tests | How to run | Last result | Where |
@@ -214,10 +214,136 @@ specs and 7 Playwright specs. Stub provider only, no spend. Per-feature detail, 
 | Drift vs frozen baseline (D1.2.4) | `EvalDriftIT` (3), `DriftCheckTest`, `DriftBaselineFileTest`, promtool `GatewayEvalDrift*` | `-Dit.test=EvalDriftIT`; CI job `telemetry` | 3 of 3, promtool SUCCESS, 2026-11-18 | CI `verify`, `telemetry` |
 | Tool calling through `/chat` (D1.3.1) | `ToolCallingIT` (7), `ToolStepServiceTest` (6), `AgentRunStoreIT` (3), `OpenAiToolMappingTest` (4), `BedrockToolMappingTest` (5), `PayloadLeakageIT.toolPayloadsDoNotLeak`, `ConsumerContractIT.toolCallingShapes` | `-pl gateway-api -am verify -Dit.test=ToolCallingIT` | green, 2026-11-19 (stub; no live provider) | CI `verify` |
 | Helm, Terraform, load test | `helm lint`, `kubeconform`, `terraform plan` offline; Gatling | CI; `perf/run.sh` | green; load figures in `docs/evidence/LOAD_TEST.md` | CI, local |
+| Tool calling, live and end to end (D1.3.1) | gateway plus ops-agent in gateway mode, real Keycloak, stub then `gpt-4o-mini` | `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md` | stub run PASS; one live run, 2 steps, 3 tool calls, USD 0.000392, 2026-11-19 | local, one run |
+| Sensitivity routing, end to end (13.2) | `SensitivityRoutingIT`, `SensitivityRoutingTest`, `SensitivityClassifierTest`, `SensitivityCacheKeyTest` | default build; capture in `docs/evidence/phase13/sensitivity-routing.md` | green; capture: restricted call routed to `stub-private`, 422 `SENSITIVITY_BLOCKED` when it could not send, 2026-11-13 | CI `verify`, local capture |
+| Time to first token, stream duration (13.1) | `StreamTimingIT` | default build; `docs/evidence/phase13/stream-timing.md` | green; stub timings only, no latency claim | CI `verify`, local capture |
+| Shared rate limiter (13.5, ADR-21) | `RateLimitIT`, `TenantRateLimiterTest` | default build; `docs/evidence/phase13/shared-rate-limit.txt` | green; three replicas: 10 x 200 and 20 x 429 in shared mode, local fallback when Redis is stopped (fallback counter rose), 2026-11-13 | CI `verify`, local capture |
+| Ledger export, no text (11.12, ADR-19) | `ExportIT`, `ExportTenantIsolationIT`, `LedgerExportPolicyTest` | default build; `docs/evidence/phase11/ledger-export.md` | green; capture against an S3 mock: the marker text was found 0 times in the object | CI `verify`, local capture (S3 mock only) |
+| Cross-provider comparison harness (11.9) | `ComparisonHarnessIT`, `ComparisonReportTest`; `BedrockComparisonIT` and `OpenAiComparisonIT` are opt-in | default build | harness green against a fake endpoint; **pending: live Bedrock figures (needs AWS credentials)** | CI `verify` |
+| Bedrock adapter | `BedrockContractIT`, `BedrockGatewayIT`, `BedrockToolMappingTest` against `FakeBedrockServer` | default build | green on a fake server; **pending: live Bedrock (needs AWS credentials)** | CI `verify` |
+| Live model run (3.8) | `LiveRunIT` (opt-in, key needed) | `docs/LIVE_RUN_REPORT.md` | one run of 6 calls, `gpt-4o-mini`, figures read from the ledger, 2026-11-09; a sample, not a benchmark | local, paid |
+| Judge calibration, retrieval harness (14.1, 14.2) | `JudgeScoringIT`, `JudgeIsolationTest`, `RetrievalHarnessTest` | `docs/evidence/phase14/` | judge end to end on the stub; one live calibration of 8 cases (exact agreement 0.50 per criterion); the harness self-test uses stand-in embedders and is not a model result | CI `verify`, local |
+| Container image, sibling consumer (11.2, 11.8) | image check, `examples/sibling-consumer` | `docs/evidence/phase11/image-check.txt`, `sibling-golden-path.md` | nonroot distroless image, graceful shutdown exit 143; three calls and their replays recorded, 2026-11-12 | local |
+| Helm on kind (13.4) | `deploy/helm/ai-gateway`, kind rollout script | `docs/evidence/phase13/kind/` | rollout in 58 s, 127 calls all 200, 127 ledger rows, 4 of 4 checks PASS; not HA | local |
+| Terraform plan, SageMaker fine-tune dry run (11.10, 14.2) | `terraform plan` offline, `scripts/sagemaker_finetune.sh` without `CONFIRM_SPEND` | `docs/evidence/phase11/terraform-plan.txt`, `phase14/sagemaker-plan.txt` | plans only (64 to add; 70 with the fine-tune flag); the dry run uploaded nothing; **pending: any apply or fine-tune (needs AWS credentials and approval)** | CI plan, local |
 
-The end-to-end proof for tool calling will be at `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`.
+The end-to-end proof for tool calling is `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md` (local runs; CI covers the stub tests only).
 
-Not tested live: Bedrock, Terraform `apply`, real SMTP, live S3. They wait on credentials.
+### Evidence by feature, 2026-11-12 to 2026-11-19
+
+Each block below is one feature: what was checked, the setup and the actual result, then why it is built that way, the
+trade-offs, what the evidence does not cover and what is pending. The full per-feature sections (T19 to T43) with every
+class count and capture are in [docs/testing/FEATURE_TESTING_GUIDE.md](docs/testing/FEATURE_TESTING_GUIDE.md). CI run ids
+are read from `gh run list`; nothing on the working tree has a CI run yet.
+
+#### Tool calling through `/chat` (D1.3.1, ADR-24; commit `2694b5b`, PR #1)
+
+| Check | Setup | Result |
+|---|---|---|
+| Round trip, ledger | `ToolCallingIT` (stub, real Postgres and Redis) | 7 of 7; one ledger row per step, same run id |
+| Allow-list | per-client, deny by default | 403 `TOOL_NOT_ALLOWED` (tests, and with real Keycloak tokens end to end) |
+| Request shape | eight bad bodies, no run id, `/chat/stream` | 400 `INVALID_TOOLS` each |
+| Run limits | 12 steps, 40 000 tokens; `AgentRunStoreIT`: 20 concurrent steps | 13th step 429 `AGENT_RUN_LIMIT`, no row; exactly 12 admitted of 20 |
+| No tool-capable model | catalogue row without `TOOL_CALLING` | 422 `TOOLS_NOT_SUPPORTED`, nothing sent |
+| Injection guard on TOOL content, cache bypass | `ToolCallingIT` | 422 `RISK_BLOCKED` with an `INJECTION` audit row; agent steps read and write no cache |
+| Ledger holds names and counts only | `PayloadLeakageIT.toolPayloadsDoNotLeak`, V14 CHECKs | no arguments, results, schemas or descriptions in logs, metrics or eight tables |
+| CI | `ci` runs 44439544776 (`2694b5b`) and 44443485636 (PR merge) | success, success |
+
+*Why.* The agent's tool loop used to reach its provider directly, outside the ledger, budget, masking and screening.
+Forwarding tools brings those into force while the gateway executes nothing, so a tool it never runs cannot be abused through it.
+
+*Trade-offs.* Forwarding versus executing tools in the gateway: execution would give it outbound authority over every tenant
+(blast radius) and turn indirect injection into action; the cost is that each step re-sends the conversation. Per-client
+allow-list versus a global list: a client can only offer what an operator granted it; the cost is a configuration change per
+tool. Cache bypass: correctness over savings, so agent steps never save cost.
+
+*Not covered.* No streaming of tool calls, no `tool_choice`, text results only; injection screening is risk signalling; a
+replay returns the finish reason but not the tool calls. *Pending.* None for the stub path.
+
+#### End to end and one live run (E-50, E-51; local)
+
+| Check | Setup | Result |
+|---|---|---|
+| Stub, happy path | gateway, ops-agent in gateway mode, real Keycloak 26.3 | run `DONE`, 3 steps, 2 tool calls, 3 ledger rows; 764 tokens in `agent_run_usage` |
+| Error paths | curl with real tokens | 403, 400 (six cases), 12 x 200 then 429, replay 200, 422 as designed |
+| Live `gpt-4o-mini` | one run, key in the gateway process only | 2 steps, 3 tool calls, 1771 in / 210 out tokens, USD 0.000392 (cap USD 0.25), `DONE`, report parsed |
+
+*Why.* The run found a defect the tests could not (ops-agent required status `SUCCEEDED`, the gateway answers `OK`; fixed in
+ops-agent). *Trade-offs.* One live run is a sample and costs money; the stub's scripted arguments prove the round trip, not
+triage quality. *Not covered.* CI (local only); 403 and 429 driven from ops-agent against the real gateway; the ops-agent
+image. *Pending.* None. Proof: `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`.
+
+#### Bedrock tool calling and capability gate (GW-2; working tree, uncommitted)
+
+| Check | Setup | Result |
+|---|---|---|
+| Capability gate | `BedrockToolCallingIT.capabilityGate`; gateway IT with the catalogue row changed | only `bedrock-nova-micro` advertises `TOOL_CALLING`; another model is refused before sending (0 requests); 422 `TOOLS_NOT_SUPPORTED` through the gateway |
+| Two-step loop | adapter and whole gateway against a fake Converse endpoint | `TOOL_CALLS` then `STOP`; provider-reported usage per step; 2 ledger rows `BEDROCK`, names and counts only |
+| Parallel and malformed `toolUse` | `BedrockToolCallingIT` | order and ids kept; malformed is `PROVIDER_CONTRACT_FAILURE`, one request, 502 through the gateway |
+| 429 mapping | fake answers `ThrottlingException` | `RETRYABLE_FAILURE`, exactly 1 request (no SDK retry) |
+| Count | failsafe reports 2026-11-19 | `BedrockToolCallingIT` 6, `BedrockToolCallingGatewayIT` 3: 9 pass; `BedrockToolCallingLiveIT` 1 skipped |
+
+*Why.* Routing decides from the catalogue, but the adapter used to claim every Bedrock model takes tools; it now answers from a
+short list and refuses the rest, so a model added without tool support is never sent a tool step.
+
+*Trade-offs.* A fake endpoint versus recorded fixtures: free and in CI, but the fixtures are written from the Converse
+reference, not recorded, so field-level differences stay unconfirmed until the live run. A key list in code plus the
+catalogue: two places to keep in step, failing closed.
+
+*Not covered.* No real AWS call: no quality, latency or cost figure. *Pending.* **Live run (needs AWS credentials, a region,
+Nova Micro access; one Maven command in `docs/runbooks/bedrock-tool-calling-live.md`); CI run id: pending push.**
+
+#### `PayloadLeakageIT` flake fix (`300a310`, CI 44423904342 success)
+
+| Check | Setup | Result |
+|---|---|---|
+| Random ids no longer match | UUIDs, 16-plus hex ids and timestamps are blanked before the fragment search | `PayloadLeakageIT` 5 of 5; the previous commit's `ci` run 44420406768 failed (cause to be confirmed) |
+
+*Why.* A random id can contain a short fragment such as `4111` by chance. *Trade-offs.* Scrubbing could hide a payload that
+looked like an id; the check still fails on any other fragment. *Not covered.* Test code only. *Pending.* None.
+
+#### View-only license, AI use policy, source headers (`a933e19`, `25bb233`)
+
+| Check | Setup | Result |
+|---|---|---|
+| License, policy | `LICENSE`, `AI_USE_POLICY.md` | present; replace Apache-2.0 from `a933e19` on |
+| Headers | copyright, SPDX and canary lines on source files | 530 files changed, 1590 insertions; one `.d.ts` without a header |
+| Console after headers | `npm test`, `tsc -b && vite build` (E-58, local) | 18 of 18, build OK |
+| CI | `a933e19` run 44445735392 failed in job `e2e` (Maven download); PR merge `d7262f5` run 44446081406 | failure (to be confirmed as infrastructure), success; none found for `25bb233` |
+
+*Why.* The repository is published to be viewed; the terms and a canary marker make copies detectable. *Trade-offs.* Control
+over reuse instead of an open license; the policy is a statement, not a technical control. *Not covered.* Not legal advice;
+earlier Apache-2.0 versions stay under it as the law requires. *Pending.* CI for `25bb233`.
+
+#### Platform login proofs INT-2, INT-3, GW-1 (platform repository; E-59 to E-61; local, CI run id pending push)
+
+| Check | Setup | Result |
+|---|---|---|
+| INT-2 | three real Alertmanager containers, client credentials | 13 of 13 checks |
+| INT-3 | service tokens against this gateway, ops-agent, EKA | 27 of 27 checks |
+| GW-1 | scripted PKCE login, three console users | 25 of 25 checks; roles as designed, console tokens 401 elsewhere |
+
+*Why.* They check that a real identity provider's tokens match what the services validate. *Trade-offs.* Scripted PKCE is
+repeatable but does not drive the console UI. *Not covered.* Browser UI, per-user tenants, CI. *Pending.* CI run id.
+
+#### Phases 11, 13 and 14 at a glance (details and captures: guide T26 to T38)
+
+| Feature | Key result | Pending |
+|---|---|---|
+| Bedrock adapter (11.1, T26) | `BedrockContractIT` 18, `BedrockGatewayIT` 2 on a fake Converse; CI 43247368682 | live Bedrock |
+| Comparison harness (11.9, T27) | `ComparisonHarnessIT` 1, `ComparisonReportTest` 2 | live figures |
+| Ledger export (11.12, T28) | `ExportIT` 3, `ExportTenantIsolationIT` 2, `LedgerExportPolicyTest` 14; capture: marker text found 0 times in the object, 403 for a consumer token | live S3 |
+| Image, sibling consumer (11.2, 11.8, T29) | nonroot distroless, exit 143 on stop; 3 calls, 3 replays | none |
+| Terraform plan, fine-tune dry run (T30) | plan 64 to add (70 with the flag), dry run uploaded nothing | any apply or fine-tune |
+| Time to first token (13.1, T31) | `StreamTimingIT` 3; capture 410 ms first token, 1251 ms duration (stub, not latency figures); defect found and fixed | none |
+| Sensitivity routing (13.2, T32) | 32 tests in four classes plus the release-blocking `RestrictedNeverReachesPublicModelIT` (6); capture: card to `stub-private`, 422 `SENSITIVITY_BLOCKED` when it could not send, 0 matches of the card in ledger and outbox | none |
+| Load test (13.3, T33) | 36003 requests (virtual threads on) and 32826 (off), 0 failed, ledger rows equal requests; one run each, stub only | none |
+| Helm on kind (13.4, T34) | ready in 28 s, rollout 58 s, 127 of 127 calls 200, 127 ledger rows; not HA | none |
+| Shared rate limiter (13.5, T35) | 3 replicas: 10 x 200 and 20 x 429; fallback counter 12 per replica with Redis stopped | one probe count to be confirmed |
+| Advisory judge (14.1, T36) | `JudgeScoringIT` 5, `JudgeIsolationTest` 2; live calibration of 8 items, exact agreement 0.50 | larger set |
+| Retrieval harness (14.2, T37) | `RetrievalHarnessTest` 5; self-test uses stand-in embedders, not a model result | the fine-tune |
+
+Not tested live: Bedrock, Terraform `apply`, real SMTP, live S3, any fine-tune. They wait on credentials.
 
 ## Honest scope
 
@@ -320,3 +446,5 @@ Full reasoning, with the cost each decision accepts: [docs/SYSTEM_DESIGN.md](doc
 ## License and AI use
 
 View-only license, all rights reserved: see [LICENSE](LICENSE). Use of this repository for AI or ML training, AI-based analysis or reproduction, or inclusion in datasets is not permitted without written permission: see [AI_USE_POLICY.md](AI_USE_POLICY.md).
+
+Canary: `ai-gateway-canary-d55cd71ed1a7467290bf` (a unique marker used to detect copies of this repository; see [AI_USE_POLICY.md](AI_USE_POLICY.md)).

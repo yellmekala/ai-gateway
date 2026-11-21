@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 import { useCallback, useEffect, useState } from 'react';
 import { STATUSES, type Api, type LedgerPage as Page, type LedgerRow } from '../api';
 import { ErrorBox } from '../ErrorBox';

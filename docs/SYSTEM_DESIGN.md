@@ -483,6 +483,13 @@ loses a response re-runs the step under a new key. Streaming is out of scope in 
 (`400 INVALID_TOOLS`). Routing needs `TOOL_CALLING` in the catalogue row (V14 sets it for the seeded models), else
 `422 TOOLS_NOT_SUPPORTED`. The run token limit is checked before a step, so the step that crosses it completes.
 
+**Update 2026-11-19 (GW-2, Bedrock).** The Bedrock adapter advertises `TOOL_CALLING` only for the model keys it lists as
+tool-capable (`bedrock-nova-micro`) and refuses a tool step to any other before sending, so the adapter's answer cannot
+drift from the catalogue row. Proven against a local fake of Converse whose fixtures are written from the API reference,
+not recorded (`BedrockToolCallingIT` 6, `BedrockToolCallingGatewayIT` 3). The live AWS run is **pending**
+(`docs/runbooks/bedrock-tool-calling-live.md`); any difference it finds becomes an ADR-15 entry. One live OpenAI run
+(`gpt-4o-mini`, 2 steps, 3 tool calls, USD 0.000392) is recorded in `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md`.
+
 ---
 ## Phase 5 build notes
 

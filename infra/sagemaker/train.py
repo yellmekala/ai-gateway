@@ -1,3 +1,6 @@
+# Copyright (c) 2026 the owner of this repository. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+# Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 """Plan 14.2 (ADR-23): contrastive fine-tune of an open embedding model on (query, positive) pairs.
 
 Runs inside a SageMaker Hugging Face PyTorch training container. Input: the "train" channel, JSON Lines files with

@@ -581,6 +581,19 @@ go-ahead (`IMPLEMENTATION_PLAN.md`, "Credential order").
 a reranker (retrieval is not this system's concern, ADR-1),
 Keycloak (JWT validation by issuer and key already exists). Model-graded evaluation and the SageMaker embedding fine-tune were later scheduled as Phase 14 (advisory judge; harness only). Tool calling and agents never run inside the gateway.
 
+## Deliverables since 2026-11-15 (updated 2026-11-19)
+
+| Item | Feature | State | Tests and evidence |
+|---|---|---|---|
+| D1.1.5 | `dataSensitivity` and `firstTokenMs` returned to callers | committed (`de74e75`) | `ResponseFieldsIT` 5; guide T40 |
+| D1.2.3, D1.2.4 | Security auditor, console OIDC login, review queue, drift job | committed (`557762c`) | `AuditorAccessIT` 5, `ConsoleOidcLoginIT` 3, `ReviewQueueIT` 5, `EvalDriftIT` 3; guide T41 to T43 |
+| D1.3.1 | Tool calling through `/chat` (ADR-24, V14) | committed (`2694b5b`), merged as PR #1 | `ToolCallingIT` 7 and the classes listed in guide T19; live `gpt-4o-mini` run USD 0.000392; proof `docs/proof/d1-3-1-tool-calling-e2e-2026-11-19.md` |
+| GW-2 | Bedrock tool calling and capability gate | **working tree, uncommitted** | `BedrockToolCallingIT` 6, `BedrockToolCallingGatewayIT` 3 on a fake Converse, 1 live IT skipped; live AWS run **pending** (`docs/runbooks/bedrock-tool-calling-live.md`); CI run id pending push |
+| Fix | `PayloadLeakageIT` flake (random ids matched a fragment) | committed (`300a310`) | CI 44423904342 success |
+| Licence | View-only licence, AI use policy, source headers | committed (`a933e19`, `25bb233`) | guide T24; CI for `25bb233` to be confirmed |
+
+Test totals from the 2026-11-19 reports: 514 unit and 408 integration, 5 skipped (README said 407; to be confirmed by one fresh full run).
+
 ## How to update this file at the end of a phase
 
 1. Run `./mvnw -B -ntp clean install`, then copy the per-class counts from the

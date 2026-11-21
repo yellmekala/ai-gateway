@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 import { defineConfig } from '@playwright/test';
 
 // The golden path runs against a real gateway (E2E_GATEWAY_URL, default http://localhost:8080) started separately,

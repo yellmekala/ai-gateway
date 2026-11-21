@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 // Display helpers. Money arrives from the gateway as a decimal; the console shows it and never does arithmetic on it,
 // because a browser number is a binary float. Every total on screen is a total the gateway computed.
 

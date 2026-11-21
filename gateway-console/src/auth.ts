@@ -1,3 +1,6 @@
+// Copyright (c) 2026 the owner of this repository. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary. View only; see LICENSE and AI_USE_POLICY.md.
+// Canary: ai-gateway-canary-d55cd71ed1a7467290bf
 // The console does not validate tokens: the gateway does, on every request. It reads the claims only to decide which
 // screens to offer, and an offered screen still gets a 403 from the gateway if the roles are wrong. The token is held
 // in memory for the tab's life and never written to storage, so closing the tab signs out.
