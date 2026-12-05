@@ -1,0 +1,38 @@
+# Deliberate choices for a short-lived, single-account demo (reference deployment, deploy-record-destroy).
+# Everything else Checkov reports is fixed in code. Run: checkov --config-file .checkov.yaml -d .
+framework: [terraform]
+compact: true
+quiet: true
+skip-check:
+  # Cost: a demo is single-AZ, single-node, destroyed after the recorded run.
+  - CKV_AWS_157   # RDS Multi-AZ
+  - CKV2_AWS_50   # Redis Multi-AZ failover
+  - CKV_AWS_293   # DB deletion protection: var.deletion_protection, off for destroy
+  - CKV_AWS_150   # ALB deletion protection: off so destroy works
+  - CKV_AWS_118   # RDS enhanced monitoring (extra cost)
+  - CKV_AWS_353   # RDS performance insights (extra cost)
+  - CKV_AWS_129   # RDS log exports (extra cost)
+  - CKV2_AWS_30   # RDS query logging
+  - CKV_AWS_161   # RDS IAM auth: password comes from RDS-managed secret
+  - CKV_AWS_91    # ALB access logs need a bucket; demo
+  - CKV2_AWS_28   # WAF costs per month; allowed_cidrs defaults to nobody
+  - CKV2_AWS_11   # VPC flow logs
+  # No domain in the demo: HTTP from allowed_cidrs only; HTTPS when certificate_arn is set.
+  - CKV_AWS_2
+  - CKV_AWS_103
+  - CKV_AWS_378   # target group HTTP behind the ALB
+  - CKV2_AWS_20
+  # KMS CMKs and rotation: AWS-managed keys are enough for a demo; secrets are generated per deploy and destroyed.
+  - CKV_AWS_149
+  - CKV_AWS_191
+  - CKV_AWS_145
+  - CKV_AWS_158
+  - CKV2_AWS_57
+  - CKV_AWS_26    # SNS CMK: the AWS-managed SNS key blocks CloudWatch alarm publishing
+  # Log retention is 1 day on purpose (destroy-safety, cost).
+  - CKV_AWS_338
+  # Fine-tune bucket (SageMaker, optional, owner-run only).
+  - CKV_AWS_18
+  - CKV_AWS_21
+  - CKV_AWS_144
+  - CKV2_AWS_62

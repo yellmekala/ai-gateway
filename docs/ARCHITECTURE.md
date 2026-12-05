@@ -14,7 +14,7 @@ flowchart LR
     auditor([Security auditor]):::human --> console
     console --> lb
     lb --> api[gateway-api<br/>N stateless replicas]
-    api --> pg[(PostgreSQL 16 + pgvector<br/>AUTHORITATIVE)]
+    api --> pg[(PostgreSQL 17 + pgvector<br/>AUTHORITATIVE)]
     api --> redis[(Redis<br/>projection · cache · pubsub)]
     api -- outbox relay --> kafka[(Kafka — later phase)]
     kafka --> agg[usage-aggregator]

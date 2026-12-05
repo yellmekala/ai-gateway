@@ -21,7 +21,7 @@ record what you verified, with the date.
 | Java | 21 | `[VERIFIED-CODE]` — sibling project | Toolchain resolves |
 | Spring Boot | 3.5.x | `[TO-VERIFY]` | Current patch on the 3.5 line |
 | Spring AI | 1.1.x | `[TO-VERIFY]` | **Advisor API shape changed between majors — confirm before writing one** |
-| PostgreSQL | 16 + pgvector | `[VERIFIED-CODE]` | `pgvector/pgvector:pg16` starts under Testcontainers |
+| PostgreSQL | 17 + pgvector | `[VERIFIED-CODE]` | `pgvector/pgvector:pg17` starts under Testcontainers |
 | Redis | 7.x | `[TO-VERIFY]` | Lua script support confirmed for the projection path |
 | Resilience4j | current | `[TO-VERIFY]` | Spring Boot 3 starter coordinates |
 | JTokkit | current | `[TO-VERIFY]` | Encoding registry for the models in the catalogue |
@@ -248,7 +248,7 @@ restricted, as on many managed services.
 ```java
 public abstract class AbstractIT {
     static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>(DockerImageName.parse("pgvector/pgvector:pg16")
+        new PostgreSQLContainer<>(DockerImageName.parse("pgvector/pgvector:pg17")
             .asCompatibleSubstituteFor("postgres"));
     static final GenericContainer<?> REDIS =
         new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);

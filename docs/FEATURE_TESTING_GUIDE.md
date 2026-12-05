@@ -14,7 +14,7 @@ on your machine; status codes, `code` values and ledger shapes will not.
 ```bash
 # 1. Postgres with pgvector (any free port; 55432 avoids clashing with a local Postgres)
 docker run -d --rm --name gw-pg -e POSTGRES_DB=gateway -e POSTGRES_USER=gateway \
-  -e POSTGRES_PASSWORD=gateway -p 55432:5432 pgvector/pgvector:pg16
+  -e POSTGRES_PASSWORD=gateway -p 55432:5432 pgvector/pgvector:pg17
 
 # 2. Build
 ./mvnw -B -ntp install -DskipTests

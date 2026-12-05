@@ -63,7 +63,7 @@ x-gateway: &gateway
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_DB: gateway
       POSTGRES_USER: gateway
@@ -168,7 +168,7 @@ services:
   # Grafana's cost panel reads the aggregator's rollup through a role that can read that one table and nothing else.
   # Money stays a decimal string end to end: the query casts the sum to text, and no metric carries it.
   grafana-grants:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg17
     profiles: [grants]   # run once by demo/up.sh after the aggregator has migrated (a one-shot would fail `up --wait`)
     environment:
       PGPASSWORD: gateway

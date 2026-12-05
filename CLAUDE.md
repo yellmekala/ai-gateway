@@ -121,7 +121,7 @@ Written in Phase 0, before any production code, deliberately.
 - Real Postgres and Redis via Testcontainers from Phase 1. **Never mock the data layer.**
 - Use the singleton container base class. Do **not** add `@Testcontainers`/`@Container` to it — per-class containers make the suite unusable on four cores.
 - `*IT` runs via failsafe in `mvn verify`; `*Test` via surefire.
-- pgvector image (`pgvector/pgvector:pg16`) from Phase 1, even before vectors are used.
+- pgvector image (`pgvector/pgvector:pg17`) from Phase 1, even before vectors are used.
 
 ## Documentation honesty
 

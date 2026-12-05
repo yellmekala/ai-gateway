@@ -2,7 +2,7 @@
 #
 # Two roles, kept apart:
 # - execution role: what ECS needs to start the task (pull the image, read the task's secrets, write logs);
-# - task role: what the gateway itself may do. One permission: invoke the one Bedrock model in the catalogue row.
+# - task role: what the gateway itself may do. One permission: invoke the one named Bedrock model or inference profile.
 #   No other AWS API, so a compromised task can call one model and nothing else.
 #
 # The outbox relay is off here (GATEWAY_OUTBOX_RELAY_ENABLED=false): this deployment has no Kafka, and with the relay
@@ -19,7 +19,7 @@ resource "aws_ecs_cluster" "main" {
 
 resource "aws_cloudwatch_log_group" "gateway" {
   name              = "/ecs/${var.name}/gateway"
-  retention_in_days = 7
+  retention_in_days = 1 # demo: destroyed after the recorded run
 }
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
@@ -64,10 +64,23 @@ resource "aws_iam_role" "task" {
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
+# A cross-region inference profile id starts with a geography prefix (for example apac.amazon.nova-micro-v1:0). Calling
+# it needs the profile ARN in this account and region, plus the foundation-model ARN of the base model in every region
+# the profile may route to (var.bedrock_foundation_regions). A plain model id needs only the foundation-model ARN.
+locals {
+  bedrock_is_profile = can(regex("^(apac|us|eu|global)[.]", var.bedrock_model_id))
+  bedrock_base_id    = local.bedrock_is_profile ? replace(var.bedrock_model_id, "/^[a-z]+[.]/", "") : var.bedrock_model_id
+  bedrock_regions    = local.bedrock_is_profile ? var.bedrock_foundation_regions : [var.region]
+  bedrock_resources = concat(
+    [for r in local.bedrock_regions : "arn:aws:bedrock:${r}::foundation-model/${local.bedrock_base_id}"],
+    local.bedrock_is_profile ? ["arn:aws:bedrock:${var.region}:${var.account_id}:inference-profile/${var.bedrock_model_id}"] : []
+  )
+}
+
 data "aws_iam_policy_document" "task_bedrock" {
   statement {
     actions   = ["bedrock:InvokeModel"]
-    resources = ["arn:aws:bedrock:${var.region}::foundation-model/${var.bedrock_model_id}"]
+    resources = local.bedrock_resources
   }
 }
 
@@ -93,6 +106,12 @@ locals {
     GATEWAY_OUTBOX_RELAY_ENABLED = "false"
     MANAGEMENT_SERVER_PORT       = "9464"
     GATEWAY_TRACE_SAMPLING       = "0.1"
+
+    SERVER_FORWARD_HEADERS_STRATEGY         = "framework" # behind the ALB: honour X-Forwarded-*
+    GATEWAY_BUDGET_DEFAULT_COST_CEILING_USD = var.budget_cost_ceiling_usd
+    GATEWAY_RATE_LIMIT_RPS                  = var.rate_limit_rps
+    GATEWAY_RATE_LIMIT_BURST                = var.rate_limit_burst
+    GATEWAY_CONSOLE_ORIGINS                 = var.console_origins
   }
 
   gateway_secrets = {
@@ -114,7 +133,7 @@ resource "aws_ecs_task_definition" "gateway" {
 
   runtime_platform {
     operating_system_family = "LINUX"
-    cpu_architecture        = "X86_64"
+    cpu_architecture        = var.cpu_architecture # the gateway image must be built for the same architecture
   }
 
   container_definitions = jsonencode([
@@ -141,7 +160,7 @@ resource "aws_ecs_task_definition" "gateway" {
       # Plan 11.6: scrapes the gateway's Prometheus endpoint on localhost and writes the four alarm metrics to
       # CloudWatch as embedded metric format. Only the declared metrics and dimensions leave the task.
       name        = "metrics"
-      image       = "public.ecr.aws/aws-observability/aws-otel-collector:latest"
+      image       = "public.ecr.aws/aws-observability/aws-otel-collector:latest" # multi-arch: runs on ARM64 and X86_64
       essential   = false
       environment = [{ name = "AOT_CONFIG_CONTENT", value = local.adot_config }]
       logConfiguration = {
@@ -166,6 +185,7 @@ resource "aws_lb" "main" {
   internal                   = false
   security_groups            = [aws_security_group.alb.id]
   subnets                    = aws_subnet.public[*].id
+  idle_timeout               = var.alb_idle_timeout
   drop_invalid_header_fields = true
 }
 
@@ -223,9 +243,11 @@ resource "aws_ecs_service" "gateway" {
   health_check_grace_period_seconds = 120
 
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    # No NAT (Free Plan): public subnets and a public address, inbound still closed by the task security group.
+    # With a NAT: private subnets and no public address.
+    subnets          = var.enable_nat ? aws_subnet.private[*].id : aws_subnet.public[*].id
     security_groups  = [aws_security_group.tasks.id]
-    assign_public_ip = false
+    assign_public_ip = !var.enable_nat
   }
 
   load_balancer {

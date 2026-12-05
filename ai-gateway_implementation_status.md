@@ -2,7 +2,7 @@
 
 ## What it is
 A multi-tenant LLM gateway for internal callers. Every call is checked for identity, budget, risk and data sensitivity, routed to a model, and recorded once in the ledger.
-Java 21, Spring Boot 3.x (MVC + SseEmitter, virtual threads), Spring AI, Postgres 16 + pgvector, Redis, Kafka (KRaft).
+Java 21, Spring Boot 3.x (MVC + SseEmitter, virtual threads), Spring AI, Postgres 17 + pgvector, Redis, Kafka (KRaft).
 Design: hexagonal. `gateway-core` uses no frameworks (ArchUnit enforces this). Modules: gateway-core, gateway-adapters, gateway-api, gateway-eval (tests only), gateway-console (React), usage-aggregator (second deployable).
 
 ## Phase status

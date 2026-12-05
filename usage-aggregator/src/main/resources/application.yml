@@ -29,6 +29,7 @@ server:
   port: ${AGGREGATOR_PORT:8090}
   # Phase 11.2: drain in-flight requests on SIGTERM (see the lifecycle timeout below).
   shutdown: graceful
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:framework}
 
 aggregator:
   alert-owner: ${AGGREGATOR_ALERT_OWNER:platform-data-oncall}

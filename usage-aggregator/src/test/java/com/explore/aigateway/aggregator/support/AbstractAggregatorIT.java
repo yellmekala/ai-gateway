@@ -58,7 +58,7 @@ public abstract class AbstractAggregatorIT {
 
     private static final class Postgres {
         static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>(
-                DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"))
+                DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
                 .withDatabaseName("aggregator").withUsername("aggregator").withPassword("aggregator");
 
         static {

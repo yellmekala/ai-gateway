@@ -4,7 +4,21 @@
 // The console's only door to the gateway: the same protected API, the same bearer token, the same RBAC and audit as
 // any other client (plan 9.1, 9.3). There is no console-only endpoint and no privileged path.
 
-export const GATEWAY_URL: string = (import.meta.env?.VITE_GATEWAY_URL as string | undefined) ?? 'http://localhost:8080';
+/**
+ * Runtime config first (window.__CONSOLE_CONFIG__, from /console-config.js: served by the gateway when the console is
+ * hosted same-origin, an empty stub in dev), then Vite env, then the local default. One build works everywhere.
+ * An empty apiBase in the runtime config means same origin (relative URLs).
+ */
+export interface RuntimeConfig { oidcIssuer?: string; oidcClientId?: string; apiBase?: string }
+export function runtimeConfig(): RuntimeConfig {
+  return ((globalThis as { __CONSOLE_CONFIG__?: RuntimeConfig }).__CONSOLE_CONFIG__) ?? {};
+}
+export function resolveGatewayUrl(cfg: RuntimeConfig, env: Record<string, unknown> = import.meta.env ?? {}, origin = globalThis.location?.origin): string {
+  if (typeof cfg.apiBase === 'string' && cfg.apiBase) return cfg.apiBase.replace(/\/$/, '');
+  if (typeof cfg.oidcIssuer === 'string' && cfg.oidcIssuer && origin) return origin; // hosted by the gateway: same origin
+  return (env.VITE_GATEWAY_URL as string | undefined) ?? 'http://localhost:8080';
+}
+export const GATEWAY_URL: string = resolveGatewayUrl(runtimeConfig());
 
 /** A refusal from the gateway, kept in its own shape: a stable code, a message, and the ids a support ticket needs. */
 export class ApiError extends Error {

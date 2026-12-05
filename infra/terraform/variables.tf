@@ -1,7 +1,7 @@
 variable "region" {
-  description = "AWS region. Bedrock model access for Amazon Nova Micro must be enabled in it."
+  description = "AWS region (default Sydney). Bedrock model access for the chosen Nova model must be enabled in it."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
 }
 
 variable "name" {
@@ -62,15 +62,49 @@ variable "jwt_audience" {
 }
 
 variable "routing_models" {
-  description = "Catalogue model keys, first eligible wins. bedrock-nova-micro uses the task role, no key."
+  description = "Catalogue model keys, first eligible wins. bedrock-nova-micro uses the task role, no key. Its catalogue row names the plain model id, so an apac profile needs a catalogue row of its own (see README.md)."
   type        = string
   default     = "bedrock-nova-micro"
 }
 
 variable "bedrock_model_id" {
-  description = "The one Bedrock model the task role may invoke."
+  description = "The one Bedrock model the task role may invoke: a plain model id (amazon.nova-micro-v1:0) or a cross-region inference profile id with a geography prefix (apac.amazon.nova-micro-v1:0, apac.amazon.nova-lite-v1:0). Sydney has no on-demand Nova, so the default is the apac profile."
   type        = string
-  default     = "amazon.nova-micro-v1:0"
+  default     = "apac.amazon.nova-micro-v1:0"
+
+  validation {
+    condition     = can(regex("^([a-z]+[.])?[a-z0-9-]+[.][a-z0-9-]+(-v[0-9]+)?(:[0-9]+)?$", var.bedrock_model_id))
+    error_message = "bedrock_model_id must be one model id or inference profile id, never a wildcard."
+  }
+}
+
+variable "bedrock_foundation_regions" {
+  description = "Regions whose foundation-model ARN the task may invoke for the base model of an inference profile. A profile can route to several regions. The default is the APAC profile destinations; verify them in the Bedrock console and narrow this. Ignored for a plain model id."
+  type        = list(string)
+  default     = ["ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2"]
+}
+
+variable "enable_nat" {
+  description = "Create a NAT gateway and run the tasks in private subnets. Default false: the AWS Free Plan blocks NAT gateways, so the tasks run in public subnets with a public address (inbound still closed). Set true on a paid account."
+  type        = bool
+  default     = false
+}
+
+variable "cpu_architecture" {
+  description = "Fargate CPU architecture. The gateway image must be built for the same one (a multi-arch image covers both)."
+  type        = string
+  default     = "ARM64"
+
+  validation {
+    condition     = contains(["ARM64", "X86_64"], var.cpu_architecture)
+    error_message = "cpu_architecture must be ARM64 or X86_64."
+  }
+}
+
+variable "alb_idle_timeout" {
+  description = "Load balancer idle timeout in seconds. Long, because a streamed completion can be quiet between events."
+  type        = number
+  default     = 300
 }
 
 variable "db_instance_class" {
@@ -91,6 +125,28 @@ variable "deletion_protection" {
 
 variable "alarm_email" {
   description = "Subscribed to the alarm topic. Empty: no subscription (alarms still evaluate and are visible)."
+  type        = string
+  default     = ""
+}
+
+variable "budget_cost_ceiling_usd" {
+  description = "Default per-tenant cost ceiling (USD) passed to the gateway. Small on purpose for a demo."
+  type        = string
+  default     = "0.20"
+}
+
+variable "rate_limit_rps" {
+  type    = string
+  default = "2"
+}
+
+variable "rate_limit_burst" {
+  type    = string
+  default = "5"
+}
+
+variable "console_origins" {
+  description = "Allowed browser origins for the console (GATEWAY_CONSOLE_ORIGINS). Empty: none."
   type        = string
   default     = ""
 }
