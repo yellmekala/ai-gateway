@@ -6,7 +6,7 @@ name: infra-plan
 #
 # Repository variables (not secrets; none of these is a credential):
 #   AWS_PLAN_ROLE_ARN   output github_plan_role
-#   AWS_REGION          for example us-east-1
+#   AWS_REGION          for example ap-southeast-2
 #   TF_STATE_BUCKET     the encrypted state bucket
 #   TF_VARS             the contents of the owner's tfvars (image digest, issuer, allowed CIDRs)
 

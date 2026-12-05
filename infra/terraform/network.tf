@@ -1,6 +1,15 @@
-# Two availability zones, public subnets for the load balancer and the NAT gateway, private subnets for the tasks,
-# the database and Redis. One NAT gateway, not one per zone: this is a reference deployment, and the NAT gateway is
-# one of its larger hourly costs. Zones are named, not looked up, so an offline plan makes no API call.
+# Two availability zones. Public subnets hold the load balancer (and the tasks when there is no NAT); private subnets
+# hold the database and Redis (and the tasks when there is a NAT). Zones are named, not looked up, so an offline plan
+# makes no API call.
+#
+# enable_nat = false (default): no NAT gateway. The AWS Free Plan blocks NAT gateways, and a NAT is also one of the
+# larger hourly costs of this deployment. The tasks then run in the PUBLIC subnets with a public address so they can
+# reach Bedrock, the JWK set, the image registry, Secrets Manager and CloudWatch. They stay closed: the task security
+# group accepts inbound traffic only from the load balancer. The private subnets (RDS, Redis) have no route to the
+# internet at all.
+#
+# enable_nat = true: one NAT gateway, not one per zone (a reference deployment; losing that zone loses outbound
+# traffic). The tasks run in the private subnets with no public address. Use this on a paid account.
 
 locals {
   azs = ["${var.region}a", "${var.region}b"]
@@ -34,11 +43,13 @@ resource "aws_subnet" "private" {
 }
 
 resource "aws_eip" "nat" {
+  count  = var.enable_nat ? 1 : 0
   domain = "vpc"
 }
 
 resource "aws_nat_gateway" "main" {
-  allocation_id = aws_eip.nat.id
+  count         = var.enable_nat ? 1 : 0
+  allocation_id = aws_eip.nat[0].id
   subnet_id     = aws_subnet.public[0].id
   depends_on    = [aws_internet_gateway.main]
 }
@@ -53,9 +64,13 @@ resource "aws_route_table" "public" {
 
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.main.id
+  # Without a NAT the private subnets have only the local route: nothing in them can reach the internet.
+  dynamic "route" {
+    for_each = var.enable_nat ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.main[0].id
+    }
   }
 }
 
@@ -71,6 +86,21 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
+# S3 gateway endpoint: free, and keeps image-layer and S3 traffic off the internet path. Both route tables, because
+# the tasks sit in the public subnets when there is no NAT.
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = aws_vpc.main.id
+  service_name      = "com.amazonaws.${var.region}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = [aws_route_table.public.id, aws_route_table.private.id]
+  tags              = { Name = "${var.name}-s3" }
+}
+
+# Default security group with no rules: nothing may use it by accident.
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.main.id
+}
+
 # ---- security groups: each tier accepts only the tier in front of it ------------------------------------------
 
 resource "aws_security_group" "alb" {
@@ -80,6 +110,7 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb_in" {
+  description       = "alb in"
   for_each          = toset(var.allowed_cidrs)
   security_group_id = aws_security_group.alb.id
   cidr_ipv4         = each.value
@@ -89,6 +120,7 @@ resource "aws_vpc_security_group_ingress_rule" "alb_in" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "alb_to_tasks" {
+  description                  = "alb to tasks"
   for_each                     = toset(["8080", "9464"])
   security_group_id            = aws_security_group.alb.id
   referenced_security_group_id = aws_security_group.tasks.id
@@ -104,6 +136,7 @@ resource "aws_security_group" "tasks" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "tasks_from_alb" {
+  description                  = "tasks from alb"
   for_each                     = toset(["8080", "9464"])
   security_group_id            = aws_security_group.tasks.id
   referenced_security_group_id = aws_security_group.alb.id
@@ -113,7 +146,9 @@ resource "aws_vpc_security_group_ingress_rule" "tasks_from_alb" {
 }
 
 # Outbound: the database, Redis, and HTTPS (Bedrock, OpenAI, the JWK set, ECR/GHCR, Secrets Manager, CloudWatch).
+# Inbound stays closed to the internet even when the tasks have a public address: only the load balancer may connect.
 resource "aws_vpc_security_group_egress_rule" "tasks_https" {
+  description       = "tasks https"
   security_group_id = aws_security_group.tasks.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
@@ -122,6 +157,7 @@ resource "aws_vpc_security_group_egress_rule" "tasks_https" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "tasks_db" {
+  description                  = "tasks db"
   security_group_id            = aws_security_group.tasks.id
   referenced_security_group_id = aws_security_group.data.id
   ip_protocol                  = "tcp"
@@ -130,6 +166,7 @@ resource "aws_vpc_security_group_egress_rule" "tasks_db" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "tasks_redis" {
+  description                  = "tasks redis"
   security_group_id            = aws_security_group.tasks.id
   referenced_security_group_id = aws_security_group.data.id
   ip_protocol                  = "tcp"
@@ -144,6 +181,7 @@ resource "aws_security_group" "data" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "data_from_tasks" {
+  description                  = "data from tasks"
   for_each                     = toset(["5432", "6379"])
   security_group_id            = aws_security_group.data.id
   referenced_security_group_id = aws_security_group.tasks.id

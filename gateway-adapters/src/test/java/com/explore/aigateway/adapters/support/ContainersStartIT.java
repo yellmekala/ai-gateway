@@ -52,8 +52,8 @@ class ContainersStartIT extends AbstractIT {
             assertTrue(resultSet.next(), "version() should return a row");
             String version = resultSet.getString(1);
 
-            assertTrue(version.contains("PostgreSQL 16"),
-                    "Expected PostgreSQL 16, got: " + version);
+            assertTrue(version.contains("PostgreSQL 17"),
+                    "Expected PostgreSQL 17, got: " + version);
         }
     }
 

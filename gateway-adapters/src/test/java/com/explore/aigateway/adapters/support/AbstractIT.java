@@ -21,7 +21,7 @@ import java.time.Duration;
  * hardware constraint, not a style preference.
  *
  * <p><strong>pgvector from the start.</strong> The image is
- * {@code pgvector/pgvector:pg16} even though no vector column exists before
+ * {@code pgvector/pgvector:pg17} even though no vector column exists before
  * Phase 4. Swapping the image later would mean re-verifying every migration
  * written against the plain postgres image in between — cheaper to pay now.
  *
@@ -36,7 +36,7 @@ import java.time.Duration;
 public abstract class AbstractIT {
 
     private static final DockerImageName POSTGRES_IMAGE =
-            DockerImageName.parse("pgvector/pgvector:pg16")
+            DockerImageName.parse("pgvector/pgvector:pg17")
                     .asCompatibleSubstituteFor("postgres");
 
     private static final DockerImageName REDIS_IMAGE =

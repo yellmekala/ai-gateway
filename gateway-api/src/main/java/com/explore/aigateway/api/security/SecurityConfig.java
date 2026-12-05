@@ -72,6 +72,11 @@ public class SecurityConfig {
                         // Phase 10: metrics on the management port only. On the API port this path is denied.
                         .requestMatchers(prometheusOnManagementPort(environment)).permitAll()
                         .requestMatchers("/error").permitAll()
+                        // Console served same-origin from the image: static assets, runtime config and the SPA's own
+                        // routes are public (they hold no data; every API call still needs a token). Nothing under
+                        // /api or /actuator is listed here.
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/favicon.ico", "/assets/**",
+                                "/console-config.js", "/console", "/console/**", "/callback").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat/stream").hasRole(ROLE_CONSUMER)
                         .requestMatchers(HttpMethod.GET, "/api/v1/invocations/**")
@@ -132,6 +137,9 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         if (console.allowedOrigins().isEmpty()) {
             return source;
+        }
+        if (console.allowedOrigins().stream().anyMatch(o -> o.contains("*"))) {
+            throw new IllegalStateException("gateway.console.allowed-origins must list exact origins; wildcards are refused");
         }
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(console.allowedOrigins());

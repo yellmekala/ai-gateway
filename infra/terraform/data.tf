@@ -1,6 +1,6 @@
 # Plan 11.4: Postgres with pgvector, and Redis for the budget projection and the cache.
 #
-# RDS for PostgreSQL 16 ships the vector extension; Flyway's V1 migration runs CREATE EXTENSION at the gateway's
+# RDS for PostgreSQL 17 ships the vector extension; Flyway's V1 migration runs CREATE EXTENSION at the gateway's
 # first start, as it does locally. The master password is managed by RDS in Secrets Manager
 # (manage_master_user_password): Terraform never sees it and it is not in state.
 #
@@ -15,7 +15,7 @@ resource "aws_db_subnet_group" "main" {
 resource "aws_db_instance" "main" {
   identifier                  = var.name
   engine                      = "postgres"
-  engine_version              = "16"
+  engine_version              = "17"
   instance_class              = var.db_instance_class
   allocated_storage           = 20
   storage_type                = "gp3"

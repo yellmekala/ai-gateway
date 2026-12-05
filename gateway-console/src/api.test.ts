@@ -75,3 +75,14 @@ describe('formatting', () => {
     ]);
   });
 });
+
+import { resolveGatewayUrl } from './api';
+describe('resolveGatewayUrl', () => {
+  it('same origin when the gateway served a runtime config', () => {
+    expect(resolveGatewayUrl({ oidcIssuer: 'https://a/realms/p' }, {}, 'https://gateway.example')).toBe('https://gateway.example');
+  });
+  it('explicit apiBase wins; dev default stays localhost:8080', () => {
+    expect(resolveGatewayUrl({ apiBase: 'https://api.example/' }, {}, 'https://x')).toBe('https://api.example');
+    expect(resolveGatewayUrl({}, {}, 'http://localhost:5173')).toBe('http://localhost:8080');
+  });
+});

@@ -44,7 +44,7 @@ if ! "$KIND" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   "$KIND" create cluster --config deploy/helm/kind/cluster.yaml --kubeconfig "$KUBECONFIG" --wait 120s
 fi
 log "node: $(k get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion} {.items[0].status.nodeInfo.osImage}')"
-for img in ai-gateway:local pgvector/pgvector:pg16 redis:7-alpine curlimages/curl:8.17.0; do
+for img in ai-gateway:local pgvector/pgvector:pg17 redis:7-alpine curlimages/curl:8.17.0; do
   docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null
   # A single-platform archive: Docker Desktop's containerd image store makes `kind load docker-image` fail on
   # multi-platform indexes ("content digest ... not found").

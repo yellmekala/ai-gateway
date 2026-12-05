@@ -39,7 +39,7 @@ import java.util.Map;
 public abstract class AbstractApiIT {
 
     protected static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>(DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"))
+            new PostgreSQLContainer<>(DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
                     .withDatabaseName("gateway")
                     .withUsername("gateway")
                     .withPassword("gateway")

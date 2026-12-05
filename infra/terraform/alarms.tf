@@ -63,7 +63,7 @@ locals {
 
 resource "aws_cloudwatch_log_group" "metrics" {
   name              = "/ecs/${var.name}/metrics"
-  retention_in_days = 3
+  retention_in_days = 1
 }
 
 resource "aws_iam_role_policy" "task_metrics" {

@@ -1,8 +1,39 @@
 # Reference deployment (Phase 11)
 
 This is a **reference deployment**, not a production one. It has two gateway tasks behind one load balancer, one
-Postgres instance (single zone), two single-node Redis groups and one NAT gateway. Two tasks show that the gateway is
-stateless behind a balancer; they say nothing about capacity or availability.
+Postgres instance (single zone) and two single-node Redis groups. The NAT gateway is optional (see below). Two tasks
+show that the gateway is stateless behind a balancer; they say nothing about capacity or availability.
+
+## Free Plan defaults: Sydney, no NAT, ARM64
+
+The defaults target an AWS Free Plan account in `ap-southeast-2` (Sydney):
+
+- **No NAT gateway (`enable_nat = false`).** The Free Plan blocks NAT gateways, and a NAT is a fixed hourly cost anyway.
+  Without it the gateway tasks run in the **public** subnets with a public address (`assign_public_ip = true`) so they
+  can reach Bedrock, the JWK set, the image registry, Secrets Manager and CloudWatch. They are still closed: the task
+  security group accepts inbound traffic only from the load balancer (ports 8080 and 9464). RDS and Redis stay in the
+  private subnets, which have no route to the internet. Set `enable_nat = true` on a paid account to put the tasks back
+  in the private subnets behind one NAT gateway. A free S3 gateway endpoint is created in both modes.
+- **ARM64 Fargate (`cpu_architecture = "ARM64"`).** The gateway image must then be built for `linux/arm64` (or be a
+  multi-arch image). The ADOT sidecar image is multi-arch. Set `cpu_architecture = "X86_64"` for an amd64-only image.
+- **Bedrock in Sydney.** Nova is not offered on demand in Sydney, so the default `bedrock_model_id` is the APAC
+  cross-region inference profile `apac.amazon.nova-micro-v1:0` (`apac.amazon.nova-lite-v1:0` also works). The task role
+  may invoke only that profile in this account and region, plus the base model's foundation-model ARN in the regions in
+  `bedrock_foundation_regions`. That list defaults to `["*"]`: **verify the profile's real region list in the Bedrock
+  console and narrow it.** The catalogue row `bedrock-nova-micro` still names the plain model id, so calling the profile
+  needs a catalogue row (and price row) whose provider model id is the profile id; that is an application migration and
+  is not part of this directory.
+- **Task environment.** The task gets `SERVER_FORWARD_HEADERS_STRATEGY=framework`, a demo budget ceiling
+  (`budget_cost_ceiling_usd`, 0.20), rate limits (`rate_limit_rps` 2, `rate_limit_burst` 5) and `console_origins`.
+- **Destroy-safe demo.** `deletion_protection = false`, no final snapshot unless protection is on, secrets recovery
+  window 0, log retention 1 day. ElastiCache is kept (two single-node groups, a real hourly cost while it exists); the
+  gateway needs Redis for budget and cache, so there is no switch to remove it.
+- **Load balancer idle timeout 300 s (`alb_idle_timeout`)**, because streamed completions can be quiet between events.
+
+**Checks.** `terraform fmt -recursive`, `init -backend=false`, `validate`, `terraform test` (mocked AWS provider:
+no NAT, ARM64, Sydney, Postgres 17, idle timeout 300, public task addresses), `tflint`, and
+`checkov --config-file .checkov.yaml -d .` (deliberate cost choices are skipped there with reasons). There is no
+LocalStack environment: ECS, RDS and ELBv2 are Pro-only there, so nothing is applied locally.
 
 **Status: written and checked offline, never applied.** CI runs `terraform fmt`, `validate` and a plan with no account
 and no credentials (job `terraform`). The owner runs every step below in their own account, with explicit approval.
@@ -10,12 +41,13 @@ Each step costs money while the resources exist. No cost figure is given here, b
 
 ## What it creates
 
-The full list is in `docs/evidence/phase11/terraform-plan.txt` (64 resources).
+The full list is in `docs/evidence/phase11/terraform-plan.txt` (64 resources). That file predates the Free Plan changes (the NAT gateway and its address are gone by default, an S3
+gateway endpoint is added) and has not been regenerated.
 
 | Plan item | Resources |
 |---|---|
-| 11.3 | VPC with 2 public and 2 private subnets, an ALB (HTTP, or HTTPS with `certificate_arn`), an ECS Fargate cluster, and a service with `desired_count = 2`. The target group checks `/actuator/health/readiness` on port 9464. |
-| 11.4 | RDS PostgreSQL 16 (encrypted, 7-day backups; Flyway creates the `vector` extension). Two ElastiCache Redis 7.1 groups, `budget` and `cache`, with encryption in transit and at rest and auth tokens. |
+| 11.3 | VPC with 2 public and 2 private subnets (a NAT gateway only with `enable_nat = true`), an ALB (HTTP, or HTTPS with `certificate_arn`), an ECS Fargate cluster, and a service with `desired_count = 2`. The target group checks `/actuator/health/readiness` on port 9464. |
+| 11.4 | RDS PostgreSQL 17 (encrypted, 7-day backups; Flyway creates the `vector` extension). Two ElastiCache Redis 7.1 groups, `budget` and `cache`, with encryption in transit and at rest and auth tokens. |
 | 11.5 | Secrets Manager: the RDS-managed master password (Terraform never sees it), the Redis URLs, the cache key, and an empty OpenAI secret. An execution role reads only those secrets. A task role may call `bedrock:InvokeModel` on one model and nothing else. |
 | 11.6 | An ADOT sidecar that scrapes the gateway's Prometheus metrics and writes them to CloudWatch as EMF. Four alarms: budget denials, provider error ratio, reconcile stale, outbox lag. They notify an SNS topic, with an optional email subscription. |
 | 11.10 | GitHub OIDC provider and a read-only plan role that trusts only `repo:<owner>/<repo>:ref:refs/heads/main`. |
@@ -25,7 +57,7 @@ as the Phase 8 design allows. The console and the OTel trace export are also not
 
 ## Before the first apply (owner, once)
 
-1. Enable model access to **Amazon Nova Micro** in the Bedrock console for the region.
+1. Enable model access to **Amazon Nova Micro** (or the model you set in `bedrock_model_id`) in the Bedrock console for the region.
 2. Create the state bucket: private, versioned, encrypted.
 3. Publish the image: run the `image` workflow with `publish = true`, then note the digest it prints.
 4. Write `owner.auto.tfvars`, which is git-ignored by the `*.auto.tfvars` rule. Set `gateway_image` to the digest,
@@ -34,7 +66,7 @@ as the Phase 8 design allows. The console and the OTel trace export are also not
 ```bash
 cd infra/terraform
 terraform init -backend-config="bucket=<state-bucket>" -backend-config="key=ai-gateway/reference.tfstate" \
-  -backend-config="region=us-east-1" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
+  -backend-config="region=ap-southeast-2" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
 terraform plan -out=reference.tfplan
 terraform apply reference.tfplan          # owner, with approval
 ```

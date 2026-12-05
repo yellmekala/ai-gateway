@@ -1,6 +1,6 @@
 # ai-gateway — Enterprise LLM Governance Control Plane
 
-![Java](https://img.shields.io/badge/Java-21-orange.svg) ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.5.x-brightgreen.svg) ![Spring AI](https://img.shields.io/badge/Spring_AI-1.1.x-blue.svg) ![Postgres](https://img.shields.io/badge/Postgres-16_%2B_pgvector-336791.svg) ![Redis](https://img.shields.io/badge/Redis-7-dc382d.svg)
+![Java](https://img.shields.io/badge/Java-21-orange.svg) ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.5.x-brightgreen.svg) ![Spring AI](https://img.shields.io/badge/Spring_AI-1.1.x-blue.svg) ![Postgres](https://img.shields.io/badge/Postgres-17_%2B_pgvector-336791.svg) ![Redis](https://img.shields.io/badge/Redis-7-dc382d.svg)
 
 > **Notice: independent demonstration project.**
 > This is a generic, fictitious application built to demonstrate software engineering knowledge. It does not contain, reflect or derive from any client's or employer's data, code, functionality, architecture, designs or confidential information, and it is not affiliated with or endorsed by any current or former employer or client. All data is synthetic. Development keys and credentials are throwaway, for local use only. The software is provided "as is", without warranty, and is not intended for production use without independent security review and hardening.
@@ -89,7 +89,7 @@ The full setup, with every command and the real responses, is `docs/FEATURE_TEST
 
 ```bash
 docker run -d --name gw-pg -p 55432:5432 -e POSTGRES_DB=gateway -e POSTGRES_USER=gateway \
-  -e POSTGRES_PASSWORD=gateway pgvector/pgvector:pg16
+  -e POSTGRES_PASSWORD=gateway pgvector/pgvector:pg17
 docker run -d --name gw-redis -p 6379:6379 redis:7-alpine
 ./mvnw -B -ntp clean install -DskipTests
 TOKEN=$(bash scripts/dev-token.sh tenant-a)          # creates a throwaway key pair under private/dev-jwt/
@@ -116,6 +116,18 @@ the development loop. Profiles:
 | events (relay) | built (Phase 8): off by default; `GATEWAY_OUTBOX_RELAY_ENABLED=true` and `GATEWAY_KAFKA_BOOTSTRAP_SERVERS` turn it on |
 | console | built (Phase 9): `gateway-console` (React + Vite) on its own origin; `GATEWAY_CONSOLE_ORIGINS=http://localhost:5173` lets the browser call the API. Empty (default): no cross-origin access |
 | `telemetry`, `scaleout` | built (Phase 10) in `deploy/compose.yaml`: `demo/up.sh telemetry events console scaleout`. Collector, Jaeger, Prometheus, Alertmanager, Mailpit, Grafana; three replicas behind nginx is a demonstration profile only. `demo/run_faults.sh` forces every alert |
+
+### Deployment configuration (behind an HTTPS load balancer)
+
+| Variable | Default | Live / demo value |
+|---|---|---|
+| `GATEWAY_JWT_ISSUER` | `https://issuer.local.example` (placeholder, tests rely on it) | the platform realm issuer, `https://auth.attestlab.pro/realms/platform` |
+| `GATEWAY_JWT_JWK_SET_URI` | empty | the realm's JWKS URL |
+| `GATEWAY_CONSOLE_ORIGINS` | empty (no cross-origin access) | comma-separated list of exact origins, e.g. the console's https origin. `*` is refused; credentials are never allowed |
+| `SERVER_FORWARD_HEADERS_STRATEGY` | `framework` | keep, so `X-Forwarded-Proto/Host` from the ALB are honoured (also on `usage-aggregator`) |
+| `GATEWAY_BUDGET_DEFAULT_COST_CEILING_USD` | `5.00` | `0.20` for a public demo: each tenant without its own `budget_limit` row gets USD 0.20 per window (`window-seconds` 86400 = daily), HARD_STOP |
+| `GATEWAY_BUDGET_DEFAULT_TOKEN_LIMIT` | `200000` | e.g. `20000` for a demo |
+| `GATEWAY_RATE_LIMIT_RPS` / `GATEWAY_RATE_LIMIT_BURST` | `20` / `40` | e.g. `2` / `5` per tenant for a demo |
 
 ## Repository layout
 

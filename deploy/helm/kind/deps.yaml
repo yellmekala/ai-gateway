@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: pgvector/pgvector:pg16
+          image: pgvector/pgvector:pg17
           env:
             - {name: POSTGRES_DB, value: gateway}
             - {name: POSTGRES_USER, value: gateway}

@@ -25,9 +25,14 @@ interface Discovery {
 const PENDING_KEY = 'gateway-console.oidc.pending';
 
 /** Read from Vite env. Absent issuer or client means no SSO button: the paste sign-in is the only way in. */
-export function oidcConfigFromEnv(env: Record<string, unknown> = import.meta.env ?? {}, origin = globalThis.location?.origin): OidcConfig | null {
-  const issuer = env.VITE_OIDC_ISSUER;
-  const clientId = env.VITE_OIDC_CLIENT_ID;
+export function oidcConfigFromEnv(
+  env: Record<string, unknown> = import.meta.env ?? {},
+  origin = globalThis.location?.origin,
+  runtime: { oidcIssuer?: string; oidcClientId?: string } = (globalThis as { __CONSOLE_CONFIG__?: { oidcIssuer?: string; oidcClientId?: string } }).__CONSOLE_CONFIG__ ?? {},
+): OidcConfig | null {
+  // Runtime config (served by the gateway) wins over the build-time Vite env, so one build serves every environment.
+  const issuer = runtime.oidcIssuer || env.VITE_OIDC_ISSUER;
+  const clientId = runtime.oidcClientId || env.VITE_OIDC_CLIENT_ID;
   if (typeof issuer !== 'string' || !issuer || typeof clientId !== 'string' || !clientId) return null;
   return {
     issuer: issuer.replace(/\/$/, ''),

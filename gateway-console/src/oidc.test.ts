@@ -74,3 +74,14 @@ describe('OIDC sign-in (D1.2.3)', () => {
     });
   });
 });
+
+describe('runtime config', () => {
+  it('runtime issuer and client win over the Vite env, and redirect defaults to the origin', () => {
+    const cfg = oidcConfigFromEnv({ VITE_OIDC_ISSUER: 'http://localhost:8081/realms/x', VITE_OIDC_CLIENT_ID: 'dev' }, 'https://gw.example',
+      { oidcIssuer: 'https://auth.example/realms/platform/', oidcClientId: 'gateway-console' });
+    expect(cfg).toEqual({ issuer: 'https://auth.example/realms/platform', clientId: 'gateway-console', redirectUri: 'https://gw.example/', scope: 'openid' });
+  });
+  it('an empty runtime config falls back to the env', () => {
+    expect(oidcConfigFromEnv({ VITE_OIDC_ISSUER: 'http://i', VITE_OIDC_CLIENT_ID: 'c' }, 'http://localhost:5173', {})?.clientId).toBe('c');
+  });
+});
